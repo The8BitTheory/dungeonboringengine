@@ -190,35 +190,114 @@ wx_xfer:
 .else
         ldy     x_rr            ; group masks of the render core (rgm_l/rgm_h): bit g = bytes 8g ... 8g+7 may be nonzero
         lda     rgm_l,y
-        sta     x_aa
-.ifdef ZSKIP
+        sta     x_aa            ; working copies (false groups are cleared), pristine copy in mk_l/mk_h for the zero runs
         sta     mk_l
-.endif
         lda     rgm_h,y
         sta     x_xs
-.ifdef ZSKIP
         sta     mk_h
-.endif
         lda     #0              ; masks are zero again after the transfer
         sta     rgm_l,y
         sta     rgm_h,y
+@nlo:   ldx     #0              ; first byte: lowest set group (8 bytes read, unrolled)
         lda     x_aa
-        ora     x_xs
-        bne     @mk
+        bne     @l0
+        lda     x_xs
+        beq     @empty
+        ldx     #8
+@l0:    lsr
+        bcs     @lg
+        inx
+        lsr
+        bcs     @lg
+        inx
+        lsr
+        bcs     @lg
+        inx
+        lsr
+        bcs     @lg
+        inx
+        lsr
+        bcs     @lg
+        inx
+        lsr
+        bcs     @lg
+        inx
+        lsr
+        bcs     @lg
+        inx
+@lg:    txa
+        asl
+        asl
+        asl
+        tay
+        lda     (x_fp),y
+        bne     @lf
+        iny
+        lda     (x_fp),y
+        bne     @lf
+        iny
+        lda     (x_fp),y
+        bne     @lf
+        iny
+        lda     (x_fp),y
+        bne     @lf
+        iny
+        lda     (x_fp),y
+        bne     @lf
+        iny
+        lda     (x_fp),y
+        bne     @lf
+        iny
+        lda     (x_fp),y
+        bne     @lf
+        iny
+        lda     (x_fp),y
+        bne     @lf
+        lda     x_aa            ; false group (superset mask): clear its bit and look further
+        bne     :+
+        lda     x_xs
+        sec
+        sbc     #1
+        and     x_xs
+        sta     x_xs
+        jmp     @nlo
+:       sec
+        sbc     #1
+        and     x_aa
+        sta     x_aa
+        jmp     @nlo
 @empty: lda     #$FF
         sta     x_nlo
         lda     #0
         sta     x_nhi
         beq     @un
-@mk:    ldx     #15             ; last set group -> last byte it can hold (bounded by VW - 1) -> x_nhi
-        lda     x_xs
-        bne     @hn
+@lf:    sty     x_nlo
+        ldx     #15             ; last byte: highest set group, from its last byte down (clamped to VW - 1)
+        lda     mk_h
+        bne     @h0
         ldx     #7
-        lda     x_aa
-@hn:    asl
+        lda     mk_l
+@h0:    asl
         bcs     @hg
         dex
-        jmp     @hn
+        asl
+        bcs     @hg
+        dex
+        asl
+        bcs     @hg
+        dex
+        asl
+        bcs     @hg
+        dex
+        asl
+        bcs     @hg
+        dex
+        asl
+        bcs     @hg
+        dex
+        asl
+        bcs     @hg
+        dex
 @hg:    txa
         asl
         asl
@@ -226,35 +305,21 @@ wx_xfer:
         ora     #7
         ldx     d_vw
         dex
-        stx     x_nlo
-        cmp     x_nlo
+        stx     x_nhi
+        cmp     x_nhi
         bcc     :+
-        lda     x_nlo
-:       sta     x_nhi
-        ldy     #0              ; first set group -> its first byte -> Y
-        lda     x_aa
-        bne     @ln
-        ldy     #8
-        lda     x_xs
-@ln:    lsr
-        bcs     @lg
-        iny
-        jmp     @ln
-@lg:    tya
-        asl
-        asl
-        asl
-        tay
-@l:     cpy     x_nhi           ; nothing between the first set group and the last byte: empty (superset masks)
-        beq     :+
-        bcs     @empty
-:       lda     (x_fp),y
-        bne     @lf
-        iny
-        jmp     @l
-@lf:    sty     x_nlo
-        ldy     x_nhi           ; last nonzero byte at or below the last byte of the last set group (stops at nlo)
-@h:     lda     (x_fp),y
+        lda     x_nhi
+:       tay
+@h:     lda     (x_fp),y        ; stops at the first nonzero byte, at nlo at the latest
+        bne     @hf
+        dey
+        lda     (x_fp),y
+        bne     @hf
+        dey
+        lda     (x_fp),y
+        bne     @hf
+        dey
+        lda     (x_fp),y
         bne     @hf
         dey
         jmp     @h
@@ -331,11 +396,14 @@ wx_xfer:
         iny
         cmp     (x_fp),y
         bne     @l2
-        tax                     ; >= 3 equal bytes at x ... x + 2 (Y = x + 2)
+        tax                     ; >= 3 equal bytes at x ... x + 2 (Y = x + 2), X = byte
         tya
         sec
         sbc     #2
         sta     x_xs
+:       bit     VDCA
+        bpl     :-
+        stx     VDCD            ; R31: first byte; the VDC works on it while the run is counted
         txa
         beq     @zc
 @cnt:   iny
@@ -343,11 +411,7 @@ wx_xfer:
         bcs     @fe
         cmp     (x_fp),y
         beq     @cnt
-@fe:    tax                     ; X = byte, Y = end
-        sty     x_en
-:       bit     VDCA
-        bpl     :-
-        stx     VDCD            ; R31: first byte
+@fe:    sty     x_en
         lda     #30
         sta     VDCA
         tya
@@ -382,42 +446,9 @@ wx_xfer:
         jmp     @pa
 @tl1:   jmp     @tail
 @zc:    iny                     ; zeros: the run ends before the last nonzero byte (nhi - 1), no bound needed
-.ifdef ZSKIP
-        tya
-        and     #7
-        beq     @zg
-.endif
-@zb:    lda     (x_fp),y
+        lda     (x_fp),y
         beq     @zc
-        lda     #0
         jmp     @fe
-.ifdef ZSKIP
-@zg:    tya                     ; group boundary: skip the groups without mask bit (no frame buffer reads)
-        lsr
-        lsr
-        lsr
-        tax
-        lda     mk_h
-        and     zge_h,x
-        sta     x_en
-        lda     mk_l
-        and     zge_l,x
-        ldy     #0
-        cmp     #0
-        bne     @zl
-        ldy     #8
-        lda     x_en
-@zl:    lsr
-        bcs     @zf
-        iny
-        jmp     @zl
-@zf:    tya
-        asl
-        asl
-        asl
-        tay
-        jmp     @zb
-.endif
 @tail:  cpy     x_nhi           ; fewer than 3 bytes left: literal
         bcs     @tz
         lda     (x_fp),y

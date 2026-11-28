@@ -58,7 +58,11 @@ function build() {
   run('sh', [join(ROOT, 'wire', 'build.sh')]);
   const b = join(ROOT, 'build', 'wire');
   run('ca65', ['-t', 'none', '-I', join(ROOT, 'engine'), '-DXCOUNT', ...(process.env.XDEF ? [process.env.XDEF] : []), '-o', join(b, 'wlib-xc.o'), join(ROOT, 'wire', 'wlib.s')]);
-  run('ld65', ['-C', join(ROOT, 'wire', 'wlib.cfg'), '-m', join(b, 'wlib-xc.map'), '-Ln', join(b, 'wlib-xc.lbl'), '-o', join(b, 'dbew-xc.lib'), join(b, 'wlib-xc.o')]);
+  // the counter build is larger than the $0400 of XFERIO: own configuration with a bigger area
+  writeFileSync(join(b, 'wlib-xc.cfg'), readFileSync(join(ROOT, 'wire', 'wlib.cfg'), 'utf8').replace('size = $0400, file = %O, fill', 'size = $0600, file = %O, fill')
+    .replace('start = $B400, size = $2C00', 'start = $B600, size = $2E00').replace('start = $E000, size = $0800', 'start = $E400, size = $0800')
+    .replace('start = $E800, size = $0D00', 'start = $EC00, size = $0D00'));
+  run('ld65', ['-C', join(b, 'wlib-xc.cfg'), '-m', join(b, 'wlib-xc.map'), '-Ln', join(b, 'wlib-xc.lbl'), '-o', join(b, 'dbew-xc.lib'), join(b, 'wlib-xc.o')]);
   run('ca65', ['-t', 'none', '-o', join(b, 'zt.o'), join(HERE, 'zt.s')]);
   run('ld65', ['-C', join(HERE, 'zt.cfg'), '-o', join(b, 'zt.bin'), join(b, 'zt.o')]);
 }
@@ -538,7 +542,7 @@ async function main() {
         console.log(`  mean ${(t.reduce((a, b) => a + b, 0) / nv).toFixed(0)} us, vs accesses * 15 us: ${(ratio.reduce((a, b) => a + b, 0) / nv).toFixed(2)}`);
       }
     } else {
-      const res = await runVice(pl, d64, boot, lbl, port, dir);
+      const res = await runVice(pl, d64, boot, PLAIN ? lbl0 : lbl, port, dir);
       const [bad, rows] = compareVice(pl, res);
       for (const r of rows) console.log(`  ${String(r.k).padStart(2)} acc ${String(r.acc).padStart(5)}  CIA ${String(r.us).padStart(7)} us  VICE ${String(r.cyc).padStart(8)} cycles  ${r.msg.length ? 'ERROR' : 'ok'}`);
       const ok = rows.filter((r) => !r.msg.length).length;

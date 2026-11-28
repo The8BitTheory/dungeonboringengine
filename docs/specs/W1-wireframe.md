@@ -380,6 +380,33 @@ boundary plus ≈ 60 cycles per skipped run, and the zero runs inside a row are 
 10 cycles per byte loop wins. Test DWGs of `vice_wire.js` are built without `[styles]` (the `hires` variant no longer reads
 `demo/wire/view.toml`).
 
+### W1c round 4: profile and cuts of the transfer CPU time (2026-11-28)
+
+Profile (VICE, monitor stopwatch between code labels of one VIEW, hires, rendered frame with ≈ 900 accesses, 83 ... 103 ms in
+VICE because the monitor build has the access counter off; µs of the stopwatch, rows = 144):
+
+| part | ms | note |
+|---|---|---|
+| zero bytes inside [nlo, nhi) (`@zc`) | 27 (frame A) / 11 + 14 (frame B, with the literal before it) | 5 000 zero bytes at 10 cycles; frame A has one long gap per row, frame B 2.5 runs per row |
+| scan of the mask groups (lo/hi locate) | 24 → 13 after the rewrite | was 310 cycles per row |
+| R18/R19 of each row | 11 | 2 accesses with ready wait, VDC bound |
+| fill emission (R31, R30) | 7.5 | VDC bound |
+| union with the extents, row advance, end of row | 4.5 + 4.2 + 1.8 | ≈ 100 cycles per row |
+| literal tail bytes / head / tail zeros | 4 + 1 | |
+
+Changes kept: (1) lo/hi locate unrolled (8 loads without bound check per step, false groups of a superset mask are cleared
+and the search continues; the highest group is clamped to VW - 1); (2) the first byte of a fill (R31) is written before the
+run is counted, so the VDC works while the CPU counts. VICE 12 rendered frames, plain lib: 68.7 → 64.8 ms (-6 %); Z64K
+10 frames: 70.0 → 67.5 ms. Verified: VICE preload 3 variants × 20 frames (mixed masks), hires with exact / superset / full masks,
+full tour hires and double 83/83, vice_demo 63/63; Z64K preload and full hires equal.
+
+Rejected (measured): mask based skipping of zero groups in a run, now with the rest of the group read first and a lowest-bit
+search (`@zr`): frame A 97.6 → 78.8 ms but frames with several short runs 83.1 → 85.7 and 61.1 → 63.4, mean 65.1 → 65.5 ms,
+and 170 bytes more code (XFER is 897 of 1 024 bytes). Not done: only R19 when the high byte of the update address is
+unchanged (≈ 1 ms, changes `acc` of the model), a group aligned extent instead of the byte exact one (no byte locate,
+changes the model), per-row `[nlo, nhi)` from the render core. The target of ≤ 40 ms is not reachable with the byte exact
+model: ≈ 14 ms are VDC accesses, ≈ 12 ms row set-up and union, ≈ 25 ms the run detection of the nonzero range.
+
 ## W2 – Outlines and patterns per wall style (model, 2026-11-28)
 
 Decision (user, 2026-11-28): non-occluding faces get their outline **and** a pattern per wall style; occluding faces
