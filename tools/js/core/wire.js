@@ -15,7 +15,7 @@ import { parseToml } from './io/toml.js';
 
 export const MODE_HIRES = 0, MODE_DOUBLE = 1;
 export const SIDE_NEAR = 0, SIDE_FAR = 1, SIDE_LEFT = 2, SIDE_RIGHT = 3;
-export const HDR = 32, POSEHDR = 16, NEARLEN = 12;
+export const HDR = 40, POSEHDR = 24, NEARLEN = 12;
 export const NOEDGE = 255;
 const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];          // N E S W
 const NBI = [0, 0, -1, 1], NBJ = [-1, 1, 0, 0];        // neighbour cell beyond the face: near, far, left, right
@@ -190,7 +190,9 @@ export function bakeDwg(cfg) {
     const len = POSEHDR + corners.length + near.length * NEARLEN;
     const blk = new Uint8Array(len);
     blk.set([amin & 255, amax & 255, bmin & 255, bmax & 255, ...cull.map((c) => c & 255), near.length, na,
-      ...le16(POSEHDR), ...le16(POSEHDR + corners.length), 0, 0]);
+      ...le16(POSEHDR), ...le16(POSEHDR + corners.length), 0, 0,
+      ...le16(Math.round(Math.cos(pose.theta) * 16384) & 0xFFFF), ...le16(Math.round(Math.sin(pose.theta) * 16384) & 0xFFFF),
+      Math.round(pose.ox * 256), Math.round(pose.oz * 256), 0, 0]);
     blk.set(corners, POSEHDR);
     near.forEach((e, n) => blk.set(e, POSEHDR + corners.length + n * NEARLEN));
     blocks.push(blk);
@@ -229,7 +231,9 @@ export function bakeDwg(cfg) {
   const c = new Uint8Array(total);
   c.set([0x44, 0x57, 1, cfg.mode, cfg.vw, cfg.height, ...le16(cfg.nc), ...le16(cfg.stride), ...le16(cfg.origin),
     cfg.turn, cfg.steps, npose, 0, ...le16(oYT), ...le16(oYB), ...le16(oDir), ...le16(total), ...le16(cam.k),
-    ...le16(oSty), ...le16(hz256 & 0xFFFF)]);
+    ...le16(oSty), ...le16(hz256 & 0xFFFF),
+    ...le16(Math.round(cam.fx * 64)), ...le16(Math.round(cam.fy * cfg.wallHeight / cam.k * 1048576 * cfg.eye)),
+    Math.round(cfg.near * 256), 0, 0, 0]);
   if (sty) c.set(sty, oSty);
   c.set(yt, oYT);
   c.set(yb, oYB);
@@ -266,6 +270,7 @@ export function parseDwg(c) {
   };
   d.yt = c.subarray(u16(16), u16(16) + 512);
   d.hz256 = s16(c[28], c[29]);
+  d.fx64 = u16(30); d.cfloor = s16(c[32], c[33]); d.near256 = c[34];
   d.styles = null;
   if (u16(26)) {
     const o = u16(26), n = c[o];
@@ -289,6 +294,7 @@ export function parseDwg(c) {
     const p = {
       amin: s8(c[o]), amax: s8(c[o + 1]), bmin: s8(c[o + 2]), bmax: s8(c[o + 3]),
       cull: [s8(c[o + 4]), s8(c[o + 5]), s8(c[o + 6]), s8(c[o + 7])], nnear: c[o + 8], na: c[o + 9],
+      c14: s16(c[o + 16], c[o + 17]), s14: s16(c[o + 18], c[o + 19]), ox256: c[o + 20], oz256: c[o + 21],
     };
     const oc = o + u16(o + 10), on = o + u16(o + 12);
     p.corner = (a, b) => {
@@ -328,7 +334,7 @@ export function poseIndex(d, kind, k) {
  * WVIEW model. tile(x, y) from mapAccess; pos = {x, y, v (base direction), pose (index)}.
  * Returns bitmap (vw * vh bytes, row by row), wbuf, idb, stats.
  */
-export function render(d, tile, pos) {
+export function render(d, tile, pos, scene = null) {
   const p = d.poses[pos.pose];
   const nc = d.nc, vh = d.vh, vw = d.vw;
   const wbuf = new Uint16Array(nc), idb = new Uint8Array(nc);
@@ -371,7 +377,18 @@ export function render(d, tile, pos) {
     }
   }
   edges(d, wbuf, idb, bm, st);
-  for (const f of deco) decorate(d, f, wbuf, idb, bm, st);
+  const spr = scene ? sprites(d, p, pos, scene) : [];
+  if (!spr.length) {
+    for (const f of deco) decorate(d, f, wbuf, idb, bm, st);
+  } else {                                            // W3: back to front, faces before sprites on equal keys
+    const items = [...deco.map((f, n) => ({ key: (f.e0[1] + f.e1[1]) >> 1, kind: 0, n, f })),
+      ...spr.map((o, n) => ({ key: o.w, kind: 1, n, o }))];
+    items.sort((a, b) => a.key - b.key || a.kind - b.kind || a.n - b.n);
+    for (const it of items) {
+      if (it.kind === 0) decorate(d, it.f, wbuf, idb, bm, st);
+      else blit(d, it.o, wbuf, bm, st);
+    }
+  }
   return { bitmap: bm, wbuf, idb, stats: st };
 }
 
@@ -538,5 +555,103 @@ function decorate(d, f, wbuf, idb, bm, st) {
   for (const l of S.pat[f.style] || []) {
     if (l.t === 'v') vline(colOf(e0, e1, l.u), l.ca, l.cb);
     else hline(colOf(e0, e1, l.u0), colOf(e0, e1, l.u1), l.c);
+  }
+}
+
+// ------------------------------------------------------------------ W3: monochrome sprites (SW v1)
+
+export const SUBOFS = [[-64, 64], [64, 64], [0, 0], [-64, -64], [64, -64]];   // drawing position p -> (x, z) in 1/256 cell
+const SUBPOS_VIEW = [[0, 1, 3, 4, 2], [3, 0, 4, 1, 2], [4, 3, 1, 0, 2], [1, 4, 0, 3, 2]];   // map.js (2.6)
+
+/** Parse an SW v1 sprite set (content without load address). */
+export function parseSw(c) {
+  if (c[0] !== 0x53 || c[1] !== 0x57 || c[2] !== 1) throw new WireError('SW: magic/version');
+  const u16 = (o) => c[o] | (c[o + 1] << 8);
+  const sw = { mode: c[3], na: c[4], np: c[5], ns: c[6], ni: c[7], amap: [c[8], c[9], c[10], c[11]], thr: [], img: [] };
+  for (let s = 0; s < sw.ns; s++) sw.thr.push(u16(16 + 2 * s));
+  const oi = u16(12), od = u16(14);
+  sw.index = c.subarray(oi, oi + sw.np * sw.na * sw.ns);
+  for (let n = 0; n < sw.ni; n++) {
+    const q = od + 6 * n;
+    const im = { w: c[q], h: c[q + 1], fx: c[q + 2], fy: c[q + 3], off: u16(q + 4) };
+    im.data = c.subarray(im.off, im.off + im.w * im.h * 2);
+    sw.img.push(im);
+  }
+  return sw;
+}
+
+/**
+ * Objects and items of the scene in view: scene = {objs: [{cell, set, dir, phase, flags}], content(x, y) -> byte,
+ * itemSet[64] (set + 1, 0 = none), itemPhase, sets[8] (parsed SW or null), mapW}. Order: object list, then items in
+ * cell order (j, i ascending like the face loop). Returns [{w, sx, y, img}] with the image to draw.
+ */
+function sprites(d, p, pos, scene) {
+  const out = [];
+  const v = pos.v, fx = DX[v], fy = DY[v], rx = DX[(v + 1) & 3], ry = DY[(v + 1) & 3];
+  const rel = new globalThis.Map();                   // map cell index -> (i, j)
+  for (let j = p.bmin; j < p.bmax; j++) {
+    for (let i = p.amin; i < p.amax; i++) {
+      const x = pos.x + i * rx + j * fx, y = pos.y + i * ry + j * fy;
+      if (x < 0 || y < 0 || x >= scene.mapW || y >= scene.mapH) continue;
+      rel.set(y * scene.mapW + x, [i, j, x, y]);
+    }
+  }
+  const one = (i, j, set, dir, phase, q) => {
+    const sw = scene.sets[set];
+    if (!sw) return;
+    const [ox, oz] = SUBOFS[SUBPOS_VIEW[v][q]];
+    const dx = i * 256 + ox - p.ox256, dz = j * 256 + oz - p.oz256;
+    const X = (dx * p.c14 - dz * p.s14) >> 14, Z = (dx * p.s14 + dz * p.c14) >> 14;
+    if (Z < d.near256) return;
+    const w = Math.min(65535, Math.floor(d.k * 256 / Z));
+    let s = 0;
+    while (s < sw.ns && w < sw.thr[s]) s++;
+    if (s >= sw.ns) return;
+    const a = dir === 0xFF ? 0 : (2 + v - dir) & 3;
+    const ii = sw.index[((phase % sw.np) * sw.na + sw.amap[a]) * sw.ns + s];
+    if (ii === 0xFE) return;
+    const im = sw.img[ii];
+    const sx = (d.nc >> 1) + Math.floor((X * d.fx64) / (Z * 64));
+    const y = rowOf(d, w, d.cfloor);
+    out.push({ w, x0: sx - im.fx, y0: y - im.fy, img: im });
+  };
+  for (const o of scene.objs || []) {
+    if (o.flags & 0x40) continue;
+    const r = rel.get(o.cell);
+    if (!r) continue;
+    one(r[0], r[1], o.set, o.dir, o.phase, o.flags & 7);
+  }
+  if (scene.content && scene.itemSet) {
+    for (const [, [i, j, x, y]] of rel) {
+      const it = scene.content(x, y) & 0x3F;
+      if (it && scene.itemSet[it]) one(i, j, scene.itemSet[it] - 1, 0xFF, scene.itemPhase || 0, 4);
+    }
+  }
+  return out;
+}
+
+/** Draw one sprite: per image pixel with mask bit 1, inside the viewport, column with o.w >= wbuf[x]: set to data. */
+function blit(d, o, wbuf, bm, st) {
+  const im = o.img;
+  const ppb = d.mode === MODE_HIRES ? 8 : 4;
+  for (let v = 0; v < im.h; v++) {
+    const y = o.y0 + v;
+    if (y < 0 || y >= d.vh) continue;
+    for (let u = 0; u < im.w * ppb; u++) {
+      const x = o.x0 + u;
+      if (x < 0 || x >= d.nc || o.w < wbuf[x]) continue;
+      const q = (v * im.w + Math.floor(u / ppb)) * 2;
+      const bit = d.mode === MODE_HIRES ? 0x80 >> (u & 7) : 0x80 >> (2 * (u & 3));
+      if (!(im.data[q] & bit)) continue;
+      const on = im.data[q + 1] & bit;
+      if (d.mode === MODE_HIRES) {
+        const b = y * d.vw + (x >> 3), m = 0x80 >> (x & 7);
+        bm[b] = on ? bm[b] | m : bm[b] & ~m;
+      } else {
+        const b = y * d.vw + (x >> 2), m = 0xC0 >> (2 * (x & 3));
+        bm[b] = on ? bm[b] | m : bm[b] & ~m;
+      }
+      st.pix++;
+    }
   }
 }

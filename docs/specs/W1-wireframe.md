@@ -496,3 +496,30 @@ Not done / rejected:
 
 Code size: W2 part 4 214 bytes (`w2pose` … `plot`); `wv_render` with W1 + W2 now 8 855 bytes. Variables: W2 adds
 ≈ 400 bytes to WBSS (deco list 264).
+
+## W3 – Monochrome sprites (model, 2026-11-28)
+
+Objects of the object list (`OBJN`/`OBJL` as DBE: cell, set 0 … 7, direction or `$FF`, phase, flags with sub-position
+bits 0–2 and invisible bit 6) and items of the content layer (`ITEMSET`, phase `ITEMPH`, direction `$FF`, centre) are
+drawn as pre-scaled monochrome bitmaps with mask. New function 9 `SPRITESET`: X = set 0 … 7, P0 = SW address (0 =
+delete); A = 1 format, 6 set number. Normative model: `sprites`, `blit`, `parseSw` in `wire.js`; tool
+`tools/js/core/wspr.js`, CLI `dbe.js wire sprite sprites.toml` (demo: `demo/wire/goblin.toml`, 4 392 bytes at `$4800`).
+
+DWG additions (compatible; offsets were already read from the header): header 40 bytes — 30–31 fx · 64 (word),
+32–33 floor height class c_floor (signed, rowOf of v = 0), 34 near · 256; pose block 24 bytes — 16–17 cos θ · 16384,
+18–19 sin θ · 16384 (signed), 20 ox · 256, 21 oz · 256.
+
+SW v1: see the header of `wspr.js` (header 16 bytes + NS thresholds, index table (phase · NA + ai) · NS + s, image
+directory 6 bytes per image, data as (mask, data) byte pairs per line; hires bit 7 leftmost, double 2 bits per pixel).
+
+Per object (order: object list, then items by cell in face-loop order j, i): only cells inside the pose rectangle and
+inside the map. Ground point in 1/256 cell: dx = 256 i + ox_p − ox256, dz = 256 j + oz_p − oz256 (sub-position offsets
+±64 from `SUBOFS` via the view table of `map.js`); X = (dx · c − dz · s) >> 14, Z = (dx · s + dz · c) >> 14
+(arithmetic shifts); Z < near256: skip. W = min(65535, floor(K · 256 / Z)); scale s = first with W ≥ thr[s] (none:
+skip); viewing angle a = (2 + v − o) & 3 (o = `$FF`: 0); image = index[((phase mod NP) · NA + angle_map[a]) · NS + s]
+(`$FE`: skip); sx = NC/2 + floor(X · fx64 / (64 Z)); foot row y = rowOf(W, c_floor); top left = (sx − fx, y − fy).
+Pixels: mask bit 1, inside the viewport, column with W ≥ wbuf[x] → pixel = data bit.
+
+Order after the edge pass: without sprites the W2 faces as before. With sprites: W2 faces (key (W0 + W1) >> 1) and
+sprites (key W) back to front (ascending key; faces before sprites on equal keys; otherwise list order). Painter's
+order between sprites and non-occluding faces (as DBE P6i), exact per column against occluding walls.
