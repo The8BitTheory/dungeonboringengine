@@ -117,27 +117,75 @@ wx_xfer:
         sta     VDCD
 
 ; ---- rows
-@row:   ldy     d_vw            ; last nonzero byte (down), else empty
-        dey
-@h:     lda     (x_fp),y
-        bne     @hf
-        dey
-        bne     @h
-        lda     (x_fp),y        ; byte 0 (Y = 0)
-        bne     @hf
-        lda     #$FF
+@row:
+        ldy     #0              ; first nonzero byte: OR of 8 bytes per step (reads up to 7 bytes behind the row)
+@lg:
+        lda     (x_fp),y
+        iny
+        ora     (x_fp),y
+        iny
+        ora     (x_fp),y
+        iny
+        ora     (x_fp),y
+        iny
+        ora     (x_fp),y
+        iny
+        ora     (x_fp),y
+        iny
+        ora     (x_fp),y
+        iny
+        ora     (x_fp),y
+        bne     @lloc
+        iny
+        cpy     d_vw
+        bcc     @lg
+@empty: lda     #$FF
         sta     x_nlo
         lda     #0
         sta     x_nhi
         beq     @un
-@hf:    iny
-        sty     x_nhi
-        ldy     #0              ; first nonzero byte (up; exists)
+@lloc:  tya
+        sec
+        sbc     #7
+        tay
 @l:     lda     (x_fp),y
         bne     @lf
         iny
         bne     @l
-@lf:    sty     x_nlo
+@lf:    cpy     d_vw            ; found only behind the row: empty
+        bcs     @empty
+        sty     x_nlo
+        ldy     d_vw            ; last nonzero byte: 8 bytes per step downwards (stops at the first nonzero, >= nlo)
+        dey
+@hg:
+        lda     (x_fp),y
+        dey
+        ora     (x_fp),y
+        dey
+        ora     (x_fp),y
+        dey
+        ora     (x_fp),y
+        dey
+        ora     (x_fp),y
+        dey
+        ora     (x_fp),y
+        dey
+        ora     (x_fp),y
+        dey
+        ora     (x_fp),y
+        bne     @hloc
+        dey
+        jmp     @hg
+@hloc:  tya
+        clc
+        adc     #7
+        tay
+@h:     lda     (x_fp),y
+        bne     @hf
+        dey
+        jmp     @h
+@hf:    iny
+        sty     x_nhi
 @un:    ldy     x_rr            ; union with the previous extent, store the new one
         lda     x_nlo
         cmp     (x_elo),y
@@ -200,7 +248,7 @@ wx_xfer:
 :       sta     x_lim
         ldy     x_nlo
 @pa:    cpy     x_lim
-        bcs     @tail
+        bcs     @tl1
         lda     (x_fp),y
         iny
         cmp     (x_fp),y
@@ -214,6 +262,7 @@ wx_xfer:
         sbc     #2
         sta     x_xs
         txa
+        beq     @zc
 @cnt:   iny
         cpy     x_nhi
         bcs     @fe
@@ -244,6 +293,12 @@ wx_xfer:
         bne     @fc
 @fn:    ldy     x_en
         jmp     @pa
+@tl1:   jmp     @tail
+@zc:    iny                     ; zeros: the run ends before the last nonzero byte (nhi - 1), no bound needed
+        lda     (x_fp),y
+        beq     @zc
+        lda     #0
+        jmp     @fe
 @l2:    dey
 @l1:    tax                     ; literal byte at Y - 1
         beq     @lw
@@ -315,18 +370,25 @@ wx_xfer:
         lda     argy
         and     #1
         bne     @done
-:       lda     VDCA            ; vertical blank (status bit 5)
+        lda     pg0             ; same low bytes: only R12 changes (atomic, latched at the start of a frame)
+        cmp     pg1
+        beq     @f12
+:       lda     VDCA            ; else wait for vertical blank (status bit 5) and write R12 and R13
         and     #$20
         beq     :-
-        lda     x_hid
+@f12:   lda     x_hid
         asl
         tay
         lda     pg0+1,y         ; display start R12/R13 = hidden page
         ldx     #12
         jsr     wrreg
+        lda     pg0
+        cmp     pg1
+        beq     @fl
         lda     pg0,y
         ldx     #13
         jsr     wrreg
+@fl:
         lda     x_hid
         sta     pg_show
 @done:  lda     #CR_LIB

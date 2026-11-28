@@ -31,7 +31,7 @@ const ROOT = dirname(dirname(HERE));
 const OUT = join(ROOT, 'build', 'wire', 'test');
 const MA = 0x0C4C, MB = 0x0C4D, ME = 0x0C4E;           // markers
 const TAB = 0x1A00;                                    // result table of zt.s
-const PAGES = [0x0000, 0x4000];
+const PAGES = [0x0000, parseInt(process.argv.includes('--page1') ? process.argv[process.argv.indexOf('--page1') + 1] : '0x4000')];   // --page1 0x4080: different low bytes (vblank wait path)
 const STUB = `dbe${vs.VERSION}.stub`;
 
 const args = process.argv.slice(2);
@@ -56,7 +56,7 @@ function build() {
   run('sh', [join(ROOT, 'engine', 'build.sh')]);
   run('sh', [join(ROOT, 'wire', 'build.sh')]);
   const b = join(ROOT, 'build', 'wire');
-  run('ca65', ['-t', 'none', '-I', join(ROOT, 'engine'), '-DXCOUNT', '-o', join(b, 'wlib-xc.o'), join(ROOT, 'wire', 'wlib.s')]);
+  run('ca65', ['-t', 'none', '-I', join(ROOT, 'engine'), '-DXCOUNT', ...(process.env.XDEF ? [process.env.XDEF] : []), '-o', join(b, 'wlib-xc.o'), join(ROOT, 'wire', 'wlib.s')]);
   run('ld65', ['-C', join(ROOT, 'wire', 'wlib.cfg'), '-m', join(b, 'wlib-xc.map'), '-Ln', join(b, 'wlib-xc.lbl'), '-o', join(b, 'dbew-xc.lib'), join(b, 'wlib-xc.o')]);
   run('ca65', ['-t', 'none', '-o', join(b, 'zt.o'), join(HERE, 'zt.s')]);
   run('ld65', ['-C', join(HERE, 'zt.cfg'), '-o', join(b, 'zt.bin'), join(b, 'zt.o')]);
@@ -231,7 +231,7 @@ function basic(pl, z64k, wvRender) {
   if (MODE === 'preload') add(`55 bank 1:poke ${wvRender},96:bank 15`);   // RTS at wv_render: VIEW keeps the preloaded frame
   add('60 poke 3072,0:poke 3073,96:poke 3074,255:poke 3075,255:sys 3331,12,0,0:rreg a,x,y:if a<>0 then r=11:goto 8995');
   add('70 poke 3072,0:poke 3073,64:poke 3074,0:poke 3075,0:sys 3331,1,0,0:rreg a,x,y:if a<>0 then r=12:goto 8995');
-  add('80 poke 3072,0:poke 3073,0:poke 3074,0:poke 3075,64:sys 3331,15,0,0:rreg a,x,y:if a<>0 then r=13:goto 8995');
+  add(`80 poke 3072,0:poke 3073,0:poke 3074,${PAGES[1] & 255}:poke 3075,${PAGES[1] >> 8}:sys 3331,15,0,0:rreg a,x,y:if a<>0 then r=13:goto 8995`);
   add('100 read t,a,b,c0,c1,c2,c3,ra,rb:if t<0 then 8000');
   add('110 if t=0 then poke 3072,a-256*int(a/256):poke 3073,int(a/256):sys 3331,2,b,0:goto 100');
   add('120 if t=1 then sys 3331,3,a,0:goto 100');

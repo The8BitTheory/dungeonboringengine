@@ -165,9 +165,10 @@ W1d animation and BASIC demo · W2 non-occluding faces and doors · W3 monochrom
 
 ## Result W1b (render core, 2026-11-28)
 
-`wv_render` in `wire/render.s` (variables `wire/wbss_r.s`), 3 483 bytes of code ($B8CC–$C666), no new WTAB tables,
-about 80 bytes of variables. Zero page: ZPB ($63–$72) and ZP1 ($FC/$FD); ZP0 is not used. Self-modifying code:
-table operands of the column loops are patched per segment of at most 256 columns.
+`wv_render` in `wire/render.s` (variables `wire/wbss_r.s`). After W1b-2 (below): 4 397 bytes of code ($B8CC–$C9F8),
+no new WTAB tables, about 160 bytes of variables. Zero page: ZPB ($63–$72), ZP0 ($FA/$FB, neighbour test) and ZP1
+($FC/$FD). Self-modifying code: table operands of the column loops are patched per segment of at most 256 columns.
+(Steps 0–7 below: 3 483 bytes, ZP0 unused.)
 
 Test `node wire/test/sim_view.js` (lib with `-DSIM`, `VIEW` without the transfer). It compares the frame buffer with
 `render()`, both with direct calls (rb_* + `wv_render`) and through `SETPOS`/`MOVE`/`VIEW k` against `animPose`.
@@ -210,7 +211,46 @@ Rejected or not attempted (estimates, no prototype):
 - Fewer `SITE` patches per z segment (shared bases): ≈ 1 000 (0.5 %).
 - Changing the face order: not allowed (equal w keeps the first face, so the order changes idb).
 
-Changes outside render.s: `wire/wlib.s` only skips `jsr wx_xfer` under `SIM`. `wire.js` needed no fix.
+### W1b-2: inner faces, further optimisation (2026-11-28, on top of b4ac869)
+
+Model change in `render()` (main agent): a face is skipped when the cell beyond it is blocked (OCCLUDING and all four
+walls; `tsm` bit 6). In asm: `nbtest` (neighbour steps per side computed once per pose, bounds against the map,
+outside: outer tile), called before the corners are read. Model effect per frame (hires): 53 → 17 face tests,
+30 → 9.5 faces, 1 723 → 633 z columns (301 flat, 452 written), 21 → 6.5 divisions, 27 run ends in the edge pass.
+New baseline measured with it (target hires avg ≤ 120 000):
+
+| Step | hires avg (max) | double avg (max) | Forecast | Actual (hires) |
+|---|---|---|---|---|
+| 8 inner-face test (model change), new baseline | 124 766 (219 426) | 93 250 (173 086) | – | (−50 918 vs. step 7) |
+| 9 edge scan compares the 9-bit depth class (two loop copies for class bit 8, own loop for empty columns); top/bottom only looked up when the class changes | 119 801 | 92 210 | −7 000 | −4 965 |
+| 10 cell loop: per row the in-map range ka … kb of cells (`rrange`), no per-cell 16-bit coordinates and bounds; outer cells skipped when the outer tile has no faces; cell coordinates only for relevant cells (`setxy`) | 116 391 | 88 800 | −5 000 … −7 000 | −3 410 |
+| 11 whole face hidden: lower bound of the W high byte per 16-column block (`bmn`, raised after each face over its fully covered blocks); a face whose largest W lies below all its blocks is skipped before the division | 115 904 (217 243) | 89 281 (179 900) | −4 000 (max case −30 000) | −487 (case 10/12/3/2: 221 791 → 198 575) |
+| 12 run end: last byte/mask computed once and reused for the next run start and for the columns of spans/vertical edges | **114 239 (211 515)** | **87 263 (172 831)** | −3 000 (max −9 000) | −1 665 (max −5 728) |
+
+Old vs. new: step 7 (old model) 175 684 / max 412 463; step 8 (new model) 124 766 / 219 426; final 114 239 / 211 515
+(hires, ≈ 57 ms average at 2 MHz). Double: 127 617 → 93 250 → 87 263 (max 172 831).
+Final split (hires / double): clear + pose 12 402 / 7 150, cells + face tests 26 613 / 26 633, z setup + division
+7 774 / 7 782, z loops 26 525 / 13 862, edge pass 40 924 / 31 836. Edge pass detail (hires, `--defs SIM_NOERUN` /
+`SIM_NOVRUN`): horizontal spans ≈ 8 900, vertical runs ≈ 4 900. The max case (x = 8, y = 1, v = 2, pose 3, 67.5°):
+cells + face tests 44 138, z setup 24 520, z loops 46 947, edge pass 83 509 with 90 run ends (≈ 650 cycles each).
+
+Note on step 9: the first version was slower (128 022) because `cmp ccl` overwrote the carry that still had to
+select the class half (bit 8). That made extra run ends: 133 instead of 90 in a 45° pose, with an identical image.
+Fixed with separate entries `escan_c0`/`escan_c1`.
+
+Rejected (measured or estimated with the JS model):
+- Per-block z skipping (8/16/32 columns, test and skip inside the face loop): with the inner-face model it skips
+  173 of 633 columns per frame (≈ −7 000 gross, ≈ −3 000 net after the block tests and the loop counter). Only
+  the whole-face part (step 11) was implemented. In the max case the per-block skip would add 743 − 534 columns.
+- Tracking the top and bottom line as separate runs: in all frames of the demo map the top and the bottom change
+  together (eye = 0.5), so no run end would be saved.
+- Not clearing `wl` and division by a reciprocal table: not bit-exact in all configurations (see above).
+
+Code size: render grew by 914 bytes to 4 397 (above the ≈ 4 KB guide; lib code ends at $CCEA, 790 bytes free below
+$D000).
+
+Changes outside render.s: `wire/wlib.s` only skips `jsr wx_xfer` under `SIM`. `wire.js` needed no fix; the
+inner-face rule came from the main agent.
 
 ## Result W1c (transfer and page flip, 2026-11-28)
 
@@ -252,3 +292,35 @@ Open: (1) the scan dominates; the render core could keep per-row min/max byte co
 touch many rows) or the transfer could scan with an unrolled loop (estimate: 12 → 8 cycles per byte, not measured); the first changes W1b. (2) Interrupts stay on:
 the Kernal screen editor IRQ may touch the VDC (cursor) and corrupt an access sequence; not seen in the test runs (cursor
 off while BASIC runs); to be re-checked in the game.
+
+### W1c follow-up: scan, flip, runs (2026-11-28)
+
+Baseline = the first W1c version, measured again with the same frames and the same render.s in Z64K (CIA 2, hires 512 × 144):
+
+| | old | new |
+|---|---|---|
+| transfer only (preload, 10 frames) | 112.4 ms | 100.5 ms (-11 %) |
+| full tour (21 VIEW calls) | 174.9 ms | 158.2 ms (-10 %) |
+
+double 512 × 144 and small 320 × 100 (new): transfer 100.4 / 53.1 ms, full tour 141.9 / 98.4 ms. All equal to the model
+(VICE preload 3 × 20 and full 3 × 83 VIEW calls with and without the access counter; Z64K preload and full, 3 variants;
+VICE also with page 1 = `$4080`, i.e. different low bytes).
+1. **Scan with OR of 8 bytes** (`lda (fp),y / iny / ora (fp),y` × 8, 7 cycles per byte plus the loop; lo ascending, hi
+   descending; a group that hits is searched byte by byte; the OR may read up to 7 bytes behind the row, a hit found only
+   there counts as empty; VW must be ≤ 248). Measured in VICE on an empty frame without flip: 67.5 → 51 ms; on rendered
+   frames ≈ 5 ms (4.5 %), because the locate steps and the per-row work remain. Absolute,Y with patched operands was
+   estimated worse (patching 8 operands per row ≈ 30 000 cycles per frame) and not built. The scan is still ≈ 40 % of the
+   transfer; the real fix is per-row extents from the render core.
+2. **Flip without vblank wait** if `pg0` and `pg1` have the same low byte: only R12 is written (one register, atomic).
+   The display start is latched once per frame: VICE 3.10 takes R12/R13 after the last displayed line (`vdc.c`, "Screen
+   address will be taken after last displayed line"); Z64K has `display_start_latch` / `set_latches` in `MOS8563` (class
+   inspected for names only, not decompiled, no frame dump taken); for the real 8563 the vdc-basic notes only say "probably
+   latched at the frame start (presumption)". Saves ≈ 8 ms (mean half a frame). With different low bytes the vblank
+   wait and R12 + R13 stay. Caveat: without the wait the old page is still displayed until the next frame start, so a
+   following VIEW must not start writing into it earlier than that; a VIEW takes ≥ 50 ms here, a frame is 16.7 to 20 ms.
+3. **Zero runs inside [nlo, nhi)**: a run of ≥ 3 zero bytes is counted with `iny / lda (fp),y / beq` (10 instead of
+   15 cycles per byte, no bound check, because the last byte nhi - 1 is nonzero). ≈ 1 % on rendered frames. Literal
+   bytes and nonzero fills are paced by the VDC wait (≈ 28 cycles per access), so nothing to gain there; clearing happens in
+   that wait already.
+
+Code size of xfer.s now 739 bytes (was 636).

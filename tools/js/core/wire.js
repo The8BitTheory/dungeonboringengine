@@ -18,6 +18,7 @@ export const SIDE_NEAR = 0, SIDE_FAR = 1, SIDE_LEFT = 2, SIDE_RIGHT = 3;
 export const HDR = 32, POSEHDR = 16, NEARLEN = 12;
 export const NOEDGE = 255;
 const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];          // N E S W
+const NBI = [0, 0, -1, 1], NBJ = [-1, 1, 0, 0];        // neighbour cell beyond the face: near, far, left, right
 
 export class WireError extends Error {
   constructor(msg) { super(msg); this.name = 'WireError'; }
@@ -279,6 +280,8 @@ export function render(d, tile, pos) {
         if (side === SIDE_LEFT && i < p.cull[2]) continue;
         if (side === SIDE_RIGHT && i > p.cull[3]) continue;
         if (!t.walls[sideFace[side]]) continue;
+        const nb = tile(pos.x + (i + NBI[side]) * rx + (j + NBJ[side]) * fx, pos.y + (i + NBI[side]) * ry + (j + NBJ[side]) * fy);
+        if ((nb.flags & 4) && nb.walls[0] && nb.walls[1] && nb.walls[2] && nb.walls[3]) continue;   // inner face
         const [[a0, b0], [a1, b1]] = faceCorners(i, j, side);
         let e0 = p.corner(a0, b0), e1 = p.corner(a1, b1);
         if (e0[1] === 0 && e1[1] === 0) continue;

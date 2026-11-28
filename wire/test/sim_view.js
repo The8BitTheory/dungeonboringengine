@@ -9,6 +9,7 @@
 //   --max        per-case cycles (one sim65 run per case; default: the tested subset) -> max and average
 //   --phases     cycle shares: clear + pose, cells + face tests, z setup + division, z loops, edge pass (extra builds
 //                with SIM_NOFACES, SIM_NOEDGES, SIM_NOZ, SIM_NOZL: phases skipped)
+//   --defs A,B   extra assembler defines for the main build (e.g. SIM_NOERUN, SIM_NOVRUN: span drawing skipped)
 // Builds build/wire/sim/wsim*.prg (cl65, lib with -DSIM: VIEW without transfer).
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, mkdtempSync } from 'node:fs';
@@ -24,6 +25,7 @@ const OUT = join(ROOT, 'build', 'wire', 'sim');
 const args = process.argv.slice(2);
 const FULL = args.includes('--full'), NOCYC = args.includes('--no-cycles');
 const MAX = args.includes('--max'), PHASES = args.includes('--phases');
+const EXTRA = args.includes('--defs') ? args[args.indexOf('--defs') + 1].split(',') : [];
 const ONLY = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
 const DMP_AT = 0x4000, DWG_AT = 0x6000, FB = 0x8000;
 
@@ -137,7 +139,7 @@ for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) if (!(tile(
 const cells = FULL ? walk : walk.filter((_, i) => i % 4 === 0);
 const viewCells = FULL ? walk : walk.filter((_, i) => i % 16 === 5);
 
-const prg = build('wsim');
+const prg = build('wsim', EXTRA);
 const lb = labels(prg);
 let fails = 0;
 const summary = [];

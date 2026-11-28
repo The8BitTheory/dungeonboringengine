@@ -3,6 +3,6 @@
 set -e
 cd "$(dirname "$0")"
 mkdir -p ../build/wire
-ca65 -t none -I ../engine -o ../build/wire/wlib.o wlib.s
+ca65 -t none -I ../engine $XDEF -o ../build/wire/wlib.o wlib.s
 ld65 -C wlib.cfg -m ../build/wire/wlib.map -Ln ../build/wire/wlib.lbl -o ../build/wire/dbew.lib ../build/wire/wlib.o
 ls -l ../build/wire/dbew.lib
