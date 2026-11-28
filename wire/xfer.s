@@ -1,4 +1,374 @@
-; dbew transfer (W1c): frame buffer -> hidden VRAM page, page flip. Placeholder until W1c.
+; dbew transfer (W1c, docs/specs/W1-wireframe.md 6): frame buffer -> hidden VRAM page, page flip.
+;
+; Per row r: nonzero range [nlo, nhi) of the FB row; write range [aa, bb) = union with the previous extent of this
+; page (ext_lo/ext_hi; empty = lo $FF, hi 0, so min/max work; page without ext_ok bit: [0, VW)). Empty: skipped.
+; Otherwise R18/R19 (unless the write continues where the last one ended), then runs: >= 3 equal bytes as fill
+; (R31 = byte, R30 = n - 1; VDC: R31 writes 1 byte, R30 = m copies it m more times, address continues; verified in
+; VICE 3.10 and Z64K), else literal R31 writes. Ready bit ($D600 bit 7) before every $D601 access. Nonzero FB bytes
+; that are written are cleared (FB zero afterwards). A fill never exceeds 255 bytes (VW < 256).
+; The CPU work for the next run (scan, clear) runs while the VDC is busy: the wait loop is the last step before each
+; data write. $FF00 = $7E (I/O) only inside; code and variables are outside $D000-$DFFF.
+; Zero page: ZPB $63-$72 (saved by the stub for VIEW) and $FA-$FD.
         .segment LIBSEG
+
+VDCA    = $D600
+VDCD    = $D601
+
+x_fp    = ZPB+0                 ; FB row pointer
+x_elo   = ZPB+2                 ; ext_lo / ext_hi of the hidden page
+x_ehi   = ZPB+4
+x_va    = ZPB+6                 ; VRAM address of the row start (page + origin + r * stride)
+x_le    = ZPB+8                 ; VRAM address after the last write
+x_lv    = ZPB+10                ; <> 0: x_le valid
+x_rr    = ZPB+11                ; row
+x_xs    = ZPB+12                ; start of a run / temp
+x_bb    = ZPB+13                ; write range end (exclusive)
+x_lim   = ZPB+14                ; bb - 2 (clamped): runs only start below
+x_en    = ZPB+15                ; end of a run
+x_nlo   = $FA                   ; nonzero range of the new row
+x_nhi   = $FB
+x_hid   = $FC                   ; hidden page 0/1
+x_aa    = $FD                   ; write range start
+
+.macro ACNT n
+.ifdef XCOUNT
+.repeat n
+        inc     xc_acc
+        bne     :+
+        inc     xc_acc+1
+:
+.endrepeat
+.endif
+.endmacro
+
+.ifdef SIM
 wx_xfer:
         rts
+.else
+wx_xfer:
+        lda     pg_show
+        eor     #1
+        sta     x_hid
+        asl
+        tax
+        clc                     ; VRAM address of row 0 = page + origin
+        lda     pg0,x
+        adc     d_origin
+        sta     x_va
+        lda     pg0+1,x
+        adc     d_origin+1
+        sta     x_va+1
+        lda     #<ext_lo        ; extents of the hidden page: 200 bytes per page
+        sta     x_elo
+        lda     #>ext_lo
+        sta     x_elo+1
+        lda     #<ext_hi
+        sta     x_ehi
+        lda     #>ext_hi
+        sta     x_ehi+1
+        lda     x_hid
+        beq     @p0
+        clc
+        lda     x_elo
+        adc     #200
+        sta     x_elo
+        bcc     :+
+        inc     x_elo+1
+:       clc
+        lda     x_ehi
+        adc     #200
+        sta     x_ehi
+        bcc     @p0
+        inc     x_ehi+1
+@p0:    jsr     pgmask          ; A = 1 << hidden page
+        and     ext_ok
+        bne     @ok
+        ldy     d_vh            ; extents unknown: whole row
+@pf:    dey
+        lda     #$00
+        sta     (x_elo),y
+        lda     d_vw
+        sta     (x_ehi),y
+        cpy     #0
+        bne     @pf
+@ok:    lda     #<FB
+        sta     x_fp
+        lda     #>FB
+        sta     x_fp+1
+        lda     #0
+        sta     x_rr
+        sta     x_lv
+.ifdef XCOUNT
+        sta     xc_acc
+        sta     xc_acc+1
+.endif
+        lda     #CR_LIBIO_W     ; I/O on
+        sta     MMUCR
+        lda     #24             ; R24 bit 7 = 0 (fill mode)
+        sta     VDCA
+:       bit     VDCA
+        bpl     :-
+        lda     VDCD
+        sta     x_r24
+        bpl     @row
+        and     #$7F
+:       bit     VDCA
+        bpl     :-
+        sta     VDCD
+
+; ---- rows
+@row:   ldy     d_vw            ; last nonzero byte (down), else empty
+        dey
+@h:     lda     (x_fp),y
+        bne     @hf
+        dey
+        bne     @h
+        lda     (x_fp),y        ; byte 0 (Y = 0)
+        bne     @hf
+        lda     #$FF
+        sta     x_nlo
+        lda     #0
+        sta     x_nhi
+        beq     @un
+@hf:    iny
+        sty     x_nhi
+        ldy     #0              ; first nonzero byte (up; exists)
+@l:     lda     (x_fp),y
+        bne     @lf
+        iny
+        bne     @l
+@lf:    sty     x_nlo
+@un:    ldy     x_rr            ; union with the previous extent, store the new one
+        lda     x_nlo
+        cmp     (x_elo),y
+        bcc     @a1
+        lda     (x_elo),y
+@a1:    sta     x_aa
+        lda     x_nlo
+        sta     (x_elo),y
+        lda     x_nhi
+        cmp     (x_ehi),y
+        bcs     @b1
+        lda     (x_ehi),y
+@b1:    sta     x_bb
+        lda     x_nhi
+        sta     (x_ehi),y
+        lda     x_aa
+        cmp     x_bb
+        bcc     @go
+        jmp     @next           ; nothing to write
+@go:    clc                     ; start address
+        lda     x_va
+        adc     x_aa
+        sta     x_xs
+        lda     x_va+1
+        adc     #0
+        tay
+        lda     x_lv
+        beq     @sa
+        lda     x_xs
+        cmp     x_le
+        bne     @sa
+        cpy     x_le+1
+        beq     @na
+@sa:    tya
+        ldx     #18
+        jsr     wrreg
+        lda     x_xs
+        ldx     #19
+        jsr     wrreg
+        ACNT    2
+@na:    lda     #31             ; R31 for the data
+        sta     VDCA
+        lda     x_nlo
+        cmp     #$FF
+        bne     @nz
+        lda     x_bb            ; new row empty: only the previous extent, zeros
+        sec
+        sbc     x_aa
+        jsr     zrun
+        jmp     @rd
+@nz:    sec                     ; zeros in front of the nonzero range
+        sbc     x_aa
+        beq     :+
+        jsr     zrun
+:       lda     x_nhi           ; runs of the nonzero range [nlo, nhi) start below nhi - 2
+        sec
+        sbc     #2
+        bcs     :+
+        lda     #0
+:       sta     x_lim
+        ldy     x_nlo
+@pa:    cpy     x_lim
+        bcs     @tail
+        lda     (x_fp),y
+        iny
+        cmp     (x_fp),y
+        bne     @l1             ; literal byte, Y = x + 1
+        iny
+        cmp     (x_fp),y
+        bne     @l2
+        tax                     ; >= 3 equal bytes at x ... x + 2 (Y = x + 2)
+        tya
+        sec
+        sbc     #2
+        sta     x_xs
+        txa
+@cnt:   iny
+        cpy     x_nhi
+        bcs     @fe
+        cmp     (x_fp),y
+        beq     @cnt
+@fe:    tax                     ; X = byte, Y = end
+        sty     x_en
+:       bit     VDCA
+        bpl     :-
+        stx     VDCD            ; R31: first byte
+        lda     #30
+        sta     VDCA
+        tya
+        clc
+        sbc     x_xs            ; n - 1
+:       bit     VDCA
+        bpl     :-
+        sta     VDCD            ; R30: n - 1 more copies
+        lda     #31
+        sta     VDCA
+        ACNT    2
+        txa
+        beq     @fn
+        lda     #0              ; clear the run in the FB while the VDC fills
+@fc:    dey
+        sta     (x_fp),y
+        cpy     x_xs
+        bne     @fc
+@fn:    ldy     x_en
+        jmp     @pa
+@l2:    dey
+@l1:    tax                     ; literal byte at Y - 1
+        beq     @lw
+        lda     #0
+        dey
+        sta     (x_fp),y
+        iny
+@lw:    bit     VDCA
+        bpl     @lw
+        stx     VDCD
+        ACNT    1
+        jmp     @pa
+@tail:  cpy     x_nhi           ; fewer than 3 bytes left: literal
+        bcs     @tz
+        lda     (x_fp),y
+        tax
+        beq     @tw
+        lda     #0
+        sta     (x_fp),y
+@tw:    iny
+:       bit     VDCA
+        bpl     :-
+        stx     VDCD
+        ACNT    1
+        jmp     @tail
+@tz:    lda     x_bb            ; zeros behind the nonzero range
+        sec
+        sbc     x_nhi
+        beq     @rd
+        jsr     zrun
+@rd:    clc                     ; the write ended at va + bb
+        lda     x_va
+        adc     x_bb
+        sta     x_le
+        lda     x_va+1
+        adc     #0
+        sta     x_le+1
+        lda     #$FF
+        sta     x_lv
+@next:  clc
+        lda     x_fp
+        adc     d_vw
+        sta     x_fp
+        bcc     :+
+        inc     x_fp+1
+:       clc
+        lda     x_va
+        adc     d_stride
+        sta     x_va
+        bcc     :+
+        inc     x_va+1
+:       inc     x_rr
+        lda     x_rr
+        cmp     d_vh
+        jcc     @row
+
+; ---- end: R24, extents, page flip
+        lda     x_r24
+        bpl     @nr
+        lda     #24
+        sta     VDCA
+:       bit     VDCA
+        bpl     :-
+        lda     x_r24
+        sta     VDCD
+@nr:    jsr     pgmask
+        ora     ext_ok
+        sta     ext_ok
+        lda     argy
+        and     #1
+        bne     @done
+:       lda     VDCA            ; vertical blank (status bit 5)
+        and     #$20
+        beq     :-
+        lda     x_hid
+        asl
+        tay
+        lda     pg0+1,y         ; display start R12/R13 = hidden page
+        ldx     #12
+        jsr     wrreg
+        lda     pg0,y
+        ldx     #13
+        jsr     wrreg
+        lda     x_hid
+        sta     pg_show
+@done:  lda     #CR_LIB
+        sta     MMUCR
+        rts
+
+wrreg:  stx     VDCA
+:       bit     VDCA
+        bpl     :-
+        sta     VDCD
+        rts
+
+; A = n >= 1 zero bytes at the update address (R31 selected): fill (n >= 3) or literal; R31 selected afterwards
+zrun:   tax
+        cmp     #3
+        bcc     @lit
+:       bit     VDCA
+        bpl     :-
+        lda     #0
+        sta     VDCD
+        lda     #30
+        sta     VDCA
+        dex
+:       bit     VDCA
+        bpl     :-
+        stx     VDCD
+        lda     #31
+        sta     VDCA
+        ACNT    2
+        rts
+@lit:   lda     #0
+@lw:    bit     VDCA
+        bpl     @lw
+        sta     VDCD
+        ACNT    1
+        dex
+        bne     @lw
+        rts
+
+pgmask: lda     #1              ; A = 1 << x_hid
+        ldx     x_hid
+        beq     :+
+        asl
+:       rts
+.endif

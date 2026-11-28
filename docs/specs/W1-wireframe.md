@@ -211,3 +211,44 @@ Rejected or not attempted (estimates, no prototype):
 - Changing the face order: not allowed (equal w keeps the first face, so the order changes idb).
 
 Changes outside render.s: `wire/wlib.s` only skips `jsr wx_xfer` under `SIM`. `wire.js` needed no fix.
+
+## Result W1c (transfer and page flip, 2026-11-28)
+
+Files: `wire/xfer.s` (`wx_xfer`), `wire/wbss_x.s`, test `wire/test/vice_wire.js` with helper `wire/test/zt.s` (bank 0 `$1300`:
+pattern fill, checksum, timed call with CIA 2, VRAM dump). Code: 636 bytes (`wx_xfer`, `zrun`, `wrreg`, `pgmask`).
+
+**Fill semantics** (tiny test programs, VICE 3.10 and Z64K, identical): R31 = byte writes one byte, R30 = m then writes
+m further copies, so m + 1 bytes in total; the update address afterwards points behind the last byte (a literal R31 write
+continues there). Checked for n = 3 ... 255. Hence R30 = n − 1 as in section 6. R24 bit 7 must be 0; `wx_xfer` clears it
+only if it is set and restores it at the end.
+
+**Implementation notes.** Extent of an empty row = (lo `$FF`, hi 0), so the union is min/max; a page without ext_ok bit
+is pre-filled with [0, VW) first. A row is scanned for lo (up) and hi (down); the write range [aa, bb) is split into zeros
+in front of nlo (fill/literal without reading the frame buffer), the nonzero range [nlo, nhi) (run detection, only there)
+and zeros behind nhi; this gives exactly the accesses of `encodeVdc`. Only nonzero frame buffer bytes are cleared (during
+the VDC wait). `encodeVdc` needed a fix: an empty new row wrote [prev lo, VW) instead of only the previous extent (inflated
+`acc` by up to 20 % after empty rows; fixed in `wire.js`).
+
+**Tests** (`node wire/test/vice_wire.js [--mode preload|full] [--emu vice|z64k] [--plain] [--variant hires,double,small]`):
+preload = frames of `render()` plus synthetic ones (empty, all `$FF`, `$55`, noise, runs of exactly 3, bytes at the row
+ends, no-flip frames) loaded into the frame buffer, `wv_render` patched to RTS; full = MOVE/VIEW tour with all
+intermediate frames (22 actions, 83 VIEW calls). Both pages are pre-filled with a pattern (never touched outside the
+viewport). Variants: hires 512 × 144 origin 1608, double 512 × 144, hires 320 × 100 origin 4020.
+- VICE (checks per VIEW: whole VRAM `$0000-$7FFF`, R12/R13, `pg_show`, ext_ok, ext_lo/ext_hi, frame buffer zero, VDC
+  accesses = `acc` of the model, counter in the `-DXCOUNT` build): preload 3 × 20 frames, full 3 × 83 VIEW calls: all equal,
+  also with the normal lib (`--plain`, without access counter).
+- Z64K (checksum of VRAM and R12/R13 in the BASIC program): preload 3 × 10, full 3 × 21 VIEW calls: all equal.
+
+**Time per VIEW** (CIA 2, FAST 2 MHz; calibration loop 327 680 cycles = 175.9 ms, i.e. 1.86 MHz effective with the Kernal
+IRQ; interrupts enabled), transfer only (preload, Z64K): hires mean 114 ms (80 ... 182 ms, the maximum is the synthetic
+`$FF` frame), double 114 ms, small 58 ms. With render (full tour, Z64K): hires 187 ms, double 165 ms, small 112 ms. VICE
+cycle counts agree within ±5 % (VICE does not model the VDC wait, so the VDC share is smaller there). VDC accesses
+(model): hires mean 940, i.e. 14 ms at 15 µs, so the measured time is about 8 times `acc · 15 µs`. The transfer is **CPU bound**, not VDC bound: pure scan of an empty frame
+without flip (no VDC access) 67.5 ms = 126 000 cycles (12 cycles per byte for lo and hi scan over 9 216 bytes), the VDC
+accesses ≈ 14 ms, the vertical blank wait of the flip up to one frame (not measured separately), the rest is run
+detection and clearing (≈ 14 cycles per byte inside [nlo, nhi) and per cleared byte of a fill).
+
+Open: (1) the scan dominates; the render core could keep per-row min/max byte columns (≈ 800 plots, but vertical runs
+touch many rows) or the transfer could scan with an unrolled loop (estimate: 12 → 8 cycles per byte, not measured); the first changes W1b. (2) Interrupts stay on:
+the Kernal screen editor IRQ may touch the VDC (cursor) and corrupt an access sequence; not seen in the test runs (cursor
+off while BASIC runs); to be re-checked in the game.
