@@ -48,6 +48,9 @@ function build(name, defs = []) {
     '-o', prg, ...src], { cwd: OUT, stdio: 'inherit' });
   for (const s of src) { const o = s.replace(/\.[^.]+$/, '.o'); if (existsSync(o)) rmSync(o); }
   if (r.status !== 0) throw new Error(`cl65 failed (${name})`);
+  const map = readFileSync(prg.replace(/\.prg$/, '.map'), 'latin1');
+  const lo = /^WLOW\s+([0-9A-F]+)\s+([0-9A-F]+)/m.exec(map);
+  if (lo && parseInt(lo[2], 16) > 0x1BFF) throw new Error(`LOWSEG ends at $${lo[2]} (limit $1BFF)`);
   return prg;
 }
 

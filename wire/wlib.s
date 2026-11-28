@@ -22,7 +22,7 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
 .ifdef SIM
 .define LIBSEG "LIBCODE"
 .define XFERSEG "LIBCODE"
-.define LOWSEG "LIBCODE"
+.define LOWSEG "WLOW"            ; sim65: $1300 (wire/test/sim/wsim.cfg)
 .else
 .define LIBSEG "CODE"
 .define XFERSEG "XFER"
@@ -315,6 +315,7 @@ w_geomset:
         dex
         cpx     #$FF
         bne     :-
+        jsr     qsinit          ; W2 quarter-square tables ($F500-$F8FF)
         lda     #1
         sta     geom_ok
         jmp     ok

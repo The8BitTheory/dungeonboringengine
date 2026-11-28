@@ -504,6 +504,43 @@ Not done / rejected:
 Code size: W2 part 4 214 bytes (`w2pose` … `plot`); `wv_render` with W1 + W2 now 8 855 bytes. Variables: W2 adds
 ≈ 400 bytes to WBSS (deco list 264).
 
+### W2-2: speed, quarter-square tables, code in bank 0 (2026-11-28, on top of 2aaa857)
+
+Tool: `node wire/test/prof_view.js [config] [--case x,y,v,pose] [--every n]`. It runs the sim65 build image in a
+JS 6502 interpreter (`wire/test/prof6502.js`, official opcodes with page-cross and branch penalties) and prints
+cycles per routine label. Every profiled frame is checked against `render()`; the totals agree with sim65.
+
+| Step (hires-styled avg, max; double-styled avg) | hires-styled | double-styled | Forecast | Actual |
+|---|---|---|---|---|
+| base = W2 step 5 | 280 487 (846 535) | 223 209 | – | – |
+| 6 x-major loop: pixels collected in a pending byte (written at byte / row change, row range checked only then), column offset in Y instead of pointer increments, 8-bit counter fast path, flags skip the faceW add (dW = 0) and the DDA step (d = 0) | 257 584 | 213 904 | −24 000 | −22 903 |
+| 7 quarter-square multiplication (tables f(n) = ⌊n²/4⌋, n = 0 … 511, lo $F500 / hi $F700, built by GEOMSET with `qsinit`; for a factor b the zero page pointers QSLO + b / QSHI + b give f(a + b) directly, f(\|a − b\|) is computed explicitly): rowOf 2 × 2 bytes, faceW k · dW (low 24 bits), colOf numerator 4 × 1 and denominator 3 × 1 | 240 855 | 197 587 | −26 000 | −16 729 |
+| 8 code size: `qpart` as a subroutine, one `qmul16` (rowOf, colOf precomputation, DDA start) instead of the shift-add `umul`, visibility patch by a 10-byte template | 244 754 | 201 348 | +3 000 | +3 899 |
+| 9 code size: `mul24` replaced by the shared `kmul` (k × dW, also the depth-pass clip), grouped patch lists `psites` for the cold `SITE` sequences of `rclear` and `redges` | **247 272 (727 336)** | **202 682 (581 628)** | +2 000 | +2 518 (hires unstyled +2 480: 144 707) |
+
+Final hires-styled profile (≈ 247 000): the W1 part of the frame ≈ 145 000. The edge scan, vertical runs, `rclear`,
+`nbtest` and the depth loops are the largest items there. The decoration pass is ≈ 102 000: x-major loop ≈ 27 000,
+vertical lines (`vrun`) ≈ 8 000, colOf division ≈ 6 000, rowOf tail (negation, shift) ≈ 4 500, the rest spread
+over setup and calls.
+
+Memory (real build): `dbew.lib` XFER $B000–$B380, CODE $B400–$D5F8, so **2 567 bytes are free** in $B400–$DFFF
+for W3. `dbew.lo` (LOW, bank 0) $1300–$1BF3 = 2 292 bytes (12 left). The quarter-square tables take $F500–$F8FF.
+Moved to LOW (`.segment LOWSEG`, two ranges): `rdeco`, `outh`, `outv`, `ddw`, `facc`, `kmul`, `qpart`, `qmul16`,
+`qset`, `qsinit`, `rowof`, `colpre`, `colof`, `udiv8`, `udiv`, `vline`, `hline`, `savlac0`, `lstart` and
+`lrstep`, `vis`, `pxcol`, `plot`. sim65: `wsim.cfg` MAIN starts at $1300 with segment WLOW first (`LOWSEG` =
+"WLOW" under SIM in `wlib.s`; the exe header takes its load address from `__MAIN_START__`), then the C harness
+from ≈ $1BF4; the C stack stays at $2C00–$2DFF. `sim_view.js` aborts if WLOW ends above $1BFF.
+
+Target not reached: hires-styled avg 247 272 instead of ≤ 200 000 (max 846 535 → 727 336). The next steps
+need code space, which is used up (LOW full, main must keep 2.5 KB for W3):
+- Run-slice line drawing (one remainder update per row run instead of per column), measured in the model: 292
+  x-major columns per frame, mostly shallow lines. Forecast ≈ −16 000, ≈ +250 bytes.
+- rowOf via y = (w·c + hz256 · 2^12) >> 20 (one 2-byte shift instead of the 3-byte shift by 4 plus the add):
+  ≈ −2 000.
+- A second table pair f(\|n − 255\|) for the difference term would need 2 KB in total ($F410–$FBFF is 2 032
+  bytes): not possible.
+- Patch lists instead of inline `SITE` in `zpass`: −≈ 100 bytes, but ≈ +1 500 cycles per frame; not done.
+
 ## W3 – Monochrome sprites (model, 2026-11-28)
 
 Objects of the object list (`OBJN`/`OBJL` as DBE: cell, set 0 … 7, direction or `$FF`, phase, flags with sub-position

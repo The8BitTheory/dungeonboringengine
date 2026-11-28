@@ -68,6 +68,11 @@ ndph:   .res 4
 ccl8:   .res 1                  ; edge pass: class bit 8 of the run, class of x + 1
 ncl:    .res 1
 ncl8:   .res 1
+psx:    .res 1                  ; psites: saved X, Y, list offset
+psy:    .res 1
+psz:    .res 1
+psl:    .res 1                  ; psites: table + offset
+psh:    .res 1
 fo0:    .res 1                  ; face: corner offset of e0
 zys:    .res 1                  ; saved Y (plot)
 rb0:    .res 1                  ; edge pass: first byte and mask of the run, of the next run, column masks
@@ -108,7 +113,8 @@ dpat:   .res 2                  ; pattern, entries left, offset, current entry
 dn:     .res 1
 dq:     .res 1
 pent:   .res 6
-fdw:    .res 3                  ; dW of the face
+fdw:    .res 3
+fk:     .res 2                  ; facc: x - sx0                  ; dW of the face
 ax:     .res 2                  ; current column / row of a line
 ay:     .res 2
 lac:    .res 3                  ; acc of faceW at ax

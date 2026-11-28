@@ -4,7 +4,7 @@
 
    Scene file (little endian): "DWS1", then records (type byte first):
      0                          end
-     1 addr(2) len(2) data      copy into memory (not into the harness $2000-$2DFF or the lib code $B000-$CFFF)
+     1 addr(2) len(2) data      copy into memory (not into the lib code $1300-$1BFF, the harness up to $2DFF or the lib code $B000-$DFFF)
      2 f x y p0(2) .. p3(2)     lib call (A = f, X, Y; parameter block P0-P3) -> 'C' f a x y p0..p3
      3 addr(2) len(2)           read out -> 'D' addr len data
      4 addr(2) len(2)           clear memory
@@ -49,7 +49,7 @@ int main(int argc, char **argv)
         switch (t) {
         case 1:
             a = rd16(); n = rd16();
-            if (a < 0x0200 || (a < 0x2E00 && a + n > 0x2000) || (a < 0xE000 && a + n > 0xB000)
+            if (a < 0x0200 || (a < 0x2E00 && a + n > 0x1300) || (a < 0xE000 && a + n > 0xB000)
                 || (unsigned long)a + n > 0x10000UL) return 3;
             if (fread((void *)a, 1, n, in) != n) return 2;
             break;
