@@ -1,11 +1,11 @@
 # Dungeon Boring Engine, wireframe view (dbew, docs/specs/W1-wireframe.md): demo on the demo map.
-# Needs VDC-BASIC v3 (BOOT) for the frame around the view and dbe0.2.stub / dbew.lib.
+# Needs VDC-BASIC v3 (BOOT) for the frame around the view and dbe0.2.stub / dbew.lo (bank 0 $1300) / dbew.lib (bank 1 $B000).
 # Keys: W forward, S back, A/D sideways, Q/E turn, T turn around, X quit. Every move is animated (MOVE P3 frames).
 # Bank 1: DMP $4000, DWG $6000, frame buffer $8000. VRAM: page 0 at 0, page 1 at 16384 (640 x 200 bitmap each).
 1 poke 57,0:poke 58,64:clr:trap 9000
 2 if peek(dec("1c03"))<>dec("30") then print"needs vdc-basic v3 (run boot)":end
 10 print"wireframe demo ...":bank 0
-20 bload"dbe0.2.stub",b0,u8:bload"dbew.lib",b1,u8:if ds<>0 then 9100
+20 bload"dbe0.2.stub",b0,u8:bload"dbew.lo",b0,u8:bload"dbew.lib",b1,u8:if ds<>0 then 9100
 30 sys 3328:rreg a,x,y:if a<>0 or x<>1 then 9100
 40 bload"demo.dmp",b1,u8:bload"wire.dwg",b1,u8:if ds<>0 then 9100
 # 640 x 200 bitmap without attributes, 64 KB VRAM, both pages cleared, frame around the view (x 64-575, y 20-163)

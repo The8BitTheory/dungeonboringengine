@@ -4,7 +4,7 @@
 //   --nostyles  DWG without the [styles] table (until W2 exists in the assembly renderer)
 //   --keys S    key hook build for tests: demo.bas takes the keys from S (W S A D Q E T, no X) instead of GETKEY and ends
 //               with the debug cartridge ($D7FF = 0) when they are used up (disk dbew-demo-keys.d81)
-// Files: boot (VDC-BASIC v3 boot loader with RUN"DEMO"), vdcbasic3, dbe0.2.stub, dbew.lib, demo (demo.bas
+// Files: boot (VDC-BASIC v3 boot loader with RUN"DEMO"), vdcbasic3, dbe0.2.stub, dbew.lib, dbew.lo, demo (demo.bas
 // tokenized from $4001), demo.dmp ($4000), wire.dwg ($6000).
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -50,7 +50,7 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
   if (existsSync(disk)) rmSync(disk);
   sh('c1541', ['-format', 'dbew demo,01', 'd81', disk, '-write', boot, 'boot', '-write', join(VDC, 'vdcbasic3.bin'), 'vdcbasic3',
     '-write', join(ROOT, 'build', `dbe${VERSION}.stub`), `dbe${VERSION}.stub`,
-    '-write', join(ROOT, 'build', 'wire', 'dbew.lib'), 'dbew.lib', '-write', prog, 'demo',
+    '-write', join(ROOT, 'build', 'wire', 'dbew.lib'), 'dbew.lib', '-write', join(ROOT, 'build', 'wire', 'dbew.lo'), 'dbew.lo', '-write', prog, 'demo',
     ...Object.entries(files).flatMap(([n, p]) => ['-write', p, n])]);
   return { disk, files, cfg, dwg, map: m };
 }

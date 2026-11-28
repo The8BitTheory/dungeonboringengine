@@ -147,7 +147,14 @@ in one file: `$B000` entry, then the transfer code (segment XFER, runs with I/O 
 `$B400` the rest (may lie under I/O, the lib runs with `$FF00 = $7F`); `$E000–$E7FF` variables (incl. page extents
 and row masks, read with I/O on), `$E800–$F4FF` tables (W buffer, id buffer, row table, tile tables), `$F500–$FBFF`
 free (W3: sprites; also free space behind a small DMP). Bank 0 as DBE (stub `$0D00`, parameter block `$0C00`,
-`$1C00–$3FFF` VDC-BASIC never written; `$1300–$1BFF` unused by dbew). Zero page as DBE (`$FA–$FD`; `$63–$72` only in
+`$1C00–$3FFF` VDC-BASIC never written). **Second code file `dbew.lo`** (bank 0 `$1300–$1BFF`, 2 304 bytes, DBE's engine
+buffer, which dbew does not use; common RAM during every lib call, so code there runs with I/O on or off): PRG with load
+address `$1300`, source segment `LOWSEG` (`LOW` in the link, `LOWHDR` = load address), built together with `dbew.lib`
+by `wire/build.sh` (ld65 writes it as `<output>.lo`, renamed to `build/wire/dbew.lo`). Until routines move there it holds
+one version byte at `$1300` (`low_start`). **Load sequence** (BASIC): `bload"dbe0.2.stub",b0` · `bload"dbew.lo",b0` ·
+`bload"dbew.lib",b1` · `sys 3328` (INIT); the demo disk carries all three files. The test helper `wire/test/zt.s` lives
+at `$0E00–$0F4F` (VIC sprite area, free in C128 mode) with its result table at `$1000–$10FF` (key definitions, not used
+in the tests). Zero page as DBE (`$FA–$FD`; `$63–$72` only in
 `VIEW` and `GEOMSET`, saved by the stub). VRAM: two pages given by the game (e.g. `$0000` and `$4000`); only the
 viewport rectangle is written. (Layout changed 2026-11-28 after W1 round 3: code had reached `$CDC6` of `$CFFF`.)
 

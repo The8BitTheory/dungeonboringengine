@@ -14,10 +14,10 @@
 //            with the model; the timing table is saved to the disk image (BSAVE) and read back
 // Timing per VIEW: CIA 2 (us, helper zt.s TCALL, FAST) in both emulators; VICE additionally the monitor stopwatch.
 //
-// Layout of the test (bank 0): stub $0D00, helper zt.s $1300, result table $1A00 (8 bytes per VIEW).
+// Layout of the test (bank 0): stub $0D00, helper zt.s $0E00, result table $1000 (8 bytes per VIEW).
 // VICE monitor port: --port, else DBE_VICE_PORT, else 6640; only 6640-6644 are tried. Only the own VICE/Z64K process is
 // ended. No sleep: breakpoints and the exit code (debug cartridge $D7FF); timeouts are guards only.
-import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, renameSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -30,7 +30,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = dirname(dirname(HERE));
 const OUT = join(ROOT, 'build', 'wire', 'test');
 const MA = 0x0C4C, MB = 0x0C4D, ME = 0x0C4E;           // markers
-const TAB = 0x1A00;                                    // result table of zt.s
+const TAB = 0x1000;                                    // result table of zt.s
 const PAGES = [0x0000, parseInt(process.argv.includes('--page1') ? process.argv[process.argv.indexOf('--page1') + 1] : '0x4000')];   // --page1 0x4080: different low bytes (vblank wait path)
 const STUB = `dbe${vs.VERSION}.stub`;
 
@@ -63,6 +63,7 @@ function build() {
     .replace('start = $B400, size = $2C00', 'start = $B600, size = $2E00').replace('start = $E000, size = $0800', 'start = $E400, size = $0800')
     .replace('start = $E800, size = $0D00', 'start = $EC00, size = $0D00'));
   run('ld65', ['-C', join(b, 'wlib-xc.cfg'), '-m', join(b, 'wlib-xc.map'), '-Ln', join(b, 'wlib-xc.lbl'), '-o', join(b, 'dbew-xc.lib'), join(b, 'wlib-xc.o')]);
+  renameSync(join(b, 'dbew-xc.lib.lo'), join(b, 'dbew-xc.lo'));
   run('ca65', ['-t', 'none', '-o', join(b, 'zt.o'), join(HERE, 'zt.s')]);
   run('ld65', ['-C', join(HERE, 'zt.cfg'), '-o', join(b, 'zt.bin'), join(b, 'zt.o')]);
 }
@@ -245,12 +246,12 @@ function basic(pl, z64k, wvRender) {
   const L = [];
   const add = (s) => L.push(s);
   add('1 poke 57,0:poke 58,64:clr:trap 9000');
-  add(`10 bank 0:poke 3148,96:poke 3149,96:poke 3150,96:bload"${STUB}",b0,u8:bload"zt",b0,u8:bload"dbew.lib",b1,u8`);
+  add(`10 bank 0:poke 3148,96:poke 3149,96:poke 3150,96:bload"${STUB}",b0,u8:bload"zt",b0,u8:bload"dbew.lo",b0,u8:bload"dbew.lib",b1,u8`);
   add('12 bload"dmp",b1,u8:bload"dwg",b1,u8:if ds<>0 then r=60:goto 8995');
   add('20 sys 3328:rreg a,x,y:if a<>0 or x<>1 then r=10:goto 8995');
   add('30 bank 15:poke 54784,25:poke 54785,(peek(54785) and 15) or 128');
   add('40 poke 54784,28:poke 54785,peek(54785) or 16');
-  add('50 sys 4864:sys 4873');
+  add('50 sys 3584:sys 3593');
   if (MODE === 'preload') add(`55 bank 1:poke ${wvRender},96:bank 15`);   // RTS at wv_render: VIEW keeps the preloaded frame
   add('60 poke 3072,0:poke 3073,96:poke 3074,255:poke 3075,255:sys 3331,12,0,0:rreg a,x,y:if a<>0 then r=11:goto 8995');
   add('70 poke 3072,0:poke 3073,64:poke 3074,0:poke 3075,0:sys 3331,1,0,0:rreg a,x,y:if a<>0 then r=12:goto 8995');
@@ -259,11 +260,11 @@ function basic(pl, z64k, wvRender) {
   add('110 if t=0 then poke 3072,a-256*int(a/256):poke 3073,int(a/256):sys 3331,2,b,0:goto 100');
   add('120 if t=1 then sys 3331,3,a,0:goto 100');
   add('130 k=a:if t=3 then k=0:f$="f"+mid$(str$(a),2):bload(f$),b1,u8:bload("l"+mid$(str$(a),2)),b1,u8:bload("h"+mid$(str$(a),2)),b1,u8:if ds<>0 then r=61:goto 8995');
-  add('140 poke 2832,4:poke 2833,k:poke 2834,b:sys 3148:sys 4870:sys 3149');
+  add('140 poke 2832,4:poke 2833,k:poke 2834,b:sys 3148:sys 3590:sys 3149');
   if (z64k) add('150 gosub 3000');
   add('160 goto 100');
   if (z64k) {
-    add('3000 sys 4867:fr=peek(2864)-1:q=6656+8*fr');
+    add('3000 sys 3587:fr=peek(2864)-1:q=4096+8*fr');
     add('3010 if peek(q+4)<>0 then r=70:goto 8995');
     add('3020 if peek(q+5)<>ra or peek(q+6)<>rb then r=71:goto 8995');
     add('3030 if peek(2848)<>c0 or peek(2849)<>c1 or peek(2850)<>c2 or peek(2851)<>c3 then r=100+fr:goto 8995');
@@ -271,7 +272,7 @@ function basic(pl, z64k, wvRender) {
   }
   add('8000 sys 3150');
   add('8990 r=0');
-  add(z64k ? '8995 bank 0:poke 6904,r:poke 6905,fr:poke 6906,peek(2864):bsave"res",b0,p6656 to p6912,u8:bank 15:if r>=70 and r<200 then sys 4876:bank 0:bsave"vram",b0,p16384 to p49152,u8:bank 15\n8996 poke dec("d7ff"),r:end' : '8995 bank 15:poke dec("d7ff"),r:end');
+  add(z64k ? '8995 bank 0:poke 4344,r:poke 4345,fr:poke 4346,peek(2864):bsave"res",b0,p4096 to p4352,u8:bank 15:if r>=70 and r<200 then sys 3596:bank 0:bsave"vram",b0,p16384 to p49152,u8:bank 15\n8996 poke dec("d7ff"),r:end' : '8995 bank 15:poke dec("d7ff"),r:end');
   add('9000 r=200+er:goto 8995');
   // DATA: one record per call
   const recs = [];
@@ -292,7 +293,7 @@ function makeDisk(pl, variant, d64, xc, lbl) {
   const b = join(ROOT, 'build', 'wire');
   const dir = join(OUT, variant);
   mkdirSync(dir, { recursive: true });
-  const files = [[STUB, join(ROOT, 'build', STUB)], ['zt', join(b, 'zt.bin')], ['dbew.lib', join(b, xc ? 'dbew-xc.lib' : 'dbew.lib')]];
+  const files = [[STUB, join(ROOT, 'build', STUB)], ['zt', join(b, 'zt.bin')], ['dbew.lib', join(b, xc ? 'dbew-xc.lib' : 'dbew.lib')], ['dbew.lo', join(b, xc ? 'dbew-xc.lo' : 'dbew.lo')]];
   writeFileSync(join(dir, 'dmp'), pl.dmp);
   writeFileSync(join(dir, 'dwg'), pl.dwg.bytes);
   files.push(['dmp', join(dir, 'dmp')], ['dwg', join(dir, 'dwg')]);
@@ -366,7 +367,7 @@ async function runVice(pl, d64, boot, lbl, port, dir) {
         await m.cmd(`disable ${cr}`);
         await m.cmd('bank ram00');
         cur.tab = await m.mem(TAB + 8 * (res.shots.length & 31), 8);    // zt.s wraps its table pointer (idx * 8 mod 256)
-        res.cal = await m.mem(0x1AF0, 4);
+        res.cal = await m.mem(TAB + 0xF0, 4);
         cur.par = await m.mem(0x0C00, 8);
         await m.cmd('bank ram01');
         const nb = d.vw * d.vh;
@@ -512,7 +513,7 @@ async function main() {
     mkdirSync(dir, { recursive: true });
     const pl = plan(variant);
     const z = EMU === 'z64k';
-    if (z && pl.views.length > 31) throw new Error(`Z64K: at most 31 VIEW calls (table $1A00), plan has ${pl.views.length}: lower --frames`);
+    if (z && pl.views.length > 31) throw new Error(`Z64K: at most 31 VIEW calls (table $1000), plan has ${pl.views.length}: lower --frames`);
     const bas = join(dir, 'boot.bas'), boot = join(dir, 'boot.prg');
     writeFileSync(bas, basic(pl, z, (z || PLAIN ? lbl0 : lbl).wv_render));
     vs.tok(bas, boot);

@@ -1,20 +1,20 @@
-; zt.s: test helper of wire/test/vice_wire.js (bank 0, $1300-$13FF, called with SYS after BANK 15: I/O visible)
-;   $1300 (4864) PREFILL   FAST mode (VIC screen off, $D030 = 1), VRAM $0000-$7FFF = pattern lo ^ hi ^ $A5, clears the result index
-;   $1303 (4867) CHECKSUM  VRAM $0000-$7FFF: a += b, c += a (16 bit each) -> $0B20-$0B23 (a lo/hi, c lo/hi)
-;   $1309 (4873) CALIB     65536 x (dex/bne) = 327680 CPU cycles timed with CIA 2 -> $1AF0 (us, 32 bit): 1 MHz = 327680, 2 MHz = 163840
-;   $130C (4876) DUMP      VRAM $0000-$7FFF -> bank 0 $4000-$BFFF (for BSAVE after an error)
-;   $1306 (4870) TCALL     call F,X,Y ($0B10-$0B12) via the stub ($0D03), timed with CIA 2 (32-bit us),
-;                          A/R12/R13 afterwards; entry k of the table at $1A00 (8 bytes): us (4), A, R12, R13, 0
+; zt.s: test helper of wire/test/vice_wire.js (bank 0, $0E00-$0F4F, called with SYS after BANK 15: I/O visible)
+;   $0E00 (3584) PREFILL   FAST mode (VIC screen off, $D030 = 1), VRAM $0000-$7FFF = pattern lo ^ hi ^ $A5, clears the result index
+;   $0E03 (3587) CHECKSUM  VRAM $0000-$7FFF: a += b, c += a (16 bit each) -> $0B20-$0B23 (a lo/hi, c lo/hi)
+;   $0E09 (3593) CALIB     65536 x (dex/bne) = 327680 CPU cycles timed with CIA 2 -> $10F0 (us, 32 bit): 1 MHz = 327680, 2 MHz = 163840
+;   $0E0C (3596) DUMP      VRAM $0000-$7FFF -> bank 0 $4000-$BFFF (for BSAVE after an error)
+;   $0E06 (3590) TCALL     call F,X,Y ($0B10-$0B12) via the stub ($0D03), timed with CIA 2 (32-bit us),
+;                          A/R12/R13 afterwards; entry k of the table at $1000 (8 bytes): us (4), A, R12, R13, 0
 ; Z64K: ready bit ($D600 bit 7) before every $D601 access.
 VDCA    = $D600
 VDCD    = $D601
 STUB    = $0D03
-TAB     = $1A00
+TAB     = $1000
 IDX     = $0B30
 PAR     = $0B10
         .setcpu "6502"
         .segment "LOADADDR"
-        .word   $1300
+        .word   $0E00
         .segment "CODE"
         jmp     prefill
         jmp     checksum
@@ -177,16 +177,16 @@ calib:  lda     #$FF
         sec
         lda     #$FF
         sbc     $DD04
-        sta     $1AF0
+        sta     $10F0
         lda     #$FF
         sbc     $DD05
-        sta     $1AF1
+        sta     $10F1
         lda     #$FF
         sbc     $DD06
-        sta     $1AF2
+        sta     $10F2
         lda     #$FF
         sbc     $DD07
-        sta     $1AF3
+        sta     $10F3
         rts
 
 dump:   jsr     setaddr0

@@ -22,15 +22,27 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
 .ifdef SIM
 .define LIBSEG "LIBCODE"
 .define XFERSEG "LIBCODE"
+.define LOWSEG "LIBCODE"
 .else
 .define LIBSEG "CODE"
 .define XFERSEG "XFER"
+.define LOWSEG "LOW"            ; bank 0 $1300-$1BFF (dbew.lo, loaded next to the stub): common RAM during every lib call
 .endif
 
 .ifndef SIM
         .segment "LOADADDR"
         .word   LIB
+        .segment "LOWHDR"
+        .word   LOW_BASE
 .endif
+LOW_BASE = $1300
+LOW_SIZE = $0900
+
+; dbew.lo placeholder until routines move into LOWSEG: version byte at $1300 (the file always exists, the loaders load it)
+        .segment LOWSEG
+        .export low_start
+low_start:
+        .byte   WBW_VERSION
 
         .export dbe_entry := entry
         .export bss_start, bss_end, code_end, argx, argy, map_ok, pos, vdir, px, py, map_w, map_h
