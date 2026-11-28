@@ -1,0 +1,279 @@
+#!/usr/bin/env node
+// Demo test of the wireframe demo (demo/wire/demo.bas, docs/specs/W1-wireframe.md): boots build/demo/wire/dbew-demo.d81 in x128
+// (VDC-BASIC boot -> demo.bas -> stub, dbew.lib), drives a key tour and compares both VRAM pages with the model at every prompt.
+//
+// Usage: node wire/test/vice_demo.js [--keys WSAD...] [--styles] [--port N] [--timeout S] [--no-build]
+//                                    [--z64k [--shots DIR] [--at 0,1,3]]
+//   Default: DWG without [styles] (--styles: styled DWG of demo/wire/view.toml, W2).
+//   VICE flow (as test/vice_demo.js of DBE): the harness stops at the Kernal GETIN ($FFE4); at the prompt of demo.bas (BASIC line
+//   2000, empty keyboard buffer) it reads the 32 KB of VRAM (`bank vdc`), pg_show, and compares with the model; then it writes the
+//   next key into the keyboard buffer ($034A, count $D0). Event driven; the end is the last prompt (quit). Port 6640-6644.
+//   Model: MOVE = tools/js/core/move.js; frames = wire.js render() with animPose (k = 1 ... n, then k = 0); a blocked MOVE
+//   (X <> 0) draws nothing (demo.bas line 2110); both pages as in the transfer (page extents); the frame around the view
+//   (VDR 62,18,516,148 and 60,16,520,152 on both pages) is the outline model `frame()`.
+//   --z64k   no monitor: key hook disks (build.js --keys), one Z64K run per checkpoint (keys up to it), the VDC frame at the end
+//            is dumped by wire/test/Z64KShot.java (reflection) and written as PNG to DIR (default build/demo/wire/shots).
+// Time per key: monitor stopwatch from the key to the next prompt (clocks = us at 1 MHz; the demo runs the moves with FAST).
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import * as W from '../../tools/js/core/wire.js';
+import { move } from '../../tools/js/core/move.js';
+import { encodePng } from '../../tools/js/core/io/png.js';
+import * as vs from '../../test/lib/vice.js';
+import * as db from '../../demo/wire/build.js';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = dirname(dirname(HERE));
+const GETIN = 0xFFE4;
+const PAGES = [0x0000, 0x4000];
+const ACTION = { W: 0, S: 1, A: 2, D: 3, Q: 4, E: 5, T: 6 };
+// tour: moves, blocked moves (walls ahead / behind / aside), turns, turn around
+const TOUR = 'WWWWSSADADQWWEETWWWQDQWWAAWDDSEEWWWWTWWSSSDAQWAAEWDTWWWWWWSSSA';
+
+const args = process.argv.slice(2);
+const opt = (n, d = null) => { const i = args.indexOf(`--${n}`); return i < 0 ? d : args[i + 1]; };
+const flag = (n) => args.includes(`--${n}`);
+const KEYS = (opt('keys', TOUR)).toUpperCase();
+const STYLES = flag('styles');
+const TMO = parseInt(opt('timeout', flag('z64k') ? '1200' : '600'), 10);
+const hex = (v, n = 4) => v.toString(16).padStart(n, '0');
+
+// ------------------------------------------------------------------ model
+/** Frame of demo.bas line 120: VDR x,y,w,h as outlines (one pixel wide), 640 x 200 bitmap, stride 80. */
+function frame(vram, base) {
+  const rect = (x, y, w, h) => {
+    for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) {
+      if (yy === y || yy === y + h - 1 || xx === x || xx === x + w - 1) vram[base + yy * 80 + (xx >> 3)] |= 0x80 >> (xx & 7);
+    }
+  };
+  rect(62, 18, 516, 148);
+  rect(60, 16, 520, 152);
+}
+
+class Model {
+  constructor(d, map, nostyles) {
+    this.d = d; this.map = map;
+    this.tile = W.mapAccess(map);
+    this.vram = new Uint8Array(65536);
+    for (const b of PAGES) frame(this.vram, b);
+    this.ext = [null, null]; this.ok = [false, false]; this.show = 0;
+    this.pos = map.start; this.dir = map.direction;
+    this.views = 0;
+  }
+
+  /** One VIEW call (flip): bitmap through the page model. */
+  view(bm) {
+    const d = this.d, hid = 1 - this.show;
+    const prev = this.ok[hid] ? this.ext[hid] : null;
+    const e = W.encodeVdc(bm, d.vw, d.vh, d.stride, prev);
+    for (let r = 0; r < d.vh; r++) {
+      const nw = e.ext[r];
+      const pv = prev ? prev[r] : [0, d.vw];
+      let a = nw ? nw[0] : d.vw, b = nw ? nw[1] : 0;
+      if (pv) { a = Math.min(a, pv[0]); b = Math.max(b, pv[1]); }
+      if (a >= b) continue;
+      this.vram.set(bm.subarray(r * d.vw + a, r * d.vw + b), PAGES[hid] + d.origin + r * d.stride + a);
+    }
+    this.ext[hid] = e.ext; this.ok[hid] = true; this.show = hid; this.views++;
+    return e.acc;
+  }
+
+  render(x, y, v, pose) { return W.render(this.d, this.tile, { x, y, v, pose }).bitmap; }
+  xy(c) { return { x: c % this.map.width, y: Math.floor(c / this.map.width) }; }
+
+  /** demo.bas line 230: first view. */
+  start() { const p = this.xy(this.pos); this.view(this.render(p.x, p.y, this.dir, 0)); }
+
+  /** One key (lines 2020-2140). Returns {moved, frames}. */
+  key(k) {
+    const act = ACTION[k];
+    const old = { ...this.xy(this.pos), v: this.dir };
+    const mv = move(this.map, this.pos, this.dir, [], act);
+    if (mv.x !== 0) return { moved: false, frames: 0 };
+    this.pos = mv.pos; this.dir = mv.dir;
+    const neu = { ...this.xy(this.pos), v: this.dir };
+    const n = W.animFrames(this.d, act);
+    for (let k1 = 1; k1 <= n; k1++) {
+      const p = W.animPose(this.d, act, old, neu, k1);
+      this.view(this.render(p.x, p.y, p.v, p.pose));
+    }
+    this.view(this.render(neu.x, neu.y, neu.v, 0));
+    return { moved: true, frames: n + 1 };
+  }
+}
+
+function setup() {
+  const r = db.build({ nostyles: !STYLES, libs: !flag('no-build') });
+  return r;
+}
+
+// ------------------------------------------------------------------ VICE
+async function pickPort() {
+  const p0 = parseInt(opt('port', process.env.DBE_VICE_PORT || '6640'), 10);
+  for (const p of [p0, 6640, 6641, 6642, 6643, 6644]) if (p >= 6640 && p <= 6644 && await vs.portFree(p)) return p;
+  console.error('no free VICE monitor port in 6640-6644');
+  process.exit(2);
+}
+
+function labels(path) {
+  const l = {};
+  for (const line of readFileSync(path, 'latin1').split('\n')) {
+    const m = /^al ([0-9A-Fa-f]+) \.(\w+)$/.exec(line.trim());
+    if (m) l[m[2]] = parseInt(m[1], 16);
+  }
+  return l;
+}
+
+async function runVice(disk, boot, port, outdir) {
+  const lbl = labels(join(ROOT, 'build', 'wire', 'wlib.lbl'));
+  const res = { prompts: [], errors: [], keysSent: 0 };
+  const vramf = join(outdir, 'vram.bin');
+  const send = KEYS;
+  const script = async (m) => {
+    const ev = await m.mem(0x300, 2);
+    const errAt = ev[0] | (ev[1] << 8);
+    await m.bp(errAt);
+    await m.bp(GETIN);
+    let i = -1;
+    for (;;) {
+      let pc;
+      try { [pc] = await m.go(); } catch (e) { if (e instanceof vs.Exited) return; throw e; }
+      if (pc === errAt) {
+        const [lo, hi] = await m.mem(0x3B, 2);
+        res.errors.push([await m.regX(), lo | (hi << 8), i]);
+        m.send('quit\n');
+        return;
+      }
+      if (pc !== GETIN) continue;
+      await m.cmd('bank ram00');
+      if ((await m.mem(0xD0))[0]) continue;                       // a key is in the buffer: GETIN fetches it
+      const [l0, l1] = await m.mem(0x3B, 2);
+      if ((l0 | (l1 << 8)) !== 2000) continue;                    // not the prompt of demo.bas (line 2000)
+      const cyc = i >= 0 ? await vs.stopwatch(m) : 0;
+      await m.cmd('bank ram01');
+      const show = (await m.mem(lbl.pg_show, 1))[0];
+      await m.cmd('bank vdc');
+      if (existsSync(vramf)) rmSync(vramf);
+      await m.cmd(`bsave "${vramf}" 0 0000 7fff`);
+      await m.cmd('bank ram00');
+      res.prompts.push({ i, cyc, show, vram: new Uint8Array(readFileSync(vramf)) });
+      i++;
+      if (i >= send.length) { m.send('quit\n'); return; }
+      await m.cmd(`> 034a ${send.charCodeAt(i).toString(16).padStart(2, '0')}`);
+      await m.cmd('> 00d0 01');
+      await m.cmd('stopwatch reset');
+      res.keysSent++;
+    }
+  };
+  const a = ['-default', '-warp', '-sounddev', 'dummy', '-80col', '-VDC64KB', '-drive8type', '1581', '+drive8truedrive', '-trapdevice8',
+    '-8', disk, '-autostartprgmode', '1', '-autostart', boot, '-limitcycles', '3000000000'];
+  const [, rc] = await vs.runVice(a, port, TMO, script);
+  res.rc = rc;
+  return res;
+}
+
+function compare(r, d, map) {
+  const model = new Model(d, map);
+  model.start();
+  const rows = [];
+  let bad = 0, moved = 0, blocked = 0;
+  const seen = { moved: new Set(), blocked: new Set() };
+  for (const p of r.prompts) {
+    let note = '', frames = 0;
+    if (p.i >= 0) {
+      const k = KEYS[p.i];
+      const o = model.key(k);
+      frames = o.frames;
+      if (o.moved) { moved++; seen.moved.add(k); } else { blocked++; seen.blocked.add(k); }
+    }
+    const msg = [];
+    if (p.show !== model.show) msg.push(`pg_show ${p.show} <> ${model.show}`);
+    let n = 0, first = -1;
+    for (let a = 0; a < 0x8000; a++) if (p.vram[a] !== model.vram[a]) { n++; if (first < 0) first = a; }
+    if (n) msg.push(`VRAM ${n} bytes wrong, first $${hex(first)}: ${hex(p.vram[first], 2)} <> model ${hex(model.vram[first], 2)}`);
+    bad += msg.length ? 1 : 0;
+    rows.push({ i: p.i, key: p.i >= 0 ? KEYS[p.i] : '-', pos: model.pos, dir: model.dir, frames, ms: p.cyc / 1000, msg });
+  }
+  return { rows, bad, moved, blocked, seen };
+}
+
+// ------------------------------------------------------------------ Z64K
+const PAL = [[0, 0, 0], [85, 85, 85], [0, 0, 170], [85, 85, 255], [0, 170, 0], [85, 255, 85], [0, 170, 170], [85, 255, 255],
+  [170, 0, 0], [255, 85, 85], [170, 0, 170], [255, 85, 255], [170, 85, 0], [255, 255, 85], [170, 170, 170], [255, 255, 255]];
+
+/** Z64KShot raw (1024 x 320 little endian ints = colour indices) -> PNG: bounding box of the nonzero pixels,
+ *  vertically doubled (a VDC pixel is 1 raster line of 2 high in the 640 x 200 mode, the frame is shown 1:1 x 2). */
+function rawToPng(raw, png) {
+  const b = readFileSync(raw);
+  const w = 1024, h = 320;                              // raster of MOS8563.pixels (R0 = 127), no header (as dbe-crypt z64k_play.py)
+  if (b.length < w * h * 4) throw new Error(`raw VDC frame: ${b.length} bytes, at least ${w * h * 4}`);
+  const dv = new DataView(b.buffer, b.byteOffset);
+  const px = (x, y) => dv.getInt32((y * w + x) * 4, true) & 15;
+  let x0 = w, x1 = -1, y0 = h, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (px(x, y)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  if (x1 < 0) { x0 = 0; x1 = w - 1; y0 = 0; y1 = h - 1; }
+  const W2 = x1 - x0 + 1 + 16, H2 = (y1 - y0 + 1 + 8);
+  const rgb = new Uint8Array(W2 * H2 * 2 * 3);
+  for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++) {
+    const sx = x0 - 8 + x, sy = y0 - 4 + y;
+    const c = sx >= 0 && sx < w && sy >= 0 && sy < h ? PAL[px(sx, sy)] : PAL[0];
+    for (let k = 0; k < 2; k++) rgb.set(c, ((2 * y + k) * W2 + x) * 3);
+  }
+  writeFileSync(png, encodePng({ width: W2, height: H2 * 2, rgb }));
+  return [W2, H2 * 2];
+}
+
+function z64kShot(keys, png, outdir, name) {
+  const r = db.build({ nostyles: !STYLES, keys, out: outdir, libs: false });
+  const raw = png.replace(/\.png$/, '.raw');
+  if (existsSync(raw)) rmSync(raw);
+  const py = join(HERE, 'z64k_shot.py');
+  const p = spawnSync('python3', ['-B', py, r.disk, join(outdir, 'boot.prg'), raw, String(TMO)], { encoding: 'utf8' });
+  return { rc: p.status, out: (p.stdout || '') + (p.stderr || ''), raw };
+}
+
+// ------------------------------------------------------------------ main
+async function main() {
+  const build = setup();
+  const d = W.parseDwg(build.dwg.content);
+  console.log(`demo disk ${build.disk}: DWG ${build.dwg.info.total} bytes, ${build.cfg.widthPx} x ${build.cfg.height}${STYLES ? ' (with styles)' : ' (no styles)'}, ${KEYS.length} keys`);
+  if (flag('z64k')) {
+    const shots = opt('shots', join(ROOT, 'build', 'demo', 'wire', 'shots'));
+    mkdirSync(shots, { recursive: true });
+    const at = (opt('at', '0,1,5')).split(',').map(Number);
+    let fail = 0;
+    for (const n of at) {
+      const keys = KEYS.slice(0, n);
+      const png = join(shots, `demo_${String(n).padStart(2, '0')}${keys ? '_' + keys.slice(-1) : ''}.png`);
+      const dir = join(ROOT, 'build', 'demo', 'wire', `z${n}`);
+      mkdirSync(dir, { recursive: true });
+      const r = z64kShot(keys, png, dir);
+      if (r.rc !== 0 || !existsSync(r.raw)) { console.log(`Z64K ${n} keys: exit ${r.rc}\n${r.out.split('\n').slice(-6).join('\n')}`); fail++; continue; }
+      const [w, h] = rawToPng(r.raw, png);
+      console.log(`Z64K after ${n} keys (${keys || 'start'}): ${png} (${w} x ${h})`);
+    }
+    process.exit(fail ? 1 : 0);
+  }
+  const port = await pickPort();
+  const dir = join(ROOT, 'build', 'demo', 'wire');
+  const res = await runVice(build.disk, join(dir, 'boot.prg'), port, dir);
+  if (res.errors.length) console.log(`BASIC error ${JSON.stringify(res.errors)}`);
+  const exp = KEYS.length + 1;
+  if (res.prompts.length !== exp) console.log(`ERROR: ${res.prompts.length} prompts, expected ${exp}`);
+  const { rows, bad, moved, blocked, seen } = compare(res, d, build.map);
+  console.log(' #  key pos   dir frames  ms/key');
+  for (const r of rows) {
+    console.log(`${String(r.i + 1).padStart(2)}  ${r.key}   ${String(r.pos % build.map.width).padStart(2)},${String(Math.floor(r.pos / build.map.width)).padEnd(2)} ${'NESW'[r.dir]}   ${String(r.frames).padStart(3)}  ${r.ms.toFixed(0).padStart(7)}  ${r.msg.length ? 'ERROR ' + r.msg.join('; ') : 'ok'}`);
+  }
+  const t = rows.filter((r) => r.frames > 0).map((r) => r.ms);
+  const tm = rows.filter((r) => r.frames > 0 && 'WSAD'.includes(r.key)).map((r) => r.ms);
+  const tt = rows.filter((r) => r.frames > 0 && 'QET'.includes(r.key)).map((r) => r.ms);
+  const mean = (a) => (a.reduce((x, y) => x + y, 0) / (a.length || 1)).toFixed(0);
+  console.log(`moved ${moved}, blocked ${blocked} (moved: ${[...seen.moved].join('')}, blocked: ${[...seen.blocked].join('')}); time per animated key: mean ${mean(t)} ms, steps ${mean(tm)} ms, turns ${mean(tt)} ms`);
+  console.log(bad || res.errors.length ? `${bad} prompts with errors` : `all ${rows.length} prompts equal to the model, VICE exit ${res.rc}`);
+  process.exit(bad || res.errors.length || res.prompts.length !== exp ? 1 : 0);
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });
