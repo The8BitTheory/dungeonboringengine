@@ -1,7 +1,7 @@
 // dbe wire: wireframe geometry (docs/specs/W1-wireframe.md).
 //   wire build view.toml [--out DIR]       writes <name>.dwg (PRG, load address [output].load, default $6000)
 //   wire info  view.toml                   pose sizes and DWG length
-//   wire sprite sprites.toml [--out DIR]   monochrome sprite set <name>.sw (SW v1, W3)
+//   wire sprite sprites.toml [--out DIR]   monochrome sprite set <name>.sw (SW v2, W3)
 // [output].dir is relative to the TOML file; --out overrides it.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve, join } from 'node:path';
@@ -45,7 +45,7 @@ export function wireCli(argv, io) {
   }
   const inLow = cfg.load >= 0x4000 && end <= 0x8000, inHigh = cfg.load >= 0xF500 && end <= 0xFC00;
   if (!inLow && !inHigh) throw new W.WireError(`DWG ${hex(cfg.load)}-${hex(end - 1)} outside the free bank 1 areas ($4000-$7FFF, $F500-$FBFF)`);
-  if (cfg.vw * cfg.height > 9216) throw new W.WireError(`frame buffer ${cfg.vw * cfg.height} bytes > 9216`);
+  if (cfg.vw * cfg.height > 8000) throw new W.WireError(`frame buffer ${cfg.vw * cfg.height} bytes > 8000`);
   const dir = out ? resolve(out) : resolve(dirname(toml), cfg.dir);
   mkdirSync(dir, { recursive: true });
   const p = join(dir, `${cfg.name}.dwg`);

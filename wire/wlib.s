@@ -11,10 +11,18 @@
 WIRE     = 1            ; map.s: without the DBE-only helpers
 WBW_VERSION = 1
 FB       = $8000        ; frame buffer (VW * VH bytes, rows contiguous)
-FB_MAX   = $2400        ; 9216 bytes ($8000-$A3FF); $A400-$AFFF is code (segment XFERX)
+FB_MAX   = 8000         ; 8000 bytes ($8000-$9F3F, 160 x 200 logical double); $9F40-$AFFF is code (segment XFERX)
 MAXNC    = 640
 MAXVH    = 200
 CR_LIBIO_W = $7E        ; bank 1 RAM with I/O (transfer)
+; display mode is a build-time choice (spec 7/8): default double (dbew.lib), -DHIRES hires (dbew-h.lib); mode-dependent
+; routines in wire/mode_d.s / wire/mode_h.s; GEOMSET rejects a DWG of the other mode with E_MODE
+.ifdef HIRES
+LIBMODE  = 0
+.else
+LIBMODE  = 1
+.endif
+E_MODE   = 7            ; GEOMSET: DWG mode does not match the lib build
 
 ; zero page block ZPB ($63-$72): saved by the stub for F = 4 (VIEW) and 12 (GEOMSET) only
 zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their headers)
@@ -95,6 +103,8 @@ ret0:   ldx     #0
 e_state: lda    #E_STATE
         bne     ret0
 e_format: lda   #E_FORMAT
+        bne     ret0
+e_mode: lda     #E_MODE
         bne     ret0
 range:  lda     #E_RANGE
         bne     ret0
@@ -186,6 +196,8 @@ w_geomset:
         lda     (ZP0),y
         cmp     #2
         jcs     e_format
+        cmp     #LIBMODE        ; build-time mode (double / hires lib)
+        jne     e_mode
         sta     d_mode
         iny
         lda     (ZP0),y
@@ -324,7 +336,7 @@ w_geomset:
         jmp     ok
 
 ; ---------------------------------------------------------------- 9 SPRITESET (W3)
-; X = set 0 ... 7, P0 = SW v1 address (0 = delete). A = 6 set number, 5 without GEOMSET, 1 magic/version/mode.
+; X = set 0 ... 7, P0 = SW v2 address (0 = delete). A = 6 set number, 5 without GEOMSET, 1 magic/version/mode.
 w_spriteset:
         lda     argx
         cmp     #8
@@ -344,13 +356,16 @@ w_spriteset:
         jcs     e_format
         ldy     #3              ; mode = mode of the DWG
         lda     (ZP0),y
-        cmp     d_mode
+        cmp     #LIBMODE
         jne     e_format
         ldx     argx
         lda     P0
         sta     swl,x
         lda     P0+1
         sta     swh,x
+.ifndef HIRES
+        jsr     blsinit         ; double build: shift tables of the blit ($FC00, bank 0 $0500)
+.endif
         jmp     ok
 
 ; ---------------------------------------------------------------- 15 SCREENSET
@@ -469,7 +484,7 @@ animpose:
 eqtab:
 mg_dmp: .byte   0,'D', 1,'M', 2,1, $FF
 mg_dwg: .byte   0,'D', 1,'W', 2,1, $FF
-mg_sw:  .byte   0,'S', 1,'W', 2,1, $FF
+mg_sw:  .byte   0,'S', 1,'W', 2,2, $FF       ; SW v2 (lines: w mask bytes, w data bytes)
 code_end:
 
 ; ---------------------------------------------------------------- tables without I/O ($D000-$DFFF)

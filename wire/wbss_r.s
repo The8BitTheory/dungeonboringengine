@@ -71,11 +71,6 @@ ndph:   .res 4
 ccl8:   .res 1                  ; edge pass: class bit 8 of the run, class of x + 1
 ncl:    .res 1
 ncl8:   .res 1
-psx:    .res 1                  ; psites: saved X, Y, list offset
-psy:    .res 1
-psz:    .res 1
-psl:    .res 1                  ; psites: table + offset
-psh:    .res 1
 fo0:    .res 1                  ; face: corner offset of e0
 zys:    .res 1                  ; saved Y (plot)
 rb0:    .res 1                  ; edge pass: first byte and mask of the run, of the next run, column masks
@@ -87,6 +82,7 @@ ecm:    .res 1
 ncm:    .res 1
 ex:     .res 2
 eplo:   .res 1                  ; pixel index (low byte)
+cint:   .res 1                  ; bit 7: current cell not on the map border (nbtest)
 ; W2 (decorations)
 w2on:   .res 1                  ; style table present
 rmk:    .res 1                  ; relevance mask of the cell loop ($84 W1, $80 W2)
@@ -96,6 +92,7 @@ ctop:   .res 2                  ; c_top, c_bot (order: outh indexes ctop + 0 / 2
 cbot:   .res 2
 hzl:    .res 1                  ; hz256
 hzh:    .res 1
+hz4:    .res 4                  ; hz256 << 12 (rowof; byte 0 unused)
 ndeco:  .res 1                  ; deco list (MAXDECO entries)
 dsx0l:  .res 24
 dsx0h:  .res 24

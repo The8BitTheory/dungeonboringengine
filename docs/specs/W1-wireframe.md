@@ -126,7 +126,7 @@ Like DBE (`docs/formats.md`); different or new:
 | 0 | `INIT` | – | X = 1 (dbew version), signature `"DBW"` at `$B003` |
 | 3 | `MOVE` | as DBE | as DBE; additionally P3 = number of intermediate frames of this move (0 if nothing moved) |
 | 4 | `VIEW` | X = frame k (0 = current position, 1 … P3 = intermediate frame of the last `MOVE`), Y bit 0 = no page flip | A = 0; 5 without GEOMSET/MAPINIT/SCREENSET |
-| 12 | `GEOMSET` | P0 = DWG, P1 = origin (`$FFFF` = from the DWG) | A = 1 format, 6 frame buffer too large |
+| 12 | `GEOMSET` | P0 = DWG, P1 = origin (`$FFFF` = from the DWG) | A = 1 format, 6 frame buffer too large, 7 (`E_MODE`, dbew only) DWG mode does not match the lib build (double `dbew.lib`, hires `dbew-h.lib`) |
 | 15 | `SCREENSET` | P0 = VRAM page 0, P1 = VRAM page 1, X = page shown now (0/1) | A = 0; page extents reset |
 | 9, 13, 14 | – | – | A = 255 (W3: `SPRITESET` for monochrome sprites) |
 
@@ -142,17 +142,30 @@ SYS 3331,4,0
 
 ## 8. Memory
 
-Bank 1: `$4000–$5FFF` DMP, `$6000–$7FFF` DWG, `$8000–$A3FF` frame buffer (VW · VH ≤ 9 216; before 12 288, changed by "Transfer for the demo view"), `$A400–$DFFF` lib code
-in one file (load address `$A400`): `$A400–$AFFF` transfer code `xfer.s` (segment XFERX, runs with I/O on, bank 1 RAM below `$C000`), `$B000` entry (segment XFER, 7 bytes, until `$B3FF` free), from
+**Two builds, display mode chosen at build time** (user decision 2026-11-28): `wire/build.sh` assembles the same sources
+twice, double (default, `build/wire/dbew.lib` / `dbew.lo`, maps `wlib.map` / `wlib.lbl`; the demo uses it) and hires
+(`-DHIRES`, `dbew-h.lib` / `dbew-h.lo`, `wlib-h.*`); `WMODES=d` or `h` builds one. The mode-dependent macros and
+constants are in `wire/mode_d.inc` / `mode_h.inc` (included at the top of `render.s`), the routines and tables
+(`pxcol`, `colvis`, `blit`, column masks, shift tables) in `wire/mode_d.s` / `mode_h.s` (included at its end, segment
+XFERX); the remaining mode differences in `render.s` are `.if LIBMODE` blocks, there is no runtime mode branch.
+`GEOMSET` rejects a DWG of the other mode with A = 7 (`E_MODE`).
+
+Bank 1: `$4000–$5FFF` DMP, `$6000–$7FFF` DWG, `$8000–$9F3F` frame buffer (VW · VH ≤ **8 000** = 160 × 200 logical
+double; 12 288 until W1c, 9 216 until "Render for the demo view"), `$9F40–$DFFF` lib code in one file (load address
+`$9F40`): `$9F40–$AFFF` segment XFERX (transfer `xfer.s`, the mode file, quarter-square multiply; runs with I/O on or
+off, bank 1 RAM below `$C000`), `$B000` entry (segment XFER, 7 bytes, until `$B3FF` free), from
 `$B400` the rest (may lie under I/O, the lib runs with `$FF00 = $7F`); `$E000–$E7FF` variables (incl. page extents
-and row masks, read with I/O on), `$E800–$F4FF` tables (W buffer, id buffer, row table, tile tables), `$F500–$FBFF`
-free (W3: sprites; also free space behind a small DMP). Bank 0 as DBE (stub `$0D00`, parameter block `$0C00`,
-`$1C00–$3FFF` VDC-BASIC never written). **Second code file `dbew.lo`** (bank 0 `$1300–$1BFF`, 2 304 bytes, DBE's engine
+and row masks, read with I/O on), `$E800–$F40F` tables (W buffer, id buffer, row table, tile tables), `$F410–$F4FF`
+item list of the cell loop (W3), `$F500–$F8FF` quarter squares, `$F900–$FBFF` sprite list (W3), `$FC00–$FEFF` blit
+shift tables R (double build, built by `SPRITESET`). Bank 0 as DBE (stub `$0D00`, parameter block `$0C00`,
+`$1C00–$3FFF` VDC-BASIC never written); **bank 0 `$0400–$07FF` is used by dbew during lib calls** (common RAM):
+`$0400–$047F` sort keys of the draw order (W3), `$0500–$07FF` blit shift tables L (double build, built by
+`SPRITESET`; a sprite set must be set again after something else wrote there, e.g. the 40-column screen). **Second code file `dbew.lo`** (bank 0 `$1300–$1BFF`, 2 304 bytes, DBE's engine
 buffer, which dbew does not use; common RAM during every lib call, so code there runs with I/O on or off): PRG with load
 address `$1300`, source segment `LOWSEG` (`LOW` in the link, `LOWHDR` = load address), built together with `dbew.lib`
 by `wire/build.sh` (ld65 writes it as `<output>.lo`, renamed to `build/wire/dbew.lo`). Until routines move there it holds
 one version byte at `$1300` (`low_start`). **Load sequence** (BASIC): `bload"dbe0.2.stub",b0` · `bload"dbew.lo",b0` ·
-`bload"dbew.lib",b1` · `sys 3328` (INIT); the demo disk carries all three files. The test helper `wire/test/zt.s` lives
+`bload"dbew.lib",b1` · `sys 3328` (INIT) (hires build: `dbew-h.lo` / `dbew-h.lib`); the demo disk carries all three files. The test helper `wire/test/zt.s` lives
 at `$0E00–$0F4F` (VIC sprite area, free in C128 mode) with its result table at `$1000–$10FF` (key definitions, not used
 in the tests). Zero page as DBE (`$FA–$FD`; `$63–$72` only in
 `VIEW` and `GEOMSET`, saved by the stub). VRAM: two pages given by the game (e.g. `$0000` and `$4000`); only the
@@ -553,7 +566,7 @@ DWG additions (compatible; offsets were already read from the header): header 40
 32–33 floor height class c_floor (signed, rowOf of v = 0), 34 near · 256; pose block 24 bytes — 16–17 cos θ · 16384,
 18–19 sin θ · 16384 (signed), 20 ox · 256, 21 oz · 256.
 
-SW v1: see the header of `wspr.js` (header 16 bytes + NS thresholds, index table (phase · NA + ai) · NS + s, image
+SW v1 (v2 since "Render for the demo view": per line w mask bytes, then w data bytes instead of (mask, data) pairs): see the header of `wspr.js` (header 16 bytes + NS thresholds, index table (phase · NA + ai) · NS + s, image
 directory 6 bytes per image, data as (mask, data) byte pairs per line; hires bit 7 leftmost, double 2 bits per pixel).
 
 Per object (order: object list, then items by cell in face-loop order j, i): only cells inside the pose rectangle and
@@ -572,7 +585,7 @@ order between sprites and non-occluding faces (as DBE P6i), exact per column aga
 
 Implementation:
 - `wlib.s`: function 9 `w_spriteset` (X = set 0 … 7, else A = 6; P0 = 0 deletes; without `GEOMSET` A = 5; magic
-  "SW", version 1 and mode = DWG mode, else A = 1). The set addresses `swl/swh` are in WBSS (INIT clears them).
+  "SW", version 1 (now 2) and mode = DWG mode, else A = 1). The set addresses `swl/swh` are in WBSS (INIT clears them).
 - `render.s` section W3:
   - `rspr` (after the edge pass): nothing without a loaded set. Objects of `OBJL` (at most 16, invisible bit 6
     skipped, cell inside the map; cell → (x, y) by a 16/8 division, then i, j in the pose frame and the test
@@ -776,3 +789,142 @@ correct), so the full tour of the demo view was verified with `--plain` only.
   next-row set-up. Software pipelining (next row's locate/union between the data writes of this row) would hide more but needs a second set of row state variables; not built.
 - *Left*: the 78 + 98 rows still cost ≈ 330 cycles of fixed overhead per nonempty row (mask read, locate 2 × ≈ 40, union ≈ 60, address ≈ 50, advance ≈ 30); halving the
   transfer needs the byte exact render side extents/masks (item 2).
+
+## Render for the demo view (2026-11-28, on top of 68b5759)
+
+Goal: speed of `wv_render` for the demo view (double 144 × 176 logical, fov 65, wall 1.25), priority `demo-styled` and
+`demo-styled-spr`. Normative model unchanged except the SW layout (v2, below); every step was measured with
+`sim_view.js` (1 280 cases, parity + masks) and profiled with `prof_view.js` (new: `-spr` configs, `--pcs label` per
+instruction, opcodes `$51`/`$55` in `prof6502.js`). Measurement log of this round: avg cycles per render, sim65.
+
+### Decisions and layout changes (user, during the round)
+
+- **FB_MAX 8 000** (160 × 200 logical double) instead of 9 216; the lib file starts at `$9F40` (frame buffer
+  `$8000–$9F3F`), XFERX is `$9F40–$AFFF` (`wlib.cfg`, `wlib.s`, `tools/js/cli/wire.js`, sim65 `wsim.cfg`/`wsim.c`).
+- **Display mode is a build-time choice**: two libs from the same sources (section 8), `E_MODE` = 7 from `GEOMSET` for
+  a DWG of the other mode (section 7; tested by `sim_view.js` for both builds). Tests run the matching build per config:
+  `sim_view.js` / `prof_view.js` build `wsim.prg` (double) and `wsim-h.prg` (`-DHIRES`); `vice_wire.js` builds
+  `dbew[-h][-xc].lib` and puts the matching one on the disk as `dbew.lib`; `vice_demo.js` uses the double build.
+- **Test configs replaced** (512 × 144 no longer fits): `hires` = 320 × 176 hires, `double` = 288 × 176 double, both fov
+  100, wall 0.75; `-styled` with the old styles (`wire/test/viewref.toml`, replaces `view512.toml`; shared config list
+  `wire/test/views.js`); vice_wire `hires` / `double` the same sizes (origin 960), `small` unchanged. The numbers of the
+  earlier sections stay as history.
+- `sim_view.js` fix: the `hires-spr` / `hires-styled-spr` configs built the goblin set from the (now double) demo view
+  and failed with SPRITESET A = 1 at 68b5759; the SW is now built in the mode of the config.
+
+New baselines (68b5759 render code, new layout and configs, before the optimisations):
+
+| config | before (old configs / layout) | new baseline |
+|---|---|---|
+| hires (320 × 176) | 148 180 (512 × 144) | 120 112 |
+| double (288 × 176) | 119 128 (512 × 144) | 98 483 |
+| hires-styled | 250 149 | 205 560 |
+| double-styled | 205 505 | 172 808 |
+| hires-spr | – (failed) | 520 981 |
+| double-spr | 460 322 | 474 740 |
+| hires-styled-spr | – (failed) | 607 564 |
+| double-styled-spr | 547 834 | 550 197 |
+| demo | 81 116 | 81 201 |
+| demo-styled | 137 891 | 137 887 |
+| demo-styled-spr | 379 294 | 379 419 |
+
+### Steps (avg cycles per render, sim65, 1 280 cases; – = not measured for that config in this step)
+
+| Step | demo | demo-styled | demo-styled-spr | Forecast | Actual |
+|---|---|---|---|---|---|
+| 0 baseline (new layout) | 81 201 | 137 887 | 379 419 | – | – |
+| 1 two builds, no runtime mode branches (`EPIX`, `PMSTART`/`PMEND`, `lxsetup`, `pxcol`, `colvis` per mode) | 81 027 | 137 418 | 378 178 | small | −174 / −469 / −1 241 |
+| 2 double blit (mode_d.s): SW v2 (mask line, data line: mask, data and frame buffer share Y), shift tables R[b] = b >> sh (`$FC00`) and L[b] = b << (8 − sh) (bank 0 `$0500`) built by SPRITESET, own loop for sh = 0, XOR merge FB ^ ((FB ^ d) & m), vertical clip once per sprite | – | – | 299 747 | −60 000 | −78 431 (double-spr 474 740 → 334 650) |
+| 3 items of the content layer recorded by the cell loop (`rfaces_it`, list `$F410`, at most 80, more: old scan) instead of a second walk over the pose rectangle | 81 490 | 137 997 | 290 538 | −10 000 | −9 209 (+463 in frames without items, see 10) |
+| 4 `divw` (cell → x, y): 8 steps (cell < 256 W, the high byte is the first remainder) | – | – | 287 663 | −2 000 | −2 875 |
+| 5 sx = ⌊⌊a / 64⌋ / Z⌋ (a = \|X\| · fx64): 16-step `udiv16` instead of the 24-step division by 64 Z | – | – | 285 472 | −4 000 | −2 191 |
+| 6 painter sort: keys once per entry (`KYL`/`KYH`, bank 0 `$0400`) instead of `okey` per comparison | – | – | 284 641 | −3 000 | −831 |
+| 7 `nbtest`: cells off the map border (`cint`, from `setxy`) step the cell pointer without bounds | 80 429 | 136 870 | – | −3 000 | −1 061 / −1 127 |
+| 8 `SITES` inline (macro, shared operands) instead of `psites` lists | 75 980 | 132 558 | – | −2 500 | −4 449 / −4 312 |
+| 9 `vrun`: mask, group bit and end row as patched immediates, no `clc` per row | 75 416 | 131 404 | – | −1 000 | −564 / −1 154 |
+| 10 `rowof` y = (hz256 · 2^12 ± w \|c\|) >> 20 (no 32-bit negation, 2-byte shift); `qmul16` with inline `qpart`, moved to XFERX | – | 128 243 | 271 854 | −4 000 | −3 161 / (with 7–9) |
+| 11 item hook of the cell loop as a patched `jmp` (no `bit` per cell) | 75 267 | – | 271 585 | −350 | −149 / −269 |
+| 12 `udiv16`: quotient bits by `rol`, remainder low byte in A, 2 steps per loop pass | – | – | 269 002 | −3 000 | −2 583 |
+| 13 `erun` (double, ex < 256): last byte / masks / next run start from 4-entry tables by ex & 3 (`ERUNFAST`) | 74 423 | 127 128 | 268 259 | −1 500 | −844 / −1 115 / −743 |
+| 14 blit visibility only over the bytes inside [0, VW) (zero fill first) | – | – | 267 001 | −4 000 | −1 258 |
+| 15 blit inner loops return with `jmp` (no `jsr`/`rts` per line) | – | – | **266 469** | −600 | −532 |
+
+**Result** (final code, all configs; baseline = new baseline above):
+
+| config | baseline | final | change |
+|---|---|---|---|
+| demo | 81 201 (81 116 at 68b5759) | **74 423** | −8.3 % |
+| demo-styled | 137 887 | **127 128** | −7.8 % |
+| demo-styled-spr | 379 419 | **266 469** | −29.8 % |
+| hires | 120 112 | 111 212 | −7.4 % |
+| double | 98 483 | 89 708 | −8.9 % |
+| hires-styled | 205 560 | 190 598 | −7.3 % |
+| double-styled | 172 808 | 158 641 | −8.2 % |
+| hires-spr | 520 981 | 480 727 | −7.7 % (hires blit unchanged apart from SW v2) |
+| double-spr | 474 740 | 296 320 | −37.6 % |
+| hires-styled-spr | 607 564 | 560 903 | −7.7 % |
+| double-styled-spr | 550 197 | 366 043 | −33.5 % |
+
+Per sprite (demo view, 10 test objects + items; (spr − styled) / 15, assuming ≈ 15 sprites per frame as in W3):
+≈ 9 300 cycles instead of ≈ 16 100. Inner loop of the blit (instruction count): 46 cycles per visible destination byte
+for sh = 0, 77 for sh ≠ 0 (before ≈ 160 at sh = 6).
+
+VICE (`vice_wire.js --mode full`, 67 VIEW calls, mean per VIEW incl. transfer, CIA; run-to-run ±3 ms): demo 95.3 / 98.6 ms
+in two `--plain` runs (98.6 at 68b5759), counter build 96.7 / 95.4 ms; double 288 × 176 83.6–85.8 ms, hires 320 × 176
+99.1–101.5 ms, small 89.6–91.8 ms. `vice_demo.js --sprites --styles`: all 72 prompts equal, **566 ms per animated key** (steps 516,
+turns 724; before 706 / 650 / 886).
+
+Code (final): double build XFERX `$9F40–$A9F3` (2 740 bytes, 1 548 free), XFER entry (1 017 free), CODE `$B400–$DF4B`
+(180 free), LOW `$1300–$1B04` (251 free); hires build XFERX `$9F40–$A947` (2 568, 1 720 free), CODE `$B400–$DF0C`
+(243 free), LOW 251 free. `dbew.lib` 16 398 bytes, `dbew-h.lib` 16 335 bytes, `dbew.lo` / `dbew-h.lo` 2 055 bytes.
+RAM newly used: bank 1 `$F410–$F4FF` (item list), `$FC00–$FEFF` (R tables, double); bank 0 `$0400–$047F` (sort keys),
+`$0500–$07FF` (L tables, double). Dropping the hires mode would not make the double build smaller or faster any more
+(build-time choice: the double build contains no hires code); it would only remove `mode_h.s`/`mode_h.inc` (old blit
+with shift chains, hires `pxcol`/`colvis`), the `.if LIBMODE` blocks and the hires test configs.
+
+### Known issue: `vice_wire.js --mode full --variant demo` with the access counter build (frames 57, 60, 64)
+
+Cause: not in the lib. `vice_wire.js` linked the counter build (`-DXCOUNT`) with its own configuration (XFER `$0600`,
+CODE from `$B600`, WBSS `$E400`, **WTAB from `$EC00`**). WTAB then ran to `$F80F` and overlapped the quarter-square
+tables `$F500–$F8FF` (`rowh` from `$F448`, `tpl`/`tph`/`tsm` from `$F510`): `qsinit` (GEOMSET) and the tile tables
+(MAPINIT) overwrote each other, so some frames used wrong tile records / row addresses. The plain build has WTAB at
+`$E800–$F40F`, hence the difference. Fix: the counter code lives in XFERX since the transfer moved there, so the counter
+builds now link with `wire/wlib.cfg` itself (both modes); `--mode full` without `--plain`: hires, double, small, demo
+67/67 equal.
+
+### Checklist (user guidance)
+
+1. *Values recomputed per iteration / frame:*
+   - `psites` (operands per call) → inline `SITES` (step 8, −4 400; the base itself changes per face/segment, so a
+     per-GEOMSET patch would only cover `rclear`/`redges` (≈ 600 cycles of the 4 400) and was not needed).
+   - `nbtest`: a per-map precomputed bit per wall (MAPINIT/SETCELL) needs W · H / 2 bytes (up to 4 KB for an 8 KB DMP),
+     no RAM; instead interior cells skip the bounds (step 7). Remaining cost ≈ 3 000 (`nbtest` + `setxy` + `cint`); a
+     per-row interior range from `rrange` (instead of `setxy` per relevant cell) estimated at net −1 300: not built.
+   - `hz4` = hz256 << 12 once per frame (step 10); `vrun` constants once per run (step 9); per-sprite vertical clip
+     and table pages once per sprite (step 2); sort keys once per entry (step 6); item recording once in the cell
+     loop (step 3).
+   - Not done: `hz4` per GEOMSET (60 cycles per frame).
+2. *Passes fused:* item scan into the cell loop (step 3, −9 200). `rclear` into the edge pass: impossible since W2
+   (`faceW >= wbuf`) and W3 (`colvis`) read the W buffer after the edge pass; clearing after `rdraw` costs the same as
+   now (≈ 2 900). Sprite column clipping: visibility computed only for bytes inside the viewport (step 14).
+3. *Tables:* shift tables of the blit (1.5 KB, step 2), `ERUNFAST` masks (step 13), `dbl4` (exists). Reciprocal
+   tables for the W / sx divisions: not bit-exact with `floor(K · 256 / Z)` / the floor of the sx quotient for all Z,
+   not built. A second quarter-square pair f(|n − 255|) (≈ 1 KB) would save ≈ 14 cycles per partial product
+   (≈ 2 000 per styled frame): no RAM left in bank 1, not built.
+4. *Special routines:* double blit with own sh = 0 loop and table loop (step 2), double `colvis` (4 unrolled 16-bit
+   compares, abs,x instead of pointers), `ERUNFAST`, `pxcol` per mode. Pre-shifted images at SPRITESET: the goblin set
+   is 4.4 KB, 4 shifts would need ≈ 20 KB, no RAM.
+
+### Rejected / not built (with numbers; estimates from instruction counts unless marked measured)
+
+- *Rotation table instead of R/L pairs* (3 tables, 768 bytes, all in bank 1): +16 cycles per visible byte (two `and`
+  and a temp per source byte) ≈ +10 000 per sprite frame; the L tables went to bank 0 instead.
+- *Fully unrolled `udiv16`*: −5 cycles per step (≈ −1 200 per sprite frame) for ≈ 350 bytes; the 2-step unroll
+  (step 12) was kept.
+- *`rclear` unrolled ×2*: ≈ −360 for NC = 144; not built.
+- *Per-sprite divisions by one reciprocal of Z*: not exact (see 3).
+- *The remaining per-sprite work* (`one`, estimated ≈ 2 700 cycles per sprite: two 16-step divisions, 1–5 quarter-square products,
+  the index) has no exact shortcut found; X/Z in rotated poses could be built from per-pose products of the 5
+  sub-positions and i · 256 c (≈ −800 per sprite in turn poses), not built.
+- `vrun` (≈ 40 cycles per row, ≈ 4 900 in demo) keeps the per-row group bit; a run list for the transfer instead of
+  per-row bits would change the transfer interface, not built.

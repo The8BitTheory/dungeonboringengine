@@ -57,13 +57,14 @@ function build() {
   run('sh', [join(ROOT, 'engine', 'build.sh')]);
   run('sh', [join(ROOT, 'wire', 'build.sh')]);
   const b = join(ROOT, 'build', 'wire');
-  run('ca65', ['-t', 'none', '-I', join(ROOT, 'engine'), '-DXCOUNT', ...(process.env.XDEF ? [process.env.XDEF] : []), '-o', join(b, 'wlib-xc.o'), join(ROOT, 'wire', 'wlib.s')]);
-  // the counter build is larger than the $0400 of XFERIO: own configuration with a bigger area
-  writeFileSync(join(b, 'wlib-xc.cfg'), readFileSync(join(ROOT, 'wire', 'wlib.cfg'), 'utf8').replace('size = $0400, file = %O, fill', 'size = $0600, file = %O, fill')
-    .replace('start = $B400, size = $2C00', 'start = $B600, size = $2E00').replace('start = $E000, size = $0800', 'start = $E400, size = $0800')
-    .replace('start = $E800, size = $0D00', 'start = $EC00, size = $0D00'));
-  run('ld65', ['-C', join(b, 'wlib-xc.cfg'), '-m', join(b, 'wlib-xc.map'), '-Ln', join(b, 'wlib-xc.lbl'), '-o', join(b, 'dbew-xc.lib'), join(b, 'wlib-xc.o')]);
-  renameSync(join(b, 'dbew-xc.lib.lo'), join(b, 'dbew-xc.lo'));
+  // access counter builds (-DXCOUNT) of both modes, same layout as the normal libs (wlib.cfg). Until 2026-11-28 the counter
+  // build used its own configuration (CODE from $B600, WTAB from $EC00): WTAB then overlapped the quarter-square tables at
+  // $F500-$F8FF (rowh, tpl/tph/tsm), which made the demo variant fail in frames 57, 60, 64.
+  for (const [sfx, mdef] of [['', []], ['-h', ['-DHIRES']]]) {
+    run('ca65', ['-t', 'none', '-I', join(ROOT, 'engine'), '-DXCOUNT', ...mdef, ...(process.env.XDEF ? [process.env.XDEF] : []), '-o', join(b, `wlib${sfx}-xc.o`), join(ROOT, 'wire', 'wlib.s')]);
+    run('ld65', ['-C', join(ROOT, 'wire', 'wlib.cfg'), '-m', join(b, `wlib${sfx}-xc.map`), '-Ln', join(b, `wlib${sfx}-xc.lbl`), '-o', join(b, `dbew${sfx}-xc.lib`), join(b, `wlib${sfx}-xc.o`)]);
+    renameSync(join(b, `dbew${sfx}-xc.lib.lo`), join(b, `dbew${sfx}-xc.lo`));
+  }
   run('ca65', ['-t', 'none', '-o', join(b, 'zt.o'), join(HERE, 'zt.s')]);
   run('ld65', ['-C', join(HERE, 'zt.cfg'), '-o', join(b, 'zt.bin'), join(b, 'zt.o')]);
 }
@@ -79,8 +80,9 @@ function labels(path) {
 
 // ------------------------------------------------------------------ data: map, DWG, frames
 const VIEWS = {
-  hires: () => W.parseWire({ viewport: { mode: 'hires', width_px: 512, height: 144, origin: 1608, stride: 80, depth: 6 } }),   // no [styles] (W2) in the test DWGs
-  double: () => W.parseWire({ viewport: { mode: 'double', width_px: 512, height: 144, origin: 1608, stride: 80, depth: 6 } }),
+  // since FB_MAX = 8000 (before: 512 x 144, origin 1608): hires 320 x 176, double 288 x 176, both fov 100, wall 0.75; no [styles] (W2) in the test DWGs
+  hires: () => W.parseWire({ viewport: { mode: 'hires', width_px: 320, height: 176, origin: 960, stride: 80, depth: 6 } }),
+  double: () => W.parseWire({ viewport: { mode: 'double', width_px: 288, height: 176, origin: 960, stride: 80, depth: 6 } }),
   demo: () => W.parseWire({ viewport: { mode: 'double', width_px: 288, height: 176, origin: 962, stride: 80, depth: 6, fov: 65, wall_height: 1.25 } }),   // demo/wire/view.toml without [styles]
   small: () => W.parseWire({ viewport: { mode: 'hires', width_px: 320, height: 100, origin: 4020, stride: 80, depth: 5 } }),
 };
@@ -290,11 +292,15 @@ function basic(pl, z64k, wvRender) {
 }
 
 // ------------------------------------------------------------------ disk
+/** Lib file name stem of a plan: double build dbew, hires build dbew-h (build-time mode); xc: access counter build. */
+const libStem = (pl, xc) => `dbew${pl.cfg.mode ? '' : '-h'}${xc ? '-xc' : ''}`;
+const libLabels = (pl, xc) => labels(join(ROOT, 'build', 'wire', `wlib${pl.cfg.mode ? '' : '-h'}${xc ? '-xc' : ''}.lbl`));
+
 function makeDisk(pl, variant, d64, xc, lbl) {
   const b = join(ROOT, 'build', 'wire');
   const dir = join(OUT, variant);
   mkdirSync(dir, { recursive: true });
-  const files = [[STUB, join(ROOT, 'build', STUB)], ['zt', join(b, 'zt.bin')], ['dbew.lib', join(b, xc ? 'dbew-xc.lib' : 'dbew.lib')], ['dbew.lo', join(b, xc ? 'dbew-xc.lo' : 'dbew.lo')]];
+  const files = [[STUB, join(ROOT, 'build', STUB)], ['zt', join(b, 'zt.bin')], ['dbew.lib', join(b, `${libStem(pl, xc)}.lib`)], ['dbew.lo', join(b, `${libStem(pl, xc)}.lo`)]];
   writeFileSync(join(dir, 'dmp'), pl.dmp);
   writeFileSync(join(dir, 'dwg'), pl.dwg.bytes);
   files.push(['dmp', join(dir, 'dmp')], ['dwg', join(dir, 'dwg')]);
@@ -503,16 +509,18 @@ function zdiff(pl, img, dir, k) {
 async function main() {
   if (!flag('no-build')) build();
   mkdirSync(OUT, { recursive: true });
-  const lbl = labels(join(ROOT, 'build', 'wire', 'wlib-xc.lbl'));
-  const lbl0 = labels(join(ROOT, 'build', 'wire', 'wlib.lbl'));
-  const size = (lbl0.code_end - 0xB000);
-  console.log(`mode ${MODE}, emulator ${EMU}, variants ${VARIANTS.join(',')}, lib code ${size} bytes ($B000-$${hex(lbl0.code_end)})`);
+  for (const [n, f] of [['double', 'wlib.lbl'], ['hires', 'wlib-h.lbl']]) {
+    const l0 = labels(join(ROOT, 'build', 'wire', f));
+    console.log(`${n} lib: code ${l0.code_end - 0x9F40} bytes ($9F40-$${hex(l0.code_end)})`);
+  }
+  console.log(`mode ${MODE}, emulator ${EMU}, variants ${VARIANTS.join(',')}`);
   let fail = 0;
   const port = EMU === 'vice' ? await pickPort() : 0;
   for (const variant of VARIANTS) {
     const dir = join(OUT, variant);
     mkdirSync(dir, { recursive: true });
     const pl = plan(variant);
+    const lbl = libLabels(pl, true), lbl0 = libLabels(pl, false);
     const z = EMU === 'z64k';
     if (z && pl.views.length > 31) throw new Error(`Z64K: at most 31 VIEW calls (table $1000), plan has ${pl.views.length}: lower --frames`);
     const bas = join(dir, 'boot.bas'), boot = join(dir, 'boot.prg');

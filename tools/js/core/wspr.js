@@ -6,12 +6,12 @@
 //            distances Z in cells, ascending), threshold (luminance 0 ... 255: >= white pixel, else opaque black),
 //            load (bank 1, default $5000)
 //   [[image]] box = [x, y, w, h], foot = [x, y] (relative to the box), phase, angle
-// SW v1 (content offsets, words little endian):
-//   0 "S" "W", 2 version 1, 3 mode (0 hires, 1 double), 4 NA, 5 NP, 6 NS, 7 NI, 8-11 angle_map, 12-13 offset index
+// SW v2 (content offsets, words little endian; v1 until 2026-11-28 had (mask, data) pairs per byte):
+//   0 "S" "W", 2 version 2, 3 mode (0 hires, 1 double), 4 NA, 5 NP, 6 NS, 7 NI, 8-11 angle_map, 12-13 offset index
 //   table, 14-15 offset image directory, 16 ... NS words W thresholds (descending: scale s if W >= thr[s], first s),
 //   index table NP * NA * NS bytes ((phase * NA + ai) * NS + s; $FE = nothing), image directory NI * 6 bytes
-//   (w bytes, h lines, fx, fy foot pixel in the image, data offset), data: per line w pairs (mask, data); mask bit 1
-//   = opaque, data bit 1 = white. Hires: bit 7 = leftmost pixel; double: 4 pixels per byte, both bits of a pair equal.
+//   (w bytes, h lines, fx, fy foot pixel in the image, data offset), data: per line w mask bytes, then w data bytes
+//   (the blit indexes mask, data and frame buffer with the same register); mask bit 1 = opaque, data bit 1 = white. Hires: bit 7 = leftmost pixel; double: 4 pixels per byte, both bits of a pair equal.
 import { parseToml } from './io/toml.js';
 import { decodeImage } from './io/image.js';
 import * as W from './wire.js';
@@ -67,10 +67,10 @@ export function buildSw(text, resolve) {
         for (let u = 0; u < w; u++) {
           const p = pix(bx + Math.min(bw - 1, Math.floor((u + 0.5) / sx)), by + Math.min(bh - 1, Math.floor((v + 0.5) / sy)));
           if (p < 0) continue;
-          const q = (v * wb + Math.floor(u / ppb)) * 2;
+          const q = v * wb * 2 + Math.floor(u / ppb);
           const bits = ppb === 8 ? 0x80 >> (u & 7) : 0xC0 >> (2 * (u & 3));
           data[q] |= bits;
-          if (p) data[q + 1] |= bits;
+          if (p) data[q + wb] |= bits;
         }
       }
       index[((im.phase * na) + (im.angle || 0)) * ns + s] = images.length;
@@ -82,7 +82,7 @@ export function buildSw(text, resolve) {
   const oIdx = 16 + 2 * ns, oDir = oIdx + index.length, oDat = oDir + 6 * images.length;
   const total = oDat + images.reduce((a, im) => a + im.data.length, 0);
   const c = new Uint8Array(total);
-  c.set([0x53, 0x57, 1, cfg.mode, na, np, ns, images.length, ...amap, oIdx & 255, oIdx >> 8, oDir & 255, oDir >> 8]);
+  c.set([0x53, 0x57, 2, cfg.mode, na, np, ns, images.length, ...amap, oIdx & 255, oIdx >> 8, oDir & 255, oDir >> 8]);
   thrW.forEach((t, s) => { c[16 + 2 * s] = t & 255; c[17 + 2 * s] = t >> 8; });
   c.set(index, oIdx);
   let o = oDat;

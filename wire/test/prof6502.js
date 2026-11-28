@@ -151,6 +151,8 @@ export class Cpu {
       case 0x4D: ab(); c = 4; this.a = this.nz(this.a ^ rdv()); break;
       case 0x5D: abx(1); c += 4; this.a = this.nz(this.a ^ rdv()); break;
       case 0x59: aby(1); c += 4; this.a = this.nz(this.a ^ rdv()); break;
+      case 0x55: zpx(); c = 4; this.a = this.nz(this.a ^ rdv()); break;
+      case 0x51: izy(1); c += 5; this.a = this.nz(this.a ^ rdv()); break;
       // CMP/CPX/CPY
       case 0xC9: imm(); c = 2; cmp(this.a, rdv()); break;
       case 0xC5: zp(); c = 3; cmp(this.a, rdv()); break;

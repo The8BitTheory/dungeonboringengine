@@ -10,7 +10,7 @@
 //   --phases     cycle shares: clear + pose, cells + face tests, z setup + division, z loops, edge pass (extra builds
 //                with SIM_NOFACES, SIM_NOEDGES, SIM_NOZ, SIM_NOZL: phases skipped)
 //   --defs A,B   extra assembler defines for the main build (e.g. SIM_NOERUN, SIM_NOVRUN: span drawing skipped)
-// Builds build/wire/sim/wsim*.prg (cl65, lib with -DSIM: VIEW without transfer).
+// Builds build/wire/sim/wsim.prg (double) and wsim-h.prg (-DHIRES) (cl65, lib with -DSIM: VIEW without transfer).
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir, cpus } from 'node:os';
@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import * as W from '../../tools/js/core/wire.js';
 import * as M from '../../tools/js/core/map.js';
 import * as SPR from '../../tools/js/core/wspr.js';
+import { viewOf, CONFIG_NAMES } from './views.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
@@ -30,23 +31,7 @@ const EXTRA = args.includes('--defs') ? args[args.indexOf('--defs') + 1].split('
 const ONLY = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
 const DMP_AT = 0x4000, DWG_AT = 0x6000, FB = 0x8000;
 
-const STYLED = readFileSync(join(HERE, 'view512.toml'), 'utf8');                  // W2: [styles.2/3/4], 512 x 144 hires reference
-const DEMO = readFileSync(join(ROOT, 'demo', 'wire', 'view.toml'), 'utf8');      // demo view: double 288 x 176, fov 65, wall 1.25
-const CONFIGS = [
-  { name: 'hires', vp: {} },                                          // 512 x 144 (wire/proto/measure.js)
-  { name: 'double', vp: { viewport: { mode: 'double', width_px: 512 } } },
-  { name: 'hires-styled', vp: STYLED },                               // demo view.toml (W2 outlines and patterns)
-  { name: 'double-styled', vp: STYLED.replace(/^mode\s*=\s*"hires"/m, 'mode = "double"') },
-  // W3: demo goblin set (SW at $4800), 10 objects per frame (all sub-positions, directions, one invisible, one with
-  // an unloaded set), items in every fifth cell of a map copy (content layer, ITEMSET)
-  { name: 'hires-spr', vp: {}, spr: true },
-  { name: 'double-spr', vp: { viewport: { mode: 'double', width_px: 512 } }, spr: true },
-  { name: 'hires-styled-spr', vp: STYLED, spr: true },
-  { name: 'double-styled-spr', vp: STYLED.replace(/^mode\s*=\s*"hires"/m, 'mode = "double"'), spr: true },
-  { name: 'demo', vp: DEMO.replace(/\[styles[\s\S]*$/, '') },
-  { name: 'demo-styled', vp: DEMO },
-  { name: 'demo-styled-spr', vp: DEMO, spr: true },
-];
+const CONFIGS = CONFIG_NAMES.map((name) => ({ name, vp: viewOf(name), spr: name.endsWith('-spr') }));
 const SW_AT = 0x4800;
 
 // ------------------------------------------------------------------ build, run
@@ -181,7 +166,7 @@ function goblinSw(cfg) {
   const f = join(ROOT, 'demo', 'wire', 'goblin.toml');
   if (!existsSync(join(ROOT, 'build', 'demo', 'art', 'goblin.png'))) throw new Error('build/demo/art/goblin.png missing: node demo/build.js');
   const view = readFileSync(join(ROOT, 'demo', 'wire', 'view.toml'), 'utf8');
-  const vtxt = cfg.mode === W.MODE_DOUBLE ? view.replace(/^mode\s*=\s*"hires"/m, 'mode = "double"') : view;
+  const vtxt = view.replace(/^mode\s*=\s*"(hires|double)"/m, `mode = "${cfg.mode === W.MODE_DOUBLE ? 'double' : 'hires'}"`);
   const r = SPR.buildSw(readFileSync(f, 'utf8'), (q) => (q === 'view.toml' ? new TextEncoder().encode(vtxt)
     : (existsSync(join(dirname(f), q)) ? new Uint8Array(readFileSync(join(dirname(f), q))) : null)));
   return r.content;
@@ -206,8 +191,9 @@ for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) if (!(tile(
 const cells = FULL ? walk : walk.filter((_, i) => i % 4 === 0);
 const viewCells = FULL ? walk : walk.filter((_, i) => i % 16 === 5);
 
-const prg = build('wsim', EXTRA);
-const lb = labels(prg);
+// build-time mode (spec 8): double configs run the double build wsim.prg, hires configs the -DHIRES build wsim-h.prg
+const PRGS = {};
+const prgOf = (mode) => (PRGS[mode] ||= build(mode ? 'wsim' : 'wsim-h', mode ? EXTRA : [...EXTRA, 'HIRES']));
 let fails = 0;
 const summary = [];
 
@@ -217,6 +203,8 @@ for (const C of CONFIGS) {
   const dwg = W.bakeDwg(cfg);
   const d = W.parseDwg(dwg.content);
   const fbLen = d.vw * d.vh;
+  const prg = prgOf(d.mode);
+  const lb = labels(prg);
   const setup = new Scene().seg(DMP_AT, C.spr ? dmpi : dmp).seg(DWG_AT, dwg.content)
     .call(0).call(1, 0, 0, [DMP_AT, 0, 0, 0]).call(12, 0, 0, [DWG_AT, 0xFFFF, 0, 0]).call(15, 0, 0, [0, 0x4000, 0, 0]);
   let nSetup = 4;
@@ -344,11 +332,20 @@ for (const C of CONFIGS) {
     if (PHASES) {
       const [e, zs, f, c] = await Promise.all([['noedge', ['SIM_NOEDGES']], ['nozl', ['SIM_NOEDGES', 'SIM_NOZL']],
         ['noz', ['SIM_NOEDGES', 'SIM_NOZ']], ['noface', ['SIM_NOFACES', 'SIM_NOEDGES']]]
-        .map(([n, defs]) => avgOf(build(`wsim_${n}`, defs), cases)));
+        .map(([n, defs]) => avgOf(build(`wsim_${n}${d.mode ? '' : '-h'}`, d.mode ? defs : [...defs, 'HIRES']), cases)));
       console.log(`${C.name}: phases: clear + pose ${c.toFixed(0)}, cells + face tests ${(f - c).toFixed(0)},`
         + ` z setup + division ${(zs - f).toFixed(0)}, z loops ${(e - zs).toFixed(0)}, edge pass ${(avg - e).toFixed(0)}`);
     }
   }
+}
+// GEOMSET of a DWG whose mode does not match the build: A = 7 (E_MODE), both builds
+for (const mode of [0, 1]) {
+  const dw = W.bakeDwg(W.parseWire(viewOf(mode ? 'hires' : 'double'))).content;
+  const sc = new Scene().seg(DMP_AT, dmp).seg(DWG_AT, dw).call(0).call(1, 0, 0, [DMP_AT, 0, 0, 0]).call(12, 0, 0, [DWG_AT, 0xFFFF, 0, 0]);
+  const r = await run(prgOf(mode), sc, 0);
+  const a = r.items[2].a;
+  if (a !== 7) { fails++; console.log(`FAIL ${mode ? 'double' : 'hires'} build: GEOMSET of a ${mode ? 'hires' : 'double'} DWG A = ${a} (want 7)`); }
+  else console.log(`${mode ? 'double' : 'hires'} build: GEOMSET of a ${mode ? 'hires' : 'double'} DWG -> A = 7 (E_MODE) ok`);
 }
 console.log(fails ? `FAILED: ${fails}` : 'all ok');
 process.exit(fails ? 1 : 0);

@@ -85,67 +85,42 @@ ccl     = zdh           ; edge pass: class of the run (bits 0-7; bit 8 in ccl8)
         sta     site+2
 .endmacro
 
-zpsl    = ZPB+8
-zpss    = ZPB+10
-; psites: inline list after the jsr, groups: .word table, .byte n, .word site 1 ... n; end .word 0.
-; Every site operand = table + (sgh:sgl), as SITE. Keeps X and Y; uses ZPB+8 ... ZPB+11 (free at the segment starts of
-; rclear, zpass and redges; ZP1 is the tile record during the face loop).
-psites: stx     psx
-        sty     psy
-        pla
-        sta     zpsl
-        pla
-        sta     zpsl+1
-        ldy     #1
-psites_g:
-        lda     (zpsl),y         ; table (0: end)
-        iny
-        ora     (zpsl),y
-        beq     psites_e
-        dey
+.ifdef HIRES                    ; mode-dependent macros and routines (build-time mode, spec 8)
+        .include "mode_h.inc"
+.else
+        .include "mode_d.inc"
+.endif
+
+; SITES tab, s1 [, s2 ... s4]: operands of the abs,x/abs,y instructions at s1 ... = tab + (sgh:sgl), inline (the
+; former subroutine psites with inline lists cost ≈ 30 cycles more per site; the code space came with the build-time
+; mode). Keeps X and Y.
+.macro  SITES tab, s1, s2, s3, s4
         clc
-        lda     (zpsl),y
+        lda     #<(tab)
         adc     sgl
-        sta     psl
-        iny
-        lda     (zpsl),y
+        sta     s1+1
+.ifnblank s2
+        sta     s2+1
+.endif
+.ifnblank s3
+        sta     s3+1
+.endif
+.ifnblank s4
+        sta     s4+1
+.endif
+        lda     #>(tab)
         adc     sgh
-        sta     psh
-        iny
-        lda     (zpsl),y         ; n
-        tax
-psites_s:
-        iny
-        lda     (zpsl),y
-        sta     zpss
-        iny
-        lda     (zpsl),y
-        sta     zpss+1
-        sty     psz
-        ldy     #1
-        lda     psl
-        sta     (zpss),y
-        iny
-        lda     psh
-        sta     (zpss),y
-        ldy     psz
-        dex
-        bne     psites_s
-        iny
-        jmp     psites_g
-psites_e:
-        tya                     ; return behind the list
-        clc
-        adc     zpsl
-        tax
-        lda     zpsl+1
-        adc     #0
-        pha
-        txa
-        pha
-        ldx     psx
-        ldy     psy
-        rts
+        sta     s1+2
+.ifnblank s2
+        sta     s2+2
+.endif
+.ifnblank s3
+        sta     s3+2
+.endif
+.ifnblank s4
+        sta     s4+2
+.endif
+.endmacro
 
 ; SEGN: segment of n = min(cnt, 256) columns from sx: sgh:sgl = sx + n - 256, Y = 256 - n, sn = n (0 = 256)
 .macro  SEGN
@@ -232,14 +207,9 @@ rclear_seg:   lda     cnt
         ora     cnt+1
         jeq     rclear_e
         SEGN
-        jsr     psites
-        .word   wl
-        .byte   1
-        .word   rc1, wh
-        .byte   1
-        .word   rc2, idb
-        .byte   1
-        .word   rc3, 0
+        SITES   wl, rc1
+        SITES   wh, rc2
+        SITES   idb, rc3
         lda     #0
 rclear_l:
 rc1 = *
@@ -467,6 +437,8 @@ neg8:   eor     #$FF
 ; neighbour cell beyond side fside of the current cell (xc, yc, celld): Z = 0 if it is blocked (tsm bit 6:
 ; OCCLUDING and all four walls)
 nbtest: ldx     fside
+        bit     cint            ; interior cell: neighbour = cell pointer + step, no bounds
+        bmi     nbtest_in
         ldy     #0
         lda     ndx,x
         bpl     :+
@@ -493,6 +465,7 @@ nbtest: ldx     fside
         lda     zdl
         cmp     map_h
         bcs     nbtest_out
+nbtest_in:
         clc
         lda     celld+1
         adc     ndpl,x
@@ -557,7 +530,38 @@ dxt:    .byte   0, 1, 0, $FF    ; N E S W
 dyt:    .byte   $FF, 0, 1, 0
 
 ; ---------------------------------------------------------------- 5.2 faces
-rfaces: sec                     ; ni = amax - amin, nj = bmax - bmin (both > 0)
+; W3: content byte of the cell (rfaces_cell, items recorded) -> list (i, j, set + 1), then the tile test
+rfaces_it:
+celli = *
+        lda     $FFFF           ; content byte: item with a set -> list (i, j, set + 1)
+        and     #$3F
+        beq     rfaces_in2
+        tay
+        lda     itemtab,y
+        beq     rfaces_in2
+        ldy     nitm
+        cpy     #MAXITM
+        bcs     :+
+        sta     itm_s,y
+        lda     ib
+        eor     #$80
+        sta     itm_i,y
+        lda     jb
+        eor     #$80
+        sta     itm_j,y
+:       inc     nitm            ; (> MAXITM: rspr scans the cells itself)
+rfaces_in2:
+        clc
+        lda     celli+1
+        adc     dpi
+        sta     celli+1
+        lda     celli+2
+        adc     dpi+1
+        sta     celli+2
+        jmp     rfaces_c2
+
+rfaces: jsr     itmset          ; W3: items recorded by the cell loop?
+        sec                     ; ni = amax - amin, nj = bmax - bmin (both > 0)
         lda     ph+1
         sbc     ph+0
         jeq     rfaces_e
@@ -617,10 +621,21 @@ rfaces_in:
         sbc     ka
         beq     rfaces_o2
         sta     ci
+        bit     itmon
+        bpl     rfaces_cell
+        clc                     ; W3: content pointer of cell ka
+        lda     celld+1
+        adc     s_dc
+        sta     celli+1
+        lda     celld+2
+        adc     s_dc+1
+        sta     celli+2
 rfaces_cell:
 celld = *
-        lda     $FFFF
-        tax
+        ldx     $FFFF
+rfj = *
+        jmp     rfaces_c2       ; patched by itmset: rfaces_c2 / rfaces_it (W3: items in face-loop order)
+rfaces_c2:
         lda     tsm,x           ; OCCLUDING ($04) and one wall <> 0 ($80); with styles (W2) any wall
 rmk1 = *
         and     #$84
@@ -686,6 +701,36 @@ rfaces_nr:
         dec     cj
         jne     rfaces_row
 rfaces_e:     rts
+; itmon bit 7 = items are recorded (ITEMSET entries and a loaded set); nitm = 0; s_dc = map_cont - map_cells
+itmset: lda     #<rfaces_c2
+        sta     rfj+1
+        lda     #>rfaces_c2
+        sta     rfj+2
+        lda     #0
+        sta     nitm
+        sta     itmon
+        lda     itemn
+        beq     :++
+        ldx     #7
+        lda     #0
+:       ora     swh,x
+        dex
+        bpl     :-
+        cmp     #1
+        ror     itmon
+        bpl     :+
+        lda     #<rfaces_it     ; cell loop: content byte first
+        sta     rfj+1
+        lda     #>rfaces_it
+        sta     rfj+2
+        sec
+        lda     map_cont
+        sbc     map_cells
+        sta     s_dc
+        lda     map_cont+1
+        sbc     map_cells+1
+        sta     s_dc+1
+:       rts
 
 ; ci cells of the outer tile (with faces); keeps the steps like the tile-layer loop
 cout:   ldx     map_out
@@ -862,7 +907,24 @@ cellfaces:
         and     #$04
         sta     cocc
         jsr     setxy
-        ldx     zrec
+        lda     #0              ; cint bit 7: 1 <= xc <= W - 2 and 1 <= yc <= H - 2 (nbtest needs no bounds)
+        sta     cint
+        lda     xc+1
+        ora     yc+1
+        bne     :+
+        ldx     xc
+        beq     :+
+        inx
+        cpx     map_w
+        bcs     :+
+        ldx     yc
+        beq     :+
+        inx
+        cpx     map_h
+        bcs     :+
+        lda     #$80
+        sta     cint
+:       ldx     zrec
         lda     tpl,x
         sta     zrec
         lda     tph,x
@@ -1279,14 +1341,9 @@ zpass_x1:    lda     za2             ; W high byte at x0 (block bound update)
 zpass_seg:   SEGN
         lda     zflat
         jne     zpass_flat
-        jsr     psites
-        .word   wh
-        .byte   2
-        .word   zh1, zh2, wl
-        .byte   2
-        .word   zl1, zl2, idb
-        .byte   1
-        .word   zi1, 0
+        SITES   wh, zh1, zh2
+        SITES   wl, zl1, zl2
+        SITES   idb, zi1
         lda     za2             ; w = acc >> 8 > wbuf[x]? (A = acc bits 16-23 at the loop head)
 zpass_zl:
 zh1 = *
@@ -1368,14 +1425,9 @@ blk16:  lsr
         lda     zt
         rts
 zpass_flat:                     ; constant w: wbuf[x] < w?
-        jsr     psites
-        .word   wh
-        .byte   2
-        .word   zfh1, zfh2, wl
-        .byte   2
-        .word   zfl1, zfl2, idb
-        .byte   1
-        .word   zfi1, 0
+        SITES   wh, zfh1, zfh2
+        SITES   wl, zfl1, zfl2
+        SITES   idb, zfi1
 zpass_fl:
 zfh1 = *
         lda     $FFFF,y
@@ -1523,22 +1575,6 @@ redges: lda     d_yt            ; edge tables YT/YB: classes 0-255 and 256-511
         sta     rb0
         lda     #$FF
         sta     rm0
-        lda     #<pmh           ; column masks: hires $80 >> k; double $C0 >> k (start), by right pixel (end)
-        ldx     #>pmh
-        ldy     d_mode
-        beq     :+
-        lda     #<pmd
-        ldx     #>pmd
-:       sta     epms+1
-        stx     epms+2
-        lda     #<pmh
-        ldx     #>pmh
-        ldy     d_mode
-        beq     :+
-        lda     #<pmde
-        ldx     #>pmde
-:       sta     epme+1
-        stx     epme+2
         lda     idb             ; column 0 starts the first run
         sta     cid
         beq     :+
@@ -1570,18 +1606,11 @@ redges_seg:
         ora     cnt+1
         jeq     redges_last
         SEGN
-        jsr     psites
-        .word   idb+1
-        .byte   3
-        .word   e01, e11, ez1, wl+1
-        .byte   4
-        .word   e02, e12, ewl1b, ewl1c, wh+1
-        .byte   4
-        .word   e03, e13, ewh1b, ewh1c, wl
-        .byte   1
-        .word   ewl0, wh
-        .byte   1
-        .word   ewh0, 0
+        SITES   idb+1, e01, e11, ez1
+        SITES   wl+1, e02, e12, ewl1b, ewl1c
+        SITES   wh+1, e03, e13, ewh1b, ewh1c
+        SITES   wl, ewl0
+        SITES   wh, ewh0
         jsr     escan
         SEGADV
         jmp     redges_seg
@@ -1823,15 +1852,12 @@ erun:
         rts
 .endif
         sty     zys
+        ERUNFAST                ; mode file: table path (double, ex < 256) -> erun_s
         lda     ex
         sta     zt
         lda     ex+1
-        ldx     d_mode
-        beq     :+
-        sec
-        rol     zt
-        rol
-:       ldx     zt
+        EPIX                    ; pixel px1 of column ex (mode file)
+        ldx     zt
         stx     eplo
         lsr
         ror     zt
@@ -1844,8 +1870,7 @@ erun:
         tax
         lda     lmask,x
         sta     em1
-epme = *
-        lda     pmh,x
+        lda     PMEND,x         ; column masks: hires $80 >> k; double by the right pixel (end) / $C0 >> k (start)
         sta     ecm
         cpx     #7
         bne     :+
@@ -1862,10 +1887,9 @@ epme = *
         lda     rmask,x
         sta     nm0
 :
-epms = *
-        lda     pmh,x
+        lda     PMSTART,x
         sta     ncm
-        lda     cid
+erun_s: lda     cid
         beq     erun_e
         lda     rb0             ; span bytes rb0 ... zt
         sta     eb0v
@@ -1971,9 +1995,6 @@ gfrl:   .byte   $FF, $FE, $FC, $F8, $F0, $E0, $C0, $80, 0, 0, 0, 0, 0, 0, 0, 0  
 gfrh:   .byte   $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FE, $FC, $F8, $F0, $E0, $C0, $80
 gtol:   .byte   $01, $03, $07, $0F, $1F, $3F, $7F, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF ; groups <= g
 gtoh:   .byte   0, 0, 0, 0, 0, 0, 0, 0, $01, $03, $07, $0F, $1F, $3F, $7F, $FF
-pmh:    .byte   $80, $40, $20, $10, $08, $04, $02, $01
-pmd:    .byte   $C0, $60, $30, $18, $0C, $06, $03, $01
-pmde:   .byte   $C0, $C0, $30, $30, $0C, $0C, $03, $03  ; double: column mask by its right pixel (odd index)
 rmask:  .byte   $FF, $7F, $3F, $1F, $0F, $07, $03, $01
 lmask:  .byte   $80, $C0, $E0, $F0, $F8, $FC, $FE, $FF
 
@@ -2003,11 +2024,13 @@ vrun:
         rts
 .endif
         sty     zys
-        sta     zt              ; zt = first row, zn1 = end row
-        stx     zn1
+        sta     zt              ; zt = first row; end row, mask and group bit as patched immediates
+        stx     vrce+1
         clc
-        adc     zn1
-        sta     zn1
+        adc     vrce+1
+        sta     vrce+1
+        lda     zmsk
+        sta     vrm+1
 .ifndef SIM_NOMASK
         lda     zxb             ; row groups: bit of byte column zxb (array rgm_l / rgm_h patched)
         lsr
@@ -2015,7 +2038,7 @@ vrun:
         lsr
         tax
         lda     gbit,x
-        sta     zgm
+        sta     vrg+1
         cpx     #8
         bcs     :+
         lda     #<rgm_l
@@ -2037,25 +2060,29 @@ vrun:
         tay
         bcc     vrun_l
         inc     zpp+1
-vrun_l: lda     (zpp),y
-        ora     zmsk
+        clc
+vrun_l: lda     (zpp),y         ; C = 0 here
+vrm = *
+        ora     #0
         sta     (zpp),y
 .ifndef SIM_NOMASK
 vg1 = *
         lda     rgm_l,x
-        ora     zgm
+vrg = *
+        ora     #0
 vg2 = *
         sta     rgm_l,x
 .endif
         tya
-        clc
 evw = *
         adc     #0
         tay
         bcc     :+
         inc     zpp+1
+        clc
 :       inx
-        cpx     zn1
+vrce = *
+        cpx     #0
         bne     vrun_l
         ldy     zys
         rts
@@ -2086,6 +2113,19 @@ w2pose: ldx     #5              ; W3: row start of the cell loop (rfaces advance
         iny
         lda     (ZP0),y
         sta     hzh
+        sta     hz4+2           ; hz4 = hz256 << 12 (bytes 1 ... 3; byte 0 = 0) for rowof
+        and     #$80
+        beq     :+
+        lda     #$FF
+:       sta     hz4+3
+        lda     hzl
+        sta     hz4+1
+        ldx     #4
+:       asl     hz4+1
+        rol     hz4+2
+        rol     hz4+3
+        dex
+        bne     :-
         ldy     #26
         lda     (ZP0),y
         sta     zt
@@ -2474,85 +2514,6 @@ kmul:   lda     fk              ; k0 * dW: bytes 0 ... 2
 facc_w: rts
 
 ; Y = a -> qt0 = low, A = high byte of a * qb
-qpart:  lda     (QP1),y
-        sta     qt0
-        lda     (QP2),y
-        pha
-        tya
-        sec
-        sbc     qb
-        bcs     :+
-        eor     #$FF
-        adc     #1
-:       tax
-        sec
-        lda     qt0
-        sbc     QSLO,x
-        sta     qt0
-        pla
-        sbc     QSHI,x
-        rts
-
-; mp (32 bit; mp+4 = 0) = ma (16 bit) * mb (16 bit) by quarter squares
-qmul16: lda     mb
-        jsr     qset
-        ldy     ma
-        jsr     qpart
-        sta     mp+1
-        lda     qt0
-        sta     mp
-        ldy     ma+1
-        jsr     qpart
-        tax
-        clc
-        lda     qt0
-        adc     mp+1
-        sta     mp+1
-        txa
-        adc     #0
-        sta     mp+2
-        lda     #0
-        sta     mp+3
-        sta     mp+4
-        lda     mb+1
-        beq     qmul16_e
-        jsr     qset
-        ldy     ma
-        jsr     qpart
-        tax
-        clc
-        lda     qt0
-        adc     mp+1
-        sta     mp+1
-        txa
-        adc     mp+2
-        sta     mp+2
-        bcc     :+
-        inc     mp+3
-:       ldy     ma+1
-        jsr     qpart
-        tax
-        clc
-        lda     qt0
-        adc     mp+2
-        sta     mp+2
-        txa
-        adc     mp+3
-        sta     mp+3
-qmul16_e:
-        rts
-
-; A = b: quarter-square pointers for the factor b
-qset:   sta     qb
-        sta     QP1
-        sta     QP2
-        lda     #>QSLO
-        sta     QP1+1
-        lda     #>QSHI
-        sta     QP2+1
-        rts
-
-; quarter-square tables f(2k) = k^2, f(2k + 1) = k^2 + k (called by GEOMSET)
 qsinit: lda     #<QSLO
         sta     ZP0
         sta     ZP1
@@ -2618,39 +2579,41 @@ rowof:  lda     rc+1            ; |c| -> mb
         lda     lac+2
         sta     ma+1
         jsr     qmul16
-rowof_p:
+rowof_p:                        ; y = (hz256 * 4096 + w c) >> 20: s = hz4 + p (c >= 0) / hz4 - p (c < 0)
         lda     rc+1
-        bpl     :++
-        sec                     ; negative c: p = -p (32 bit)
-        ldx     #0
-        ldy     #4
-:       lda     #0
-        sbc     mp,x
-        sta     mp,x
-        inx
-        dey
-        bne     :-
-:       ldx     #4              ; (p >> 8) >> 4, arithmetic: bytes mp+1 ... mp+3
-:       lda     mp+3
-        cmp     #$80
-        ror     mp+3
-        ror     mp+2
-        ror     mp+1
-        dex
-        bne     :-
-rowof_h:
-        clc                     ; + hz256 (sign-extended)
-        lda     mp+1
-        adc     hzl
-        sta     mp+1
-        lda     mp+2
-        adc     hzh
+        bpl     :+
+        sec
+        lda     #0
+        sbc     mp
+        lda     hz4+1
+        sbc     mp+1
+        lda     hz4+2
+        sbc     mp+2
         sta     mp+2
-        lda     hzh
-        and     #$80
-        beq     :+
-        lda     #$FF
-:       adc     mp+3
+        lda     hz4+3
+        sbc     mp+3
+        jmp     rowof_h
+:       clc
+        lda     mp+1
+        adc     hz4+1
+        lda     mp+2
+        adc     hz4+2
+        sta     mp+2
+        lda     mp+3
+        adc     hz4+3
+rowof_h:                        ; (A:mp+2) >> 4, arithmetic
+        cmp     #$80
+        ror
+        ror     mp+2
+        cmp     #$80
+        ror
+        ror     mp+2
+        cmp     #$80
+        ror
+        ror     mp+2
+        cmp     #$80
+        ror
+        ror     mp+2
         sta     rwy+1
         lda     mp+2
         sta     rwy
@@ -3184,8 +3147,9 @@ lx_s:   dec     zlcnt           ; next column
         jeq     lx_q
         dec     zlcnt+1
 :       lsr     zmsk
-lxm2 = *
-        lsr     zmsk            ; hires: nop nop
+.if LIBMODE
+        lsr     zmsk            ; double: 2 bits per column
+.endif
         bne     :+
         jsr     lxbyte
 :       iny
@@ -3269,8 +3233,7 @@ lx_e:   rts
 
 ; next byte column: flush, mask $80 / $C0, zxb + 1
 lxbyte: jsr     lxflush
-lxm0 = *
-        lda     #$80
+        lda     #PMSTART0
         sta     zmsk
         inc     zxb
         rts
@@ -3361,19 +3324,6 @@ lxsetup:
 :       jsr     pxcol
         lda     d_vh
         sta     lxvh+1
-        ldx     #$EA            ; mode: second lsr only in double mode, mask reset $80 / $C0
-        ldy     #$80
-        lda     d_mode
-        beq     :+
-        ldx     #$46
-        ldy     #$C0
-:       stx     lxm2
-        sty     lxm0+1
-        lda     #zmsk
-        cpx     #$EA
-        bne     :+
-        lda     #$EA
-:       sta     lxm2+1
         lda     fdw
         sta     lxf0+1
         lda     fdw+1
@@ -3845,34 +3795,6 @@ vis_w:  clc
         sbc     (ZP1),y
         rts
 
-; zxb, zmsk of column ax; zt = byte column (pixel px = ax, double 2 ax)
-pxcol:  lda     ax
-        sta     zt
-        lda     ax+1
-        ldx     d_mode
-        beq     :+
-        asl     zt
-        rol
-:       ldx     zt
-        stx     eplo
-        lsr
-        ror     zt
-        lsr
-        ror     zt
-        lsr
-        ror     zt
-        lda     zt
-        sta     zxb
-        lda     eplo
-        and     #7
-        tax
-        lda     pmh,x
-        ldy     d_mode
-        beq     :+
-        lda     pmd,x
-:       sta     zmsk
-        rts
-
 ; pixel (ax, ay) with its row group bit
 plot:   jsr     pxcol
         ldx     ay
@@ -3910,6 +3832,10 @@ plot:   jsr     pxcol
 ; front (stable insertion sort: faces before sprites on equal keys); blit: byte-wise with a visibility mask per
 ; destination byte (W >= wbuf[x]) and a shift chain entered at 7 - sh.
 MAXSPR  = 32
+MAXITM  = 80                ; items recorded by rfaces (itm_i, itm_j, itm_s at $F410-$F4FF; more: rspr scans the cells)
+itm_i   = $F410
+itm_j   = itm_i+MAXITM
+itm_s   = itm_j+MAXITM
 SPRL    = $F900             ; sprite list (structure of arrays, MAXSPR each): W, x0, y0, image entry, SW base
 SPWL    = SPRL
 SPWH    = SPRL+MAXSPR
@@ -3923,6 +3849,8 @@ SPBL    = SPRL+8*MAXSPR
 SPBH    = SPRL+9*MAXSPR
 SPRVM   = SPRL+10*MAXSPR    ; blit: visibility mask per destination byte (256)
 SPRORD  = SPRVM+256         ; draw order (deco k / $80 + sprite)
+KYL     = $0400             ; rdraw: keys of the order entries (bank 0 common RAM, 64 + 64 bytes)
+KYH     = $0440
 
 zcm     = ZPB+0             ; blit: current mask / data byte, previous ones, shift temp, mask, data
 zcd     = ZPB+1
@@ -3984,6 +3912,8 @@ o_e     = W3V+72
 o_kl    = W3V+73
 o_kh    = W3V+74
 sns     = W3V+75              ; number of scales of the set
+nitm    = W3V+81              ; items recorded by rfaces, bit 7 of itmon: recording on (mode_d.s uses W3V+76 ... 80)
+itmon   = W3V+82
 ; (76 bytes, up to $FBFF)
 
         .segment LIBSEG
@@ -4059,10 +3989,42 @@ rspr_on:
         sta     soff
         jmp     rspr_o
 rspr_it:
-        lda     itemn           ; items of the content layer: cells in face-loop order
-        bne     :+
+        bit     itmon           ; items of the content layer: recorded by rfaces in face-loop order
+        bmi     :+
         rts
-:       sec
+:       lda     nitm
+        cmp     #MAXITM+1
+        bcs     rspr_sc         ; list overflow: scan the cells
+        lda     #0
+        sta     soff
+rspr_il:
+        ldx     soff
+        cpx     nitm
+        bcc     :+
+        rts
+:       lda     itm_s,x
+        sec
+        sbc     #1
+        sta     s_set
+        lda     #$FF
+        sta     s_dir
+        lda     ITEMPH
+        sta     s_ph
+        lda     #4
+        sta     s_q
+        lda     itm_i,x
+        sta     s_i
+        jsr     sxt
+        sta     s_i+1
+        lda     itm_j,x
+        sta     s_j
+        jsr     sxt
+        sta     s_j+1
+        jsr     one
+        inc     soff
+        jmp     rspr_il
+rspr_sc:
+        sec
         lda     map_cont
         sbc     map_cells
         sta     s_dc
@@ -4197,11 +4159,10 @@ sxt:    and     #$80
         lda     #$FF
 :       rts
 
-; s_x (cell, 16 bit) -> s_x = cell mod W, s_y = cell div W (16 steps, W < 256)
-divw:   lda     #0
-        ldx     #16
+; s_x (cell, 16 bit, < W * H) -> s_x = cell mod W, s_y = cell div W
+divw:   lda     s_x+1           ; cell < W * H <= 256 W: high byte < W, quotient fits 8 bits (8 steps)
+        ldx     #8
 divw_l: asl     s_x
-        rol     s_x+1
         rol
         bcs     :+              ; remainder >= 256 > W
         cmp     map_w
@@ -4212,11 +4173,10 @@ divw_l: asl     s_x
         bne     divw_l
         ldx     s_x             ; quotient in s_x, remainder in A
         stx     s_y
-        ldx     s_x+1
+        ldx     #0
         stx     s_y+1
+        stx     s_x+1
         sta     s_x
-        lda     #0
-        sta     s_x+1
         rts
 
 ; map (s_x, s_y) -> pose frame i = dx rx + dy ry, j = dx fx + dy fy (dx = x - rb_x, dy = y - rb_y);
@@ -4485,7 +4445,7 @@ one_e:  rts
         bcc     :+
         sbc     s_acc+1
         jmp     :-
-:       sta     s_acc+2         ; phase * NA + ai (16 bit), then * NS + s
+:       sta     s_acc+2         ; t = phase * NA + ai (NA <= 4: added NA times, 16 bit)
         ldy     #4
         lda     (ZP0),y
         tax
@@ -4502,15 +4462,15 @@ one_e:  rts
         bcc     :-
         inc     ma+1
         bne     :-
-:       ldy     #6
+:       ldy     #6              ; idx = t * NS + s: shift-add over the bits of NS (<= 16)
         lda     (ZP0),y
-        tax
+        sta     s_acc+2
         lda     s_tmp           ; s
         sta     s_acc
         lda     #0
         sta     s_acc+1
-:       dex
-        bmi     :+
+:       lsr     s_acc+2
+        bcc     :+
         clc
         lda     s_acc
         adc     s_acc+3
@@ -4518,7 +4478,11 @@ one_e:  rts
         lda     s_acc+1
         adc     ma+1
         sta     s_acc+1
-        jmp     :-
+:       lda     s_acc+2         ; no bits of NS left?
+        beq     :+
+        asl     s_acc+3
+        rol     ma+1
+        jmp     :--
 :       ldy     #12             ; index table + idx
         clc
         lda     (ZP0),y
@@ -4591,30 +4555,33 @@ one_e:  rts
         lda     sfx64+1
         sta     mb+1
         jsr     qmul16
+        ; floor(a / (64 Z)) = floor(floor(a / 64) / Z): un = mp >> 6 (mp << 2, bytes 1 ... 4), mp = bits 0-5 << 2
+        lda     #0
+        sta     mp+4
+        ldx     #2
+:       asl     mp
+        rol     mp+1
+        rol     mp+2
+        rol     mp+3
+        rol     mp+4
+        dex
+        bne     :-
         ldx     #3
-:       lda     mp,x
+:       lda     mp+1,x
         sta     un,x
         dex
         bpl     :-
+        lda     s_Z
+        sta     ud
+        lda     s_Z+1
+        sta     ud+1
         lda     #0
         sta     un+4
         sta     ud+2
-        lda     s_Z             ; 64 Z
-        sta     ud
-        lda     s_Z+1
-        ldx     #6
-:       asl     ud
-        rol
-        rol     ud+2
-        dex
-        bne     :-
-        sta     ud+1
         lda     un+2            ; quotient >= 65536: far outside
         cmp     ud
         lda     un+3
         sbc     ud+1
-        lda     un+4
-        sbc     ud+2
         jcs     one_e
         jsr     udivs
         lda     uq+1            ; |q| >= 8000: outside the viewport
@@ -4629,9 +4596,10 @@ one_e:  rts
         lda     #0
         sbc     uq+1
         sta     uq+1
-        lda     ur
+        lda     ur              ; remainder of a / (64 Z) <> 0: of a / 64 or of the division by Z
         ora     ur+1
         ora     ur+2
+        ora     mp
         beq     :++
         lda     uq
         bne     :+
@@ -4786,40 +4754,50 @@ sposv:  .byte   0, 1, 3, 4, 2,  3, 0, 4, 1, 2,  4, 3, 1, 0, 2,  1, 4, 0, 3, 2
 subox:  .byte   <-64, 64, 0, <-64, 64
 suboz:  .byte   64, 64, 0, <-64, <-64
 
+.macro  UDIV16S                 ; one step of udiv16 (remainder < 2 ud < 65536); uses Y
+        .local  no, nx
+        rol     uq
+        rol     uq+1
+        rol
+        rol     ur+1
+        tay
+        cmp     ud
+        lda     ur+1
+        sbc     ud+1
+        bcc     no
+        sta     ur+1
+        tya
+        sbc     ud
+        sec
+        bcs     nx
+no:     tya
+nx:
+.endmacro
 ; udivs: udiv, with a 16-bit remainder if ud < 32768 (W3)
 udivs:  lda     ud+2
         bne     :+
         lda     ud+1
         bpl     udiv16
 :       jmp     udiv
-udiv16: lda     un+2
-        sta     ur
-        lda     un+3
-        sta     ur+1
-        lda     #0
-        sta     ur+2
-        lda     un
+udiv16: lda     un              ; quotient bits enter uq by rol (C = quotient bit), remainder low in A, high in ur+1
         sta     uq
         lda     un+1
         sta     uq+1
-        ldx     #16
-udiv16_l:
-        asl     uq
-        rol     uq+1
-        rol     ur
-        rol     ur+1            ; remainder < 2 ud < 65536
-        lda     ur
-        cmp     ud
-        lda     ur+1
-        sbc     ud+1
-        bcc     :+
+        lda     un+3
         sta     ur+1
-        lda     ur
-        sbc     ud
-        sta     ur
-        inc     uq
-:       dex
+        lda     un+2
+        ldx     #8
+        clc
+udiv16_l:
+        UDIV16S
+        UDIV16S
+        dex
         bne     udiv16_l
+        rol     uq
+        rol     uq+1
+        sta     ur
+        lda     #0
+        sta     ur+2
         rts
 
 ; ---------------------------------------------------------------- draw: W2 faces and sprites
@@ -4844,40 +4822,53 @@ rdraw:  lda     nspr
         cpy     nspr
         bne     :-
         stx     o_n
-        lda     #1              ; stable insertion sort by key
-        sta     o_i
+        ldx     #0              ; keys of the entries (KYL/KYH, parallel to SPRORD)
+:       lda     SPRORD,x
+        stx     o_i
+        jsr     okey
+        ldx     o_i
+        sta     KYL,x
+        tya
+        sta     KYH,x
+        inx
+        cpx     o_n
+        bne     :-
+        ldy     #1              ; stable insertion sort by key (Y = i)
 rdraw_s:
-        lda     o_i
-        cmp     o_n
+        cpy     o_n
         bcs     rdraw_d
-        tax
-        lda     SPRORD,x
+        lda     SPRORD,y
         sta     o_e
-        jsr     okey
+        lda     KYL,y
         sta     o_kl
-        sty     o_kh
-        lda     o_i
-        sta     b_k
+        lda     KYH,y
+        sta     o_kh
+        tya
+        tax
 rdraw_m:
-        ldx     b_k             ; while key(ord[k - 1]) > key(e): ord[k] = ord[k - 1]
+        cpx     #0              ; while key[k - 1] > key(e): entry k = entry k - 1 (X = k)
         beq     rdraw_p
-        lda     SPRORD-1,x
-        jsr     okey
-        cpy     o_kh
-        bne     :+
-        cmp     o_kl
-:       beq     rdraw_p
-        bcc     rdraw_p
-        ldx     b_k
+        lda     o_kl
+        cmp     KYL-1,x
+        lda     o_kh
+        sbc     KYH-1,x
+        bcs     rdraw_p         ; key(e) >= key[k - 1]
         lda     SPRORD-1,x
         sta     SPRORD,x
-        dec     b_k
+        lda     KYL-1,x
+        sta     KYL,x
+        lda     KYH-1,x
+        sta     KYH,x
+        dex
         jmp     rdraw_m
 rdraw_p:
-        ldx     b_k
         lda     o_e
         sta     SPRORD,x
-        inc     o_i
+        lda     o_kl
+        sta     KYL,x
+        lda     o_kh
+        sta     KYH,x
+        iny
         jmp     rdraw_s
 rdraw_d:
         lda     #0
@@ -4923,296 +4914,114 @@ okey:   tax
         ldy     SPWH,x
         rts
 
-; ---------------------------------------------------------------- blit sprite X
-blit:   lda     SPDL,x          ; image entry: w bytes, h lines, fx, fy, data offset
-        sta     ZP1
-        lda     SPDH,x
-        sta     ZP1+1
-        ldy     #0
-        lda     (ZP1),y
-        sta     b_iw
-        iny
-        lda     (ZP1),y
-        sta     b_ih
-        ldy     #4
-        clc
-        lda     (ZP1),y
-        adc     SPBL,x
-        sta     b_dl
-        iny
-        lda     (ZP1),y
-        adc     SPBH,x
-        sta     b_dl+1
-        lda     SPWL,x
-        sta     s_W
-        lda     SPWH,x
-        sta     s_W+1
-        lda     SPYL,x
-        sta     b_y
-        lda     SPYH,x
-        sta     b_y+1
-        lda     SPXL,x          ; bit offset x0 * bpc -> B0 = >> 3, sh = & 7
-        sta     b_B0
-        lda     SPXH,x
-        sta     b_B0+1
-        lda     d_mode
-        beq     :+
-        asl     b_B0
-        rol     b_B0+1
-:       lda     b_B0
-        and     #7
-        sta     b_sh
-        ldx     #3
-:       lda     b_B0+1
-        cmp     #$80
-        ror     b_B0+1
-        ror     b_B0
-        dex
-        bne     :-
-        sec                     ; shift chains: entry 3 (7 - sh)
-        lda     #7
-        sbc     b_sh
-        sta     s_tmp
-        asl
-        adc     s_tmp
-        sta     s_tmp
-        clc
-        adc     #<blc1
-        sta     blj1+1
-        lda     #>blc1
-        adc     #0
-        sta     blj1+2
-        clc
-        lda     s_tmp
-        adc     #<blc2
-        sta     blj2+1
-        lda     #>blc2
-        adc     #0
-        sta     blj2+2
-        ; visibility mask per destination byte k = 0 ... w, group bits
-        lda     #0
-        sta     b_gl
-        sta     b_gh
-        sta     b_k
-blit_vm:
-        clc                     ; b = B0 + k
-        lda     b_B0
-        adc     b_k
-        sta     s_tmp
-        lda     b_B0+1
-        adc     #0
-        bne     blit_v0         ; < 0 or >= 256
-        lda     s_tmp
-        cmp     d_vw
-        bcs     blit_v0
-        jsr     colvis
-        jmp     :+
-blit_v0:
-        lda     #0
-:       ldx     b_k
-        sta     SPRVM,x
-        cmp     #0
-        beq     :++
-        lda     s_tmp           ; group bit of byte b
-        lsr
-        lsr
-        lsr
-        tay
-        lda     gbit,y
-        cpy     #8
-        bcs     :+
-        ora     b_gl
-        sta     b_gl
-        bcc     :++
-:       ora     b_gh
-        sta     b_gh
-:       inc     b_k
-        lda     b_k
-        cmp     b_iw
-        bcc     blit_vm
-        beq     blit_vm
-        lda     b_gl            ; nothing visible: done
-        ora     b_gh
-        bne     :+
-        rts
-:       lda     #0
-        sta     b_v
-blit_ln:
-        lda     b_v
-        cmp     b_ih
-        bcc     :+
-        rts
-:       clc                     ; row y = y0 + v
-        lda     b_y
-        adc     b_v
-        tax
-        lda     b_y+1
-        adc     #0
-        jne     blit_nl
-        cpx     d_vh
-        jcs     blit_nl
-        lda     rgm_l,x
-        ora     b_gl
-        sta     rgm_l,x
-        lda     rgm_h,x
-        ora     b_gh
-        sta     rgm_h,x
-        clc                     ; destination = row + B0 (patched abs,x)
-        lda     rowl,x
-        adc     b_B0
-        sta     bld1+1
-        sta     bld2+1
-        lda     rowh,x
-        adc     b_B0+1
-        sta     bld1+2
-        sta     bld2+2
-        lda     b_dl            ; source line
-        sta     ZP0
-        lda     b_dl+1
-        sta     ZP0+1
-        lda     #0
-        sta     zpm
-        sta     zpd
-        tax
-        tay
-blit_k: cpx     b_iw
-        bcs     :+
-        lda     (ZP0),y
-        sta     zcm
-        iny
-        lda     (ZP0),y
-        sta     zcd
-        iny
-        jmp     :++
-:       lda     #0
-        sta     zcm
-        sta     zcd
-:       lda     SPRVM,x         ; hidden / outside: only the previous bytes
-        bne     :+
-        lda     zcm
-        sta     zpm
-        jmp     blit_n
-:       lda     zcm             ; m = ((prev:cur) >> sh) & VM
-        sta     zst
-        lda     zpm
-blj1 = *
-        jmp     blc1
-blc1:   lsr
-        ror     zst
-        lsr
-        ror     zst
-        lsr
-        ror     zst
-        lsr
-        ror     zst
-        lsr
-        ror     zst
-        lsr
-        ror     zst
-        lsr
-        ror     zst
-blc1e:  lda     zcm
-        sta     zpm
-        lda     zst
-        and     SPRVM,x
-        beq     blit_n
-        sta     zmm
-        lda     zcd             ; d = ((prev:cur) >> sh) & m
-        sta     zst
-        lda     zpd
-blj2 = *
-        jmp     blc2
-blc2:   lsr
-        ror     zst
-        lsr
-        ror     zst
-        lsr
-        ror     zst
-        lsr
-        ror     zst
-        lsr
-        ror     zst
-        lsr
-        ror     zst
-        lsr
-        ror     zst
-blc2e:  lda     zst
-        and     zmm
-        sta     zdd
-        lda     zmm
+
+; ---------------------------------------------------------------- mode-dependent routines and tables (build-time mode)
+        .segment XFERXSEG
+; ---------------------------------------------------------------- quarter-square multiply (moved from LOWSEG; qmul16 inlines qpart)
+.macro  QPARTI                  ; qpart inline (A = high, qt0 = low byte of Y * qb)
+        .local  pos
+        lda     (QP1),y
+        sta     qt0
+        lda     (QP2),y
+        pha
+        tya
+        sec
+        sbc     qb
+        bcs     pos
         eor     #$FF
-bld1 = *
-        and     $FFFF,x
-        ora     zdd
-bld2 = *
-        sta     $FFFF,x
-blit_n: lda     zcd
-        sta     zpd
-        inx
-        cpx     b_iw
-        bcc     :+
-        bne     blit_nl
-:       jmp     blit_k
-blit_nl:
-        ldx     #2              ; next line: data += 2 w
-:       clc
-        lda     b_dl
-        adc     b_iw
-        sta     b_dl
-        bcc     :+
-        inc     b_dl+1
-:       dex
-        bne     :--
-        inc     b_v
-        jmp     blit_ln
+        adc     #1
+pos:    tax
+        sec
+        lda     qt0
+        sbc     QSLO,x
+        sta     qt0
+        pla
+        sbc     QSHI,x
+.endmacro
+qpart:  lda     (QP1),y
+        sta     qt0
+        lda     (QP2),y
+        pha
+        tya
+        sec
+        sbc     qb
+        bcs     :+
+        eor     #$FF
+        adc     #1
+:       tax
+        sec
+        lda     qt0
+        sbc     QSLO,x
+        sta     qt0
+        pla
+        sbc     QSHI,x
+        rts
 
-; A = byte b (s_tmp) of the row: bits of its columns with W >= wbuf[x]
-colvis: lda     s_tmp
-        sta     s_acc
-        lda     #0
-        sta     s_acc+1
-        ldx     #3              ; x = b * 8 (hires) / b * 4 (double)
-        lda     d_mode
-        beq     :+
-        dex
-:       asl     s_acc
-        rol     s_acc+1
-        dex
-        bne     :-
-        clc
-        lda     #<wl
-        adc     s_acc
-        sta     ZP0
-        lda     #>wl
-        adc     s_acc+1
-        sta     ZP0+1
-        clc
-        lda     #<wh
-        adc     s_acc
-        sta     ZP1
-        lda     #>wh
-        adc     s_acc+1
-        sta     ZP1+1
-        ldx     #8
-        lda     d_mode
-        beq     :+
-        ldx     #4
-:       ldy     #0
-        lda     #0
-        sta     s_acc
-:       lda     s_W
-        cmp     (ZP0),y
-        lda     s_W+1
-        sbc     (ZP1),y
-        rol     s_acc
-        iny
-        dex
-        bne     :-
-        lda     s_acc
-        ldx     d_mode
-        beq     :+
+; mp (32 bit; mp+4 = 0) = ma (16 bit) * mb (16 bit) by quarter squares
+qmul16: lda     mb
+        jsr     qset
+        ldy     ma
+        QPARTI
+        sta     mp+1
+        lda     qt0
+        sta     mp
+        ldy     ma+1
+        QPARTI
         tax
-        lda     dbl4,x
-:       rts
+        clc
+        lda     qt0
+        adc     mp+1
+        sta     mp+1
+        txa
+        adc     #0
+        sta     mp+2
+        lda     #0
+        sta     mp+3
+        sta     mp+4
+        lda     mb+1
+        beq     qmul16_e
+        jsr     qset
+        ldy     ma
+        QPARTI
+        tax
+        clc
+        lda     qt0
+        adc     mp+1
+        sta     mp+1
+        txa
+        adc     mp+2
+        sta     mp+2
+        bcc     :+
+        inc     mp+3
+:       ldy     ma+1
+        QPARTI
+        tax
+        clc
+        lda     qt0
+        adc     mp+2
+        sta     mp+2
+        txa
+        adc     mp+3
+        sta     mp+3
+qmul16_e:
+        rts
 
-dbl4:   .byte   $00, $03, $0C, $0F, $30, $33, $3C, $3F, $C0, $C3, $CC, $CF, $F0, $F3, $FC, $FF
+; A = b: quarter-square pointers for the factor b
+qset:   sta     qb
+        sta     QP1
+        sta     QP2
+        lda     #>QSLO
+        sta     QP1+1
+        lda     #>QSHI
+        sta     QP2+1
+        rts
+
+; quarter-square tables f(2k) = k^2, f(2k + 1) = k^2 + k (called by GEOMSET)
+
+        .segment XFERXSEG       ; bank 1 RAM $9F40-$AFFF (lib file; runs with I/O on or off)
+.ifdef HIRES
+        .include "mode_h.s"
+.else
+        .include "mode_d.s"
+.endif
+        .segment LIBSEG

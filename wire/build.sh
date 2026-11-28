@@ -1,10 +1,16 @@
 #!/bin/sh
-# Builds build/wire/dbew.lib (bank 1, $B000) and build/wire/dbew.lo (bank 0, $1300, LOW segment) with ca65/ld65; the stub is
-# DBE's build/dbe$VERSION.stub (engine/build.sh). ld65 writes the second memory area file as <output>.lo.
+# Builds the dbew libs with ca65/ld65 (docs/specs/W1-wireframe.md 8): the display mode is a build-time choice.
+#   double (default): build/wire/dbew.lib (bank 1, $9F40) + build/wire/dbew.lo (bank 0, $1300), wlib.map / wlib.lbl
+#   hires (-DHIRES):  build/wire/dbew-h.lib + build/wire/dbew-h.lo, wlib-h.map / wlib-h.lbl
+# The stub is DBE's build/dbe$VERSION.stub (engine/build.sh). ld65 writes the second memory area file as <output>.lo.
+# $XDEF: extra assembler options for both builds (e.g. "-D XCOUNT"); $WMODES: "d h" (default), "d" or "h".
 set -e
 cd "$(dirname "$0")"
 mkdir -p ../build/wire
-ca65 -t none -I ../engine $XDEF -o ../build/wire/wlib.o wlib.s
-ld65 -C wlib.cfg -m ../build/wire/wlib.map -Ln ../build/wire/wlib.lbl -o ../build/wire/dbew.lib ../build/wire/wlib.o
-mv ../build/wire/dbew.lib.lo ../build/wire/dbew.lo
-ls -l ../build/wire/dbew.lib ../build/wire/dbew.lo
+for m in ${WMODES:-d h}; do
+  if [ "$m" = h ]; then sfx=-h; mdef="-D HIRES"; else sfx=; mdef=; fi
+  ca65 -t none -I ../engine $XDEF $mdef -o ../build/wire/wlib$sfx.o wlib.s
+  ld65 -C wlib.cfg -m ../build/wire/wlib$sfx.map -Ln ../build/wire/wlib$sfx.lbl -o ../build/wire/dbew$sfx.lib ../build/wire/wlib$sfx.o
+  mv ../build/wire/dbew$sfx.lib.lo ../build/wire/dbew$sfx.lo
+  ls -l ../build/wire/dbew$sfx.lib ../build/wire/dbew$sfx.lo
+done

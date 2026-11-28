@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 // Cycle profile of wv_render per routine label (JS 6502 interpreter wire/test/prof6502.js on the sim65 build image
 // build/wire/sim/wsim.prg of wire/test/sim_view.js).
-// Usage: node wire/test/prof_view.js [hires|double|hires-styled|double-styled] [--case x,y,v,pose] [--every n] [--top n]
+// Usage: node wire/test/prof_view.js [hires|double|hires-styled|double-styled|demo|demo-styled][-spr] [--case x,y,v,pose] [--every n] [--top n]
+//   -spr: W3 sprites as in sim_view.js (goblin set at $4800, 10 test objects per frame, items in every fifth cell)
 // Checks the frame buffer of every profiled frame against render(); totals agree with sim65 (same cycle rules).
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as W from '../../tools/js/core/wire.js';
 import * as M from '../../tools/js/core/map.js';
+import * as SPR from '../../tools/js/core/wspr.js';
+import { existsSync } from 'node:fs';
 import { Cpu } from './prof6502.js';
+import { viewOf } from './views.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
@@ -18,20 +22,52 @@ const opt = (k, d) => (args.includes(k) ? args[args.indexOf(k) + 1] : d);
 const every = +opt('--every', 7), top = +opt('--top', 40);
 const one = opt('--case', null);
 
-const STYLED = readFileSync(join(HERE, 'view512.toml'), 'utf8');
-const DEMO = readFileSync(join(ROOT, 'demo', 'wire', 'view.toml'), 'utf8');
-const vp = { hires: {}, double: { viewport: { mode: 'double', width_px: 512 } }, 'hires-styled': STYLED,
-  'double-styled': STYLED.replace(/^mode\s*=\s*"hires"/m, 'mode = "double"'), demo: DEMO.replace(/\[styles[\s\S]*$/, ''), 'demo-styled': DEMO }[cfgName];
+const SPRC = cfgName.endsWith('-spr');
+const vp = viewOf(cfgName);
+if (vp === undefined) throw new Error(`unknown config ${cfgName}`);
 const cfg = W.parseWire(vp);
 const dwg = W.bakeDwg(cfg);
 const d = W.parseDwg(dwg.content);
 const m = M.loadsToml(readFileSync(join(ROOT, 'demo', 'demo.toml'), 'utf8'), 'demo.toml');
-const tile = W.mapAccess(m);
+const tile0 = W.mapAccess(m);
+// W3 (as sim_view.js): map copy with items, goblin set, objects relative to the view
+const mi = m.clone();
+if (SPRC) for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) {
+  if ((x * 7 + y * 3) % 5 === 0) mi.content[y * m.width + x] = (mi.content[y * m.width + x] & 0xC0) | (1 + ((x + y) % 3));
+}
+const tile = SPRC ? W.mapAccess(mi) : tile0;
+function goblinSw() {
+  const f = join(ROOT, 'demo', 'wire', 'goblin.toml');
+  if (!existsSync(join(ROOT, 'build', 'demo', 'art', 'goblin.png'))) throw new Error('build/demo/art/goblin.png missing: node demo/build.js');
+  const view = readFileSync(join(ROOT, 'demo', 'wire', 'view.toml'), 'utf8');
+  const vtxt = view.replace(/^mode\s*=\s*"(hires|double)"/m, `mode = "${cfg.mode === W.MODE_DOUBLE ? 'double' : 'hires'}"`);
+  return SPR.buildSw(readFileSync(f, 'utf8'), (q) => (q === 'view.toml' ? new TextEncoder().encode(vtxt)
+    : (existsSync(join(dirname(f), q)) ? new Uint8Array(readFileSync(join(dirname(f), q))) : null))).content;
+}
+const OBJREL = [[0, 1], [0, 2], [1, 1], [-1, 1], [0, 3], [2, 2], [-2, 3], [1, 4], [0, 0], [3, 1]];
+const DXY = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+function objsFor(c) {
+  const [fx, fy] = DXY[c.v], [rx, ry] = DXY[(c.v + 1) & 3];
+  const out = [];
+  OBJREL.forEach(([i, j], k) => {
+    const x = c.x + i * rx + j * fx, y = c.y + i * ry + j * fy;
+    if (x < 0 || y < 0 || x >= m.width || y >= m.height) return;
+    out.push({ cell: y * m.width + x, set: k === 7 ? 1 : 0, dir: [0, 1, 2, 3, 0xFF][k % 5], phase: k,
+      flags: (k % 5) | (k === 6 ? 0x40 : 0) | (k === 3 ? 0x80 : 0) });
+  });
+  return out;
+}
+const objBytes = (objs) => [objs.length, ...objs.flatMap((o) => [o.cell & 255, o.cell >> 8, o.set, o.dir, o.phase, o.flags])];
+const sw = SPRC ? goblinSw() : null;
+const sets = SPRC ? [W.parseSw(sw), null, null, null, null, null, null, null] : null;
+const scene = (c) => ({ objs: objsFor(c), content: (x, y) => mi.content[y * m.width + x], itemSet: [0, 1, 1, 0].concat(new Array(60).fill(0)),
+  itemPhase: 1, sets, mapW: m.width, mapH: m.height, tile });
 
-const prg = readFileSync(join(ROOT, 'build', 'wire', 'sim', 'wsim.prg'));
+const SIMB = cfg.mode === W.MODE_DOUBLE ? 'wsim' : 'wsim-h';      // build-time mode: run sim_view.js first (builds both)
+const prg = readFileSync(join(ROOT, 'build', 'wire', 'sim', `${SIMB}.prg`));
 const lbl = {};
 const labs = [];
-for (const line of readFileSync(join(ROOT, 'build', 'wire', 'sim', 'wsim.lbl'), 'latin1').split('\n')) {
+for (const line of readFileSync(join(ROOT, 'build', 'wire', 'sim', `${SIMB}.lbl`), 'latin1').split('\n')) {
   const mm = /^al ([0-9A-Fa-f]+) \.(\S+)/.exec(line);
   if (mm) { lbl[mm[2]] = parseInt(mm[1], 16); labs.push([parseInt(mm[1], 16), mm[2]]); }
 }
@@ -39,7 +75,7 @@ labs.sort((a, b) => a[0] - b[0]);
 const load = prg[0x08] | (prg[0x09] << 8);                      // header: load address (sim65 V2)
 const mem = new Uint8Array(65536);
 mem.set(prg.subarray(12), load);
-mem.set(M.toDmp(m, 0x4000).subarray(2), 0x4000);
+mem.set(M.toDmp(SPRC ? mi : m, 0x4000).subarray(2), 0x4000);
 mem.set(dwg.content, 0x6000);
 const cpu = new Cpu(mem);
 const PARM = 0x0C00;
@@ -49,12 +85,13 @@ const call = (f, x = 0, y = 0, p = [0, 0, 0, 0]) => {
   if (cpu.a !== 0 && f !== 0) throw new Error(`F=${f}: A=${cpu.a}`);
 };
 call(0); call(1, 0, 0, [0x4000, 0, 0, 0]); call(12, 0, 0, [0x6000, 0xFFFF, 0, 0]); call(15, 0, 0, [0, 0x4000, 0, 0]);
+if (SPRC) { mem.set(sw, 0x4800); call(9, 0, 0, [0x4800, 0, 0, 0]); call(10, 1, 1); call(10, 2, 1); mem[0x0C08] = 1; }
 
 const cases = [];
 if (one) { const [x, y, v, pose] = one.split(',').map(Number); cases.push({ x, y, v, pose }); } else {
   let k = 0;
   for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) {
-    if (tile(x, y).flags & 1) continue;
+    if (tile0(x, y).flags & 1) continue;
     for (let v = 0; v < 4; v++) for (let pose = 0; pose < d.npose; pose++) if (k++ % every === 0) cases.push({ x, y, v, pose });
   }
 }
@@ -63,9 +100,10 @@ const fbLen = d.vw * d.vh;
 let total = 0, mx = 0, bad = 0;
 for (const c of cases) {
   mem[lbl.rb_x] = c.x; mem[lbl.rb_y] = c.y; mem[lbl.rb_v] = c.v; mem[lbl.rb_pose] = c.pose;
+  if (SPRC) mem.set(objBytes(objsFor(c)), 0x0C50);
   const cy = cpu.call(lbl.wv_render);
   total += cy; mx = Math.max(mx, cy);
-  const exp = W.render(d, tile, c).bitmap;
+  const exp = (SPRC ? W.render(d, tile, c, scene(c)) : W.render(d, tile, c)).bitmap;
   for (let i = 0; i < fbLen; i++) if (mem[0x8000 + i] !== exp[i]) { bad++; break; }
   mem.fill(0, 0x8000, 0x8000 + fbLen);
   mem.fill(0, lbl.rgm_l, lbl.rgm_l + 400);
@@ -83,3 +121,10 @@ for (let pc = 0; pc < 65536; pc++) {
 }
 const rows = [...per.entries()].sort((a, b) => b[1] - a[1]).slice(0, top);
 for (const [n, v] of rows) console.log(`${(v / cases.length).toFixed(0).padStart(8)}  ${(100 * v / total).toFixed(1).padStart(5)} %  ${n}`);
+// --pcs label: cycles per instruction address inside the label's range (up to the next label)
+const pcsLab = opt('--pcs', null);
+if (pcsLab) {
+  const i0 = labs.findIndex(([, n]) => n === pcsLab);
+  const a0 = labs[i0][0], a1 = labs[i0 + 1] ? labs[i0 + 1][0] : 65536;
+  for (let pc = a0; pc < a1; pc++) if (cpu.prof[pc]) console.log(`  $${pc.toString(16)}  ${(cpu.prof[pc] / cases.length).toFixed(0).padStart(7)}`);
+}

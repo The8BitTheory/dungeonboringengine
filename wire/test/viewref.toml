@@ -1,9 +1,10 @@
-# Reference view of the sim65 / profiler configs (hires-styled, double-styled): the demo view up to 2026-11-28, hires 512 x 144, fov 100, wall 0.75
+# Reference view of the sim65 / profiler configs (hires-styled, double-styled; since FB_MAX 8000): hires 320 x 176, fov 100, wall 0.75,
+# styles of the old demo view (512 x 144 until 2026-11-28, file view512.toml). The double configs use width 288 (views.js).
 [viewport]
 mode     = "hires"
-width_px = 512
-height   = 144
-origin   = 1608          # line 20, byte 8: 20 * 80 + 8
+width_px = 320
+height   = 176
+origin   = 960           # line 12, byte 0: 12 * 80
 stride   = 80
 fov      = 100
 wall_height = 0.75

@@ -566,7 +566,7 @@ const SUBPOS_VIEW = [[0, 1, 3, 4, 2], [3, 0, 4, 1, 2], [4, 3, 1, 0, 2], [1, 4, 0
 
 /** Parse an SW v1 sprite set (content without load address). */
 export function parseSw(c) {
-  if (c[0] !== 0x53 || c[1] !== 0x57 || c[2] !== 1) throw new WireError('SW: magic/version');
+  if (c[0] !== 0x53 || c[1] !== 0x57 || c[2] !== 2) throw new WireError('SW: magic/version (v2)');
   const u16 = (o) => c[o] | (c[o + 1] << 8);
   const sw = { mode: c[3], na: c[4], np: c[5], ns: c[6], ni: c[7], amap: [c[8], c[9], c[10], c[11]], thr: [], img: [] };
   for (let s = 0; s < sw.ns; s++) sw.thr.push(u16(16 + 2 * s));
@@ -641,10 +641,10 @@ function blit(d, o, wbuf, bm, st) {
     for (let u = 0; u < im.w * ppb; u++) {
       const x = o.x0 + u;
       if (x < 0 || x >= d.nc || o.w < wbuf[x]) continue;
-      const q = (v * im.w + Math.floor(u / ppb)) * 2;
+      const q = v * im.w * 2 + Math.floor(u / ppb);          // SW v2: per line w mask bytes, then w data bytes
       const bit = d.mode === MODE_HIRES ? 0x80 >> (u & 7) : 0x80 >> (2 * (u & 3));
       if (!(im.data[q] & bit)) continue;
-      const on = im.data[q + 1] & bit;
+      const on = im.data[q + im.w] & bit;
       if (d.mode === MODE_HIRES) {
         const b = y * d.vw + (x >> 3), m = 0x80 >> (x & 7);
         bm[b] = on ? bm[b] | m : bm[b] & ~m;
