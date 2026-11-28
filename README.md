@@ -21,6 +21,16 @@ The 0.1 version (Crawl 128 with `WALLSET`, `SPRITESET` v1) now exists only as th
 
 **Demo:** `node demo/build.js` builds `build/demo/` with the disk `dbe-demo.d81` and `.d64`; description, keys and memory in [demo/README.md](demo/README.md), test `node test/vice_demo.js`.
 
+## Wireframe view `dbew` (branch `wireframe`)
+
+A second visualisation: the dungeon as monochrome wireframe in the VDC bitmap mode (640 × 200, hires or 320 doubled),
+hidden edges removed, animated steps and turns (default 3 intermediate frames), outlines and patterns per wall style,
+monochrome sprites. Same stub, parameter block and map functions as the lib above (`engine/map.s`). Spec and all
+measurements: [docs/specs/W1-wireframe.md](docs/specs/W1-wireframe.md); build `wire/build.sh` (`build/wire/dbew.lib`,
+`dbew.lo`), tools `node tools/js/cli/dbe.js wire build|info|sprite`, demo `node demo/wire/build.js`
+(`build/demo/wire/dbew-demo.d81`), tests `node wire/test/sim_view.js`, `node wire/test/vice_wire.js --mode full --plain`,
+`node wire/test/vice_demo.js [--sprites] [--styles]`.
+
 ## Memory map bank 1 (`MEMSIZ $4000`)
 
 The game starts with `POKE 57,0:POKE 58,64:CLR` (variables `$0400–$3FFF`). Engine data lies only in `$4000–$AFFF` and `$E800–$FBFF`:
