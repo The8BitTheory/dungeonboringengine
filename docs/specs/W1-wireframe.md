@@ -1,0 +1,164 @@
+# W1 – Wireframe view (`dbew`)
+
+As of: 2026-11-28. Branch `wireframe`. A second visualisation for the dungeonboringengine: the dungeon as monochrome
+wireframe in the VDC bitmap mode (640 × 200, 1 bpp), with hidden edges removed and with intermediate frames for steps
+and turns. Engine in assembly, called from BASIC 7 like DBE (same stub, same parameter block, same map format);
+VDC-BASIC is not needed by the engine but coexists (the game draws its UI with it).
+
+Normative reference for all integer results: `tools/js/core/wire.js` (`bakeDwg`, `render`, `encodeVdc`, `animPose`).
+The assembly code must produce the same frame buffer byte for byte (sim65 test) and the same VRAM (VICE test).
+
+## 1. Decisions
+
+| # | Decision |
+|---|---|
+| D1 | Own lib `dbew` in bank 1 at `$B000`, same stub (`dbe0.2.stub`, unchanged) and call `SYS 3331,F,X,Y`. Map functions shared with DBE via `engine/map.s` (`MAPINIT`, `SETPOS`, `MOVE`, `CELL`, `SETCELL`, `SETITEM`, `ITEMSET`); `dbe0.2.lib` stays byte-identical. |
+| D2 | Modes: hires (640 px scale, NC = width_px columns) and double (320 logical columns, every pixel 2 bits wide). Viewport freely definable (width in bytes, height in lines, origin, stride), VW · VH ≤ 12 288. |
+| D3 | Monochrome bitmap, attributes off or pre-filled; the engine never touches attribute memory. |
+| D4 | Render into a RAM frame buffer in bank 1, then transfer to the hidden VRAM page row by row with literal bytes and fill runs; page flip at vertical blank (double buffering, two pages given by the game). |
+| D5 | Hidden lines: per-column depth buffer (W ∝ 1/Z) of the occluding faces, then an edge pass over the columns. Walls are full-height vertical quads, so occlusion per column is exact. |
+| D6 | Camera poses baked by the tool (DWG): projected grid corners per pose, no multiplication for corners at runtime. Turn: T poses per 90° (default 4: 0°, 22.5°, 45°, 67.5°), step: S − 1 intermediate offsets (default S = 4) for forward and strafe. All other moves map onto these (6). |
+| D7 | Only OCCLUDING faces in W1. Non-occluding faces (windows, gratings, arches), door frames and monochrome sprites follow in W2/W3. |
+
+## 2. Measurements W0 (`wire/proto/vdcbench.s`, 2026-11-28)
+
+C128, FAST, VDC bitmap mode 640 × 200 without attributes, 4096 bytes per test, time with CIA 2 (µs):
+
+| Test | VICE 3.10 | Z64K | per byte / operation (Z64K) |
+|---|---|---|---|
+| 1 R31 writes with ready wait | > 65 000 | 62 200 | 15.2 µs |
+| 2 as 1 + clear source on the fly | > 65 000 | > 65 000 | > 15.9 µs |
+| 3 block fill (R30 = 255 chunks) | 3 100 | 2 300 | 0.56 µs |
+| 4 512 × (address R18/R19 + 1 byte) | 45 800 | 30 200 | 59 µs (≈ 4 accesses) |
+| 5 R31 writes without wait (CPU bound) | 30 200 | 30 000 | 7.3 µs (loop) |
+| 6 as 1 with R36 = 0 | > 65 000 | 62 000 | no effect |
+| 7 block copy VRAM → VRAM | 5 100 | 5 900 | 1.4 µs |
+
+Consequence: the cost of a frame is the number of VDC accesses (≈ 15 µs each), not the number of bytes; fills and
+copies are almost free. A plain copy of a 512 × 144 viewport (9 216 bytes) would take ≈ 140 ms.
+
+JS model (`wire/proto/measure.js`, demo map, all walkable cells × 4 directions × 10 poses, hires 512 × 144,
+fov 70°, depth 6): turn poses ≈ 1 200 accesses (max 2 086) ≈ 18 ms, step poses ≈ 1 240 (max 2 164); with the page
+extents (5) ≈ 900. Per frame ≈ 800 plotted pixels, ≈ 1 600–1 900 depth-buffer columns, ≈ 27–35 faces.
+
+## 3. Viewport configuration (`view.toml`)
+
+```toml
+[viewport]
+mode       = "hires"   # or "double"
+width_px   = 512       # 640-pixel scale; multiple of 8 (hires) or 16 (double)
+height     = 144       # lines
+origin     = 0         # byte offset of the top left corner in a page
+stride     = 80        # bytes per VDC line
+fov        = 70        # horizontal field of view in degrees
+wall_height = 0.85     # wall height in cell widths
+eye        = 0.5       # eye height as fraction of the wall height
+horizon    = 72        # line of the horizon (default height / 2)
+pixel_aspect = 0.4167  # width / height of a column (hires 0.4167, double 0.8333)
+near       = 0.25      # near plane in cells; K = floor(65535 · near), W = round(K / Z)
+depth      = 6         # draw distance in cells
+[anim]
+turn_steps = 4         # poses per 90° (T)
+step_steps = 4         # frames per step (S)
+[output]
+name = "wire"
+load = 0x6000
+```
+
+## 4. DWG v1 (wireframe geometry)
+
+PRG file, default load address `$6000` (bank 1, up to `$7FFF`). Words little endian, offsets relative to the content.
+
+Header (32 bytes): 0–1 `"D" "W"`, 2 version 1, 3 mode (0 hires, 1 double), 4 VW (bytes), 5 VH (lines), 6–7 NC
+(columns), 8–9 stride, 10–11 origin, 12 T, 13 S, 14 number of poses (T + 2 (S − 1)), 15 0, 16–17 offset YT,
+18–19 offset YB, 20–21 offset pose directory, 22–23 total length, 24–25 K, 26–31 0.
+
+YT, YB (512 bytes each): row of the top / bottom edge for the class k = W >> 7; 255 = outside the viewport (YT: above,
+YB: below).
+
+Pose directory: one word per pose (offset of the pose block). Order: turn k = 0 … T − 1 (k = 0 is the cardinal view),
+forward f = 1 … S − 1 (camera at (0, f/S)), strafe right f = 1 … S − 1 (camera at (f/S, 0)).
+
+Pose block: 0 amin, 1 amax, 2 bmin, 3 bmax (signed; corner rectangle, the cells are i = amin … amax − 1,
+j = bmin … bmax − 1), 4 jn (near face visible if j ≥ jn), 5 jf (far face visible if j ≤ jf), 6 il (left face
+visible if i ≥ il), 7 ir (right face visible if i ≤ ir), 8 number of near entries, 9 na = amax − amin + 1,
+10–11 offset corners, 12–13 offset near table (relative to the pose block), 14–15 0.
+Corners: row by row b = bmin … bmax, a = amin … amax, 4 bytes each: sx (signed word, column boundary), W (word,
+0 = behind the near plane). Near table (12 bytes per entry): i, j, side (0 near, 1 far, 2 left, 3 right), 0,
+sx0, W0, sx1, W1: faces with exactly one corner behind the near plane, clipped there.
+
+## 5. Algorithm of `VIEW` (normative: `render`, `encodeVdc` in `wire.js`)
+
+1. Clear W buffer (NC words) and id buffer (NC bytes).
+2. Faces: for j = bmin … bmax − 1, for i = amin … amax − 1: map cell = base + i · right(v) + j · forward(v)
+   (outside the map: outer tile). Only tiles with flag OCCLUDING and at least one wall style. Sides in the order
+   near, far, left, right; cull test with jn/jf/il/ir; wall style of the map face (near (v+2)&3, far v, left (v+3)&3,
+   right (v+1)&3) ≠ 0. Corners from the pose table; both W = 0: skip; one W = 0: entry of the near table (i, j,
+   side; none: skip). Order so that sx0 ≤ sx1; skip if sx0 = sx1, sx1 ≤ 0 or sx0 ≥ NC.
+   Plane id: near/far `$40 | (b & $3F)` (b of the first corner), left/right `$80 | (a & $3F)`.
+3. Depth pass: dW = trunc(((W1 − W0) · 256) / (sx1 − sx0)); x0 = max(sx0, 0), x1 = min(sx1, NC);
+   acc = W0 · 256 + (x0 − sx0) · dW; per column x0 … x1 − 1: w = acc >> 8 (floor); if w > wbuf[x]: wbuf[x] = w,
+   idb[x] = id; acc += dW.
+4. Edge pass per column (t = YT[w >> 7], b = YB[w >> 7]): plot top and bottom unless 255. Same id as the right
+   neighbour: connect top edges and bottom edges with a vertical run in column x (rows strictly between; 255 counts
+   as −1 resp. VH). Different ids (one may be 0): vertical edge in the column with the larger w (equal: x) from its
+   t to its b (255 → 0 resp. VH − 1).
+5. Transfer (6) into the hidden page, page flip.
+
+Pixel: hires byte y · VW + (x >> 3), mask `$80 >> (x & 7)`; double byte y · VW + (x >> 2), mask `$C0 >> 2 (x & 3)`.
+
+## 6. Transfer and pages
+
+Per row r: nonzero range [lo, hi) of the new frame; write range = union with the range that was nonzero in this page
+(page extents; after `SCREENSET`/`GEOMSET` the whole row). Empty: row skipped. Otherwise new address R18/R19 (only if
+it does not continue the previous row), then runs: ≥ 3 equal bytes as fill (R31 = byte, R30 = n − 1, at most 256
+bytes per fill), otherwise literal R31 writes. Every `$D601` access waits for the ready bit (Z64K requires it).
+The bytes read are cleared in the frame buffer (invariant: the frame buffer is zero before `VIEW`). VDC registers
+touched: R18, R19, R24 (bit 7 = 0 for fill; restored), R30, R31, R12/R13 (display start at the page flip, after
+waiting for vertical blank, status bit 5).
+
+## 7. Functions
+
+Like DBE (`docs/formats.md`); different or new:
+
+| F | Name | Input | Output |
+|---|---|---|---|
+| 0 | `INIT` | – | X = 1 (dbew version), signature `"DBW"` at `$B003` |
+| 3 | `MOVE` | as DBE | as DBE; additionally P3 = number of intermediate frames of this move (0 if nothing moved) |
+| 4 | `VIEW` | X = frame k (0 = current position, 1 … P3 = intermediate frame of the last `MOVE`), Y bit 0 = no page flip | A = 0; 5 without GEOMSET/MAPINIT/SCREENSET |
+| 12 | `GEOMSET` | P0 = DWG, P1 = origin (`$FFFF` = from the DWG) | A = 1 format, 6 frame buffer too large |
+| 15 | `SCREENSET` | P0 = VRAM page 0, P1 = VRAM page 1, X = page shown now (0/1) | A = 0; page extents reset |
+| 9, 13, 14 | – | – | A = 255 (W3: `SPRITESET` for monochrome sprites) |
+
+Intermediate frames (`animPose`): forward k: base old cell, pose fwd k; backward: base new cell, fwd S − k; strafe
+right: old cell, strafe k; strafe left: new cell, strafe S − k; turn right: old direction, turn k; turn left: new
+direction, turn T − k; turn around (2T − 1 frames): k < T old direction turn k, else direction + 1 turn k − T.
+
+BASIC:
+```
+SYS 3331,3,A:RREG E,R:N=PEEK(3078):IF R=0 THEN FOR K=1 TO N:SYS 3331,4,K:NEXT
+SYS 3331,4,0
+```
+
+## 8. Memory
+
+Bank 1: `$4000–$5FFF` DMP, `$6000–$7FFF` DWG, `$8000–$AFFF` frame buffer (VW · VH ≤ 12 288), `$B000–$CFFF` lib code
+(also runs with I/O on during the transfer), `$D000–$DFFF` tables without I/O (W buffer, id buffer, row table,
+tile tables), `$E000–$E7FF` variables (page extents: used during the transfer, therefore not under I/O),
+`$E800–$FBFF` free (W3: sprites). Bank 0 as DBE (stub `$0D00`, parameter block `$0C00`, `$1C00–$3FFF` VDC-BASIC
+never written; `$1300–$1BFF` unused by dbew). Zero page as DBE (`$FA–$FD`; `$63–$72` only in `VIEW` and `GEOMSET`,
+saved by the stub). VRAM: two pages given by the game (e.g. `$0000` and `$4000`); only the viewport rectangle is
+written.
+
+## 9. Tests
+
+| Test | Purpose |
+|---|---|
+| `node wire/test/sim_view.js` | lib in sim65: frame buffer of `VIEW` byte-identical with `render()` over the demo map (all poses), cycles |
+| `node wire/test/vice_wire.js` | real x128: VRAM of both pages against the model after a tour, VDC accesses; occasionally `--emu z64k` |
+| `node wire/proto/measure.js` | model statistics (accesses, pixels) |
+
+## 10. Steps
+
+W1a skeleton (lib, build, map include) · W1b render core (asm, sim65 parity) · W1c transfer and pages (VICE) ·
+W1d animation and BASIC demo · W2 non-occluding faces and doors · W3 monochrome sprites and items.

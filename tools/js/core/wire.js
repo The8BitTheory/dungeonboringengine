@@ -1,0 +1,401 @@
+// Wireframe view (W1): reference model of the assembly renderer `dbew` (spec docs/specs/W1-wireframe.md).
+//
+// Parts:
+//   parseWire(text)          view.toml of the wireframe view ([viewport], [anim], [output]) -> cfg
+//   bakeDwg(cfg)             DWG v1 (header, edge tables YT/YB, poses with projected corners) -> {bytes, info}
+//   parseDwg(bytes)          DWG content (without load address) -> object used by render()
+//   render(dwg, map, pos)    integer model of WVIEW: z pass, edge pass -> {bitmap, wbuf, idb, stats}
+//   encodeVdc(bitmap, ...)   transfer model (literal bytes + fill runs per row) -> {acc, rows, ...}
+//
+// Coordinates: camera frame of the pose's base direction v: x right, z forward, unit = cell. Cell (i, j) of the
+// frame spans x in [i-0.5, i+0.5], z in [j-0.5, j+0.5]; the camera cell is (0, 0). Corner (a, b) lies at
+// (a-0.5, b-0.5). Map cell of (i, j) = base cell + i * right(v) + j * forward(v).
+// All runtime values are integers so that the assembly code can reproduce them byte for byte.
+import { parseToml } from './io/toml.js';
+
+export const MODE_HIRES = 0, MODE_DOUBLE = 1;
+export const SIDE_NEAR = 0, SIDE_FAR = 1, SIDE_LEFT = 2, SIDE_RIGHT = 3;
+export const HDR = 32, POSEHDR = 16, NEARLEN = 12;
+export const NOEDGE = 255;
+const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];          // N E S W
+
+export class WireError extends Error {
+  constructor(msg) { super(msg); this.name = 'WireError'; }
+}
+
+const num = (o, k, def, lo, hi) => {
+  const v = o[k] === undefined ? def : o[k];
+  if (typeof v !== 'number' || !(v >= lo && v <= hi)) throw new WireError(`${k} = ${v}: must lie in ${lo} ... ${hi}`);
+  return v;
+};
+
+/** view.toml of the wireframe view -> configuration (defaults in docs/specs/W1-wireframe.md 3). */
+export function parseWire(text) {
+  const d = typeof text === 'string' ? parseToml(text) : text;
+  const vp = d.viewport || {}, an = d.anim || {}, out = d.output || {};
+  const mode = (vp.mode || 'hires') === 'double' ? MODE_DOUBLE : MODE_HIRES;
+  if (vp.mode && !['hires', 'double'].includes(vp.mode)) throw new WireError(`mode = ${vp.mode}: hires or double`);
+  const step = mode === MODE_HIRES ? 8 : 16;
+  const widthPx = num(vp, 'width_px', 512, step, 640);
+  if (widthPx % step) throw new WireError(`width_px = ${widthPx}: multiple of ${step}`);
+  const height = num(vp, 'height', 144, 8, 200);
+  const cfg = {
+    mode, widthPx, height,
+    vw: widthPx / 8,
+    nc: mode === MODE_HIRES ? widthPx : widthPx / 2,
+    stride: num(vp, 'stride', 80, 1, 255),
+    origin: num(vp, 'origin', 0, 0, 65535),
+    fov: num(vp, 'fov', 70, 30, 110),
+    wallHeight: num(vp, 'wall_height', 0.85, 0.2, 2),
+    eye: num(vp, 'eye', 0.5, 0.05, 0.95),
+    horizon: num(vp, 'horizon', height / 2, 0, height),
+    aspect: num(vp, 'pixel_aspect', mode === MODE_HIRES ? 0.4167 : 0.8333, 0.1, 4),
+    near: num(vp, 'near', 0.25, 0.05, 0.45),
+    depth: num(vp, 'depth', 6, 1, 12),
+    turn: num(an, 'turn_steps', 4, 1, 8),
+    steps: num(an, 'step_steps', 4, 1, 8),
+    name: out.name || 'wire',
+    dir: out.dir || '.',
+    load: out.load === undefined ? 0x6000 : out.load,
+  };
+  if (cfg.vw > cfg.stride) throw new WireError(`width ${cfg.vw} bytes > stride ${cfg.stride}`);
+  return cfg;
+}
+
+/** The poses in DWG order: turn k = 0 .. T-1 (k = 0 cardinal), forward f = 1 .. S-1, strafe right f = 1 .. S-1. */
+export function poseList(cfg) {
+  const p = [];
+  for (let k = 0; k < cfg.turn; k++) p.push({ kind: 'turn', k, theta: (k * Math.PI / 2) / cfg.turn, ox: 0, oz: 0 });
+  for (let f = 1; f < cfg.steps; f++) p.push({ kind: 'fwd', k: f, theta: 0, ox: 0, oz: f / cfg.steps });
+  for (let f = 1; f < cfg.steps; f++) p.push({ kind: 'strafe', k: f, theta: 0, ox: f / cfg.steps, oz: 0 });
+  return p;
+}
+
+const clamp16 = (v) => Math.max(-32767, Math.min(32767, v));
+
+/** Projection constants of a configuration. */
+export function camera(cfg) {
+  const fx = (cfg.nc / 2) / Math.tan(cfg.fov * Math.PI / 360);
+  const fy = fx * cfg.aspect;
+  const k = Math.floor(65535 * cfg.near);
+  return { fx, fy, cx: cfg.nc / 2, k };
+}
+
+function view(pose, px, pz) {
+  const x = px - pose.ox, z = pz - pose.oz, c = Math.cos(pose.theta), s = Math.sin(pose.theta);
+  return [x * c - z * s, x * s + z * c];
+}
+
+function proj(cfg, cam, X, Z) {
+  return [clamp16(Math.round(cam.cx + cam.fx * X / Z)), Math.min(65535, Math.round(cam.k / Z))];
+}
+
+/** Rows of the top and bottom edge for the 512 classes k = W >> 7 (255 = outside the viewport). */
+export function edgeTables(cfg, cam) {
+  const yt = new Uint8Array(512), yb = new Uint8Array(512);
+  const up = cfg.wallHeight * (1 - cfg.eye), dn = cfg.wallHeight * cfg.eye;
+  for (let k = 0; k < 512; k++) {
+    const z = cam.k / (k * 128 + 64);
+    const t = Math.round(cfg.horizon - cam.fy * up / z - 0.5);
+    const b = Math.round(cfg.horizon + cam.fy * dn / z - 0.5);
+    yt[k] = t < 0 || t >= cfg.height ? NOEDGE : t;
+    yb[k] = b < 0 || b >= cfg.height ? NOEDGE : b;
+  }
+  return { yt, yb };
+}
+
+function cellRelevant(cfg, pose, i, j) {
+  const t = Math.tan(cfg.fov * Math.PI / 360);
+  let minZ = Infinity, hit = false;
+  for (let u = 0; u <= 8; u++) {
+    for (let w = 0; w <= 8; w++) {
+      const [X, Z] = view(pose, i - 0.5 + u / 8, j - 0.5 + w / 8);
+      minZ = Math.min(minZ, Z);
+      if (Z >= cfg.near && Math.abs(X) <= Z * t + 0.01) hit = true;
+    }
+  }
+  return hit && minZ <= cfg.depth + 0.5;
+}
+
+/** DWG v1 (docs/specs/W1-wireframe.md 4). Returns {bytes (with 2-byte load address), content, info}. */
+export function bakeDwg(cfg) {
+  const cam = camera(cfg);
+  const { yt, yb } = edgeTables(cfg, cam);
+  const poses = poseList(cfg);
+  const blocks = [];
+  const info = { poses: [] };
+  for (const pose of poses) {
+    let amin = 99, amax = -99, bmin = 99, bmax = -99;
+    const R = cfg.depth + 2;
+    for (let j = -R; j <= R; j++) {
+      for (let i = -R; i <= R; i++) {
+        if (!cellRelevant(cfg, pose, i, j)) continue;
+        amin = Math.min(amin, i); amax = Math.max(amax, i + 1);
+        bmin = Math.min(bmin, j); bmax = Math.max(bmax, j + 1);
+      }
+    }
+    const na = amax - amin + 1, nb = bmax - bmin + 1;
+    const corners = new Uint8Array(na * nb * 4);
+    const vz = (a, b) => view(pose, a - 0.5, b - 0.5);
+    for (let b = bmin; b <= bmax; b++) {
+      for (let a = amin; a <= amax; a++) {
+        const [X, Z] = vz(a, b);
+        const o = ((b - bmin) * na + (a - amin)) * 4;
+        if (Z < cfg.near) continue;                    // W = 0: behind the near plane
+        const [sx, w] = proj(cfg, cam, X, Z);
+        corners[o] = sx & 255; corners[o + 1] = (sx >> 8) & 255; corners[o + 2] = w & 255; corners[o + 3] = w >> 8;
+      }
+    }
+    // faces with exactly one corner behind the near plane: clipped end points
+    const near = [];
+    for (let j = bmin; j < bmax; j++) {
+      for (let i = amin; i < amax; i++) {
+        for (let side = 0; side < 4; side++) {
+          const [[a0, b0], [a1, b1]] = faceCorners(i, j, side);
+          const p0 = vz(a0, b0), p1 = vz(a1, b1);
+          const in0 = p0[1] >= cfg.near, in1 = p1[1] >= cfg.near;
+          if (in0 === in1) continue;
+          const t = (cfg.near - p0[1]) / (p1[1] - p0[1]);
+          const pc = [p0[0] + t * (p1[0] - p0[0]), cfg.near];
+          const e0 = proj(cfg, cam, ...(in0 ? p0 : pc)), e1 = proj(cfg, cam, ...(in1 ? p1 : pc));
+          near.push([i & 255, j & 255, side, 0, ...le16(e0[0]), ...le16(e0[1]), ...le16(e1[0]), ...le16(e1[1])]);
+        }
+      }
+    }
+    const ox = pose.ox, oz = pose.oz;
+    const cull = [Math.floor(oz + 0.5) + 1, Math.ceil(oz - 0.5) - 1, Math.floor(ox + 0.5) + 1, Math.ceil(ox - 0.5) - 1];
+    const len = POSEHDR + corners.length + near.length * NEARLEN;
+    const blk = new Uint8Array(len);
+    blk.set([amin & 255, amax & 255, bmin & 255, bmax & 255, ...cull.map((c) => c & 255), near.length, na,
+      ...le16(POSEHDR), ...le16(POSEHDR + corners.length), 0, 0]);
+    blk.set(corners, POSEHDR);
+    near.forEach((e, n) => blk.set(e, POSEHDR + corners.length + n * NEARLEN));
+    blocks.push(blk);
+    info.poses.push({ kind: pose.kind, k: pose.k, amin, amax, bmin, bmax, near: near.length, bytes: len });
+  }
+  const npose = poses.length;
+  const oYT = HDR, oYB = HDR + 512, oDir = HDR + 1024, oPose0 = oDir + 2 * npose;
+  let total = oPose0 + blocks.reduce((s, b) => s + b.length, 0);
+  const c = new Uint8Array(total);
+  c.set([0x44, 0x57, 1, cfg.mode, cfg.vw, cfg.height, ...le16(cfg.nc), ...le16(cfg.stride), ...le16(cfg.origin),
+    cfg.turn, cfg.steps, npose, 0, ...le16(oYT), ...le16(oYB), ...le16(oDir), ...le16(total), ...le16(cam.k)]);
+  c.set(yt, oYT);
+  c.set(yb, oYB);
+  let o = oPose0;
+  blocks.forEach((b, n) => { c[oDir + 2 * n] = o & 255; c[oDir + 2 * n + 1] = o >> 8; c.set(b, o); o += b.length; });
+  const bytes = new Uint8Array(total + 2);
+  bytes[0] = cfg.load & 255; bytes[1] = cfg.load >> 8;
+  bytes.set(c, 2);
+  info.total = total; info.k = cam.k; info.fx = cam.fx; info.fy = cam.fy;
+  return { bytes, content: c, info };
+}
+
+const le16 = (v) => [v & 255, (v >> 8) & 255];
+const s8 = (b) => (b > 127 ? b - 256 : b);
+const s16 = (lo, hi) => { const v = lo | (hi << 8); return v > 32767 ? v - 65536 : v; };
+
+/** The two corners (a, b) of face `side` of cell (i, j), left to right as seen from outside. */
+export function faceCorners(i, j, side) {
+  switch (side) {
+    case SIDE_NEAR: return [[i, j], [i + 1, j]];
+    case SIDE_FAR: return [[i + 1, j + 1], [i, j + 1]];
+    case SIDE_LEFT: return [[i, j + 1], [i, j]];
+    default: return [[i + 1, j], [i + 1, j + 1]];
+  }
+}
+
+/** DWG content (without load address) -> runtime object. */
+export function parseDwg(c) {
+  if (c[0] !== 0x44 || c[1] !== 0x57 || c[2] !== 1) throw new WireError('DWG: magic/version');
+  const u16 = (o) => c[o] | (c[o + 1] << 8);
+  const d = {
+    mode: c[3], vw: c[4], vh: c[5], nc: u16(6), stride: u16(8), origin: u16(10), turn: c[12], steps: c[13],
+    npose: c[14], k: u16(24),
+  };
+  d.yt = c.subarray(u16(16), u16(16) + 512);
+  d.yb = c.subarray(u16(18), u16(18) + 512);
+  d.poses = [];
+  for (let n = 0; n < d.npose; n++) {
+    const o = u16(u16(20) + 2 * n);
+    const p = {
+      amin: s8(c[o]), amax: s8(c[o + 1]), bmin: s8(c[o + 2]), bmax: s8(c[o + 3]),
+      cull: [s8(c[o + 4]), s8(c[o + 5]), s8(c[o + 6]), s8(c[o + 7])], nnear: c[o + 8], na: c[o + 9],
+    };
+    const oc = o + u16(o + 10), on = o + u16(o + 12);
+    p.corner = (a, b) => {
+      const q = oc + ((b - p.bmin) * p.na + (a - p.amin)) * 4;
+      return [s16(c[q], c[q + 1]), u16(q + 2)];
+    };
+    p.near = [];
+    for (let e = 0; e < p.nnear; e++) {
+      const q = on + e * NEARLEN;
+      p.near.push({ i: s8(c[q]), j: s8(c[q + 1]), side: c[q + 2], e0: [s16(c[q + 4], c[q + 5]), u16(q + 6)],
+        e1: [s16(c[q + 8], c[q + 9]), u16(q + 10)] });
+    }
+    d.poses.push(p);
+  }
+  return d;
+}
+
+/**
+ * Map accessor for render(): m = DMP map object of map.js (width, height, tiles, cells, outside).
+ * Returns tile(x, y) -> {walls[4], flags}.
+ */
+export function mapAccess(m) {
+  return (x, y) => {
+    const t = x < 0 || y < 0 || x >= m.width || y >= m.height ? m.outside : m.cells[y * m.width + x];
+    return m.tiles[t];
+  };
+}
+
+/** Pose index for (kind, k) in DWG order. */
+export function poseIndex(d, kind, k) {
+  if (kind === 'turn') return k;
+  if (kind === 'fwd') return d.turn + k - 1;
+  return d.turn + d.steps - 1 + k - 1;
+}
+
+/**
+ * WVIEW model. tile(x, y) from mapAccess; pos = {x, y, v (base direction), pose (index)}.
+ * Returns bitmap (vw * vh bytes, row by row), wbuf, idb, stats.
+ */
+export function render(d, tile, pos) {
+  const p = d.poses[pos.pose];
+  const nc = d.nc, vh = d.vh, vw = d.vw;
+  const wbuf = new Uint16Array(nc), idb = new Uint8Array(nc);
+  const bm = new Uint8Array(vw * vh);
+  const st = { faces: 0, cols: 0, pix: 0 };
+  const v = pos.v, fx = DX[v], fy = DY[v], rx = DX[(v + 1) & 3], ry = DY[(v + 1) & 3];
+  const sideFace = [(v + 2) & 3, v, (v + 3) & 3, (v + 1) & 3];
+  for (let j = p.bmin; j < p.bmax; j++) {
+    for (let i = p.amin; i < p.amax; i++) {
+      const t = tile(pos.x + i * rx + j * fx, pos.y + i * ry + j * fy);
+      if (!(t.walls[0] | t.walls[1] | t.walls[2] | t.walls[3])) continue;
+      if (!(t.flags & 4)) continue;                   // W1: only OCCLUDING faces (others: W2)
+      for (let side = 0; side < 4; side++) {
+        if (side === SIDE_NEAR && j < p.cull[0]) continue;
+        if (side === SIDE_FAR && j > p.cull[1]) continue;
+        if (side === SIDE_LEFT && i < p.cull[2]) continue;
+        if (side === SIDE_RIGHT && i > p.cull[3]) continue;
+        if (!t.walls[sideFace[side]]) continue;
+        const [[a0, b0], [a1, b1]] = faceCorners(i, j, side);
+        let e0 = p.corner(a0, b0), e1 = p.corner(a1, b1);
+        if (e0[1] === 0 && e1[1] === 0) continue;
+        if (e0[1] === 0 || e1[1] === 0) {
+          const n = p.near.find((q) => q.i === i && q.j === j && q.side === side);
+          if (!n) continue;
+          e0 = n.e0; e1 = n.e1;
+        }
+        if (e0[0] > e1[0]) [e0, e1] = [e1, e0];
+        if (e0[0] === e1[0] || e1[0] <= 0 || e0[0] >= nc) continue;
+        const id = side <= SIDE_FAR ? 0x40 | ((side === SIDE_NEAR ? b0 : b0) & 0x3F) : 0x80 | (a0 & 0x3F);
+        st.faces++;
+        zpass(e0, e1, id, nc, wbuf, idb, st);
+      }
+    }
+  }
+  edges(d, wbuf, idb, bm, st);
+  return { bitmap: bm, wbuf, idb, stats: st };
+}
+
+function zpass(e0, e1, id, nc, wbuf, idb, st) {
+  const [sx0, w0] = e0, [sx1, w1] = e1;
+  const dw = Math.trunc(((w1 - w0) * 256) / (sx1 - sx0));
+  const x0 = Math.max(sx0, 0), x1 = Math.min(sx1, nc);
+  let acc = w0 * 256 + (x0 - sx0) * dw;
+  for (let x = x0; x < x1; x++) {
+    const w = acc >> 8;
+    if (w > wbuf[x]) { wbuf[x] = w; idb[x] = id; }
+    acc += dw;
+  }
+  st.cols += x1 - x0;
+}
+
+function edges(d, wbuf, idb, bm, st) {
+  const nc = d.nc, vh = d.vh, vw = d.vw, yt = d.yt, yb = d.yb;
+  const plot = d.mode === MODE_HIRES
+    ? (x, y) => { bm[y * vw + (x >> 3)] |= 0x80 >> (x & 7); st.pix++; }
+    : (x, y) => { bm[y * vw + (x >> 2)] |= 0xC0 >> (2 * (x & 3)); st.pix++; };
+  const T = (x) => yt[wbuf[x] >> 7], B = (x) => yb[wbuf[x] >> 7];
+  const span = (x, a, b) => {                       // rows strictly between a and b
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    for (let y = Math.max(lo + 1, 0); y < Math.min(hi, vh); y++) plot(x, y);
+  };
+  for (let x = 0; x < nc; x++) {
+    const id = idb[x];
+    let t = 0, b = 0;
+    if (id) {
+      t = T(x); b = B(x);
+      if (t !== NOEDGE) plot(x, t);
+      if (b !== NOEDGE) plot(x, b);
+    }
+    if (x + 1 >= nc) continue;
+    const id2 = idb[x + 1];
+    if (id && id === id2) {
+      const t2 = T(x + 1), b2 = B(x + 1);
+      span(x, t === NOEDGE ? -1 : t, t2 === NOEDGE ? -1 : t2);
+      span(x, b === NOEDGE ? vh : b, b2 === NOEDGE ? vh : b2);
+    } else if (id || id2) {
+      const xe = wbuf[x] >= wbuf[x + 1] ? x : x + 1;
+      const te = T(xe), be = B(xe);
+      const y0 = te === NOEDGE ? 0 : te, y1 = be === NOEDGE ? vh - 1 : be;
+      for (let y = y0; y <= y1; y++) plot(xe, y);
+    }
+  }
+}
+
+/**
+ * Transfer model: per row the write range = union of the nonzero range of the new frame and the range that was
+ * nonzero on this page (prev[r] = [lo, hi) or null); runs of >= 3 equal bytes as fill (R31 + R30), the rest literal.
+ * Returns {acc (VDC accesses with ready wait), rows, ext (new ranges for this page)}.
+ */
+export function encodeVdc(bm, vw, vh, stride, prev = null) {
+  let acc = 0, rows = 0, lastEnd = -1;
+  const ext = [];
+  for (let r = 0; r < vh; r++) {
+    const row = bm.subarray(r * vw, (r + 1) * vw);
+    let lo = 0, hi = vw;
+    while (lo < vw && !row[lo]) lo++;
+    while (hi > lo && !row[hi - 1]) hi--;
+    ext.push(lo < hi ? [lo, hi] : null);
+    let a = lo, b = hi;
+    const pv = prev ? prev[r] : [0, vw];
+    if (pv) { a = Math.min(a, pv[0]); b = Math.max(b, pv[1]); }
+    if (a >= b) continue;
+    rows++;
+    const start = r * stride + a;
+    if (start !== lastEnd) acc += 2;                 // R18/R19
+    lastEnd = r * stride + b;
+    let x = a;
+    while (x < b) {
+      let n = 1;
+      while (x + n < b && row[x + n] === row[x] && n < 256) n++;
+      if (n >= 3) { acc += 2; x += n; } else { acc += 1; x += 1; }
+    }
+  }
+  return { acc, rows, ext };
+}
+
+/**
+ * Animation frames of a move (docs/specs/W1-wireframe.md 6). act = MOVE action 0-6, old/neu = {x, y, v} before and
+ * after the move, k = 1 .. frames(act) - 1. Returns {x, y, v, pose} for render().
+ */
+export function animFrames(d, act) {
+  if (act <= 3) return d.steps - 1;
+  if (act <= 5) return d.turn - 1;
+  return 2 * d.turn - 1;
+}
+
+export function animPose(d, act, old, neu, k) {
+  const T = d.turn, S = d.steps;
+  switch (act) {
+    case 0: return { x: old.x, y: old.y, v: old.v, pose: poseIndex(d, 'fwd', k) };
+    case 1: return { x: neu.x, y: neu.y, v: old.v, pose: poseIndex(d, 'fwd', S - k) };
+    case 2: return { x: neu.x, y: neu.y, v: old.v, pose: poseIndex(d, 'strafe', S - k) };
+    case 3: return { x: old.x, y: old.y, v: old.v, pose: poseIndex(d, 'strafe', k) };
+    case 4: return { x: old.x, y: old.y, v: neu.v, pose: T - k };
+    case 5: return { x: old.x, y: old.y, v: old.v, pose: k };
+    default:
+      return k < T ? { x: old.x, y: old.y, v: old.v, pose: k } : { x: old.x, y: old.y, v: (old.v + 1) & 3, pose: k - T };
+  }
+}

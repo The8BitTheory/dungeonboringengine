@@ -1,0 +1,492 @@
+; dbew – wireframe view lib in bank 1 ($B000), docs/specs/W1-wireframe.md
+;
+; Called via DBE's stub (SYS 3331,F,X,Y; $FF00 = $7F: bank 1, RAM only; 8 KB common RAM at the bottom).
+; Map functions from engine/map.s (shared with the DBE lib). VIEW = render core (render.s, frame buffer in bank 1)
+; + transfer into the hidden VRAM page with page flip (xfer.s, I/O on only there).
+; Assemble with -DSIM: sim65 harness (wire/test), without LOADADDR, segment LIBCODE.
+
+        .include "dbe.inc"
+        .macpack longbranch
+
+WIRE     = 1            ; map.s: without the DBE-only helpers
+WBW_VERSION = 1
+FB       = $8000        ; frame buffer (VW * VH bytes, rows contiguous)
+FB_MAX   = $3000        ; 12288 bytes
+MAXNC    = 640
+MAXVH    = 200
+CR_LIBIO_W = $7E        ; bank 1 RAM with I/O (transfer)
+
+; zero page block ZPB ($63-$72): saved by the stub for F = 4 (VIEW) and 12 (GEOMSET) only
+zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their headers)
+
+.ifdef SIM
+.define LIBSEG "LIBCODE"
+.else
+.define LIBSEG "CODE"
+.endif
+
+.ifndef SIM
+        .segment "LOADADDR"
+        .word   LIB
+.endif
+
+        .export dbe_entry := entry
+        .export bss_start, bss_end, code_end, argx, argy, map_ok, pos, vdir, px, py, map_w, map_h
+        .export dwg, d_mode, d_vw, d_vh, d_nc, d_stride, d_origin, d_turn, d_steps, d_npose, d_yt, d_yb, d_pdir
+        .export rb_x, rb_y, rb_v, rb_pose, wl, wh, idb, rowl, rowh, geom_ok, scr_ok
+        .export pg0, pg1, pg_show, ext_ok, ext_lo, ext_hi
+        .export wv_render, wx_xfer, f_view, an_act, an_n
+
+        .segment "WBSS"
+bss_start:
+        .segment LIBSEG
+entry:  jmp     dispatch
+        .byte   "DBW", WBW_VERSION
+
+dispatch:
+        stx     argx
+        sty     argy
+        cmp     #NFUNC
+        bcs     notimpl
+        asl
+        tax
+        lda     functab+1,x
+        pha
+        lda     functab,x
+        pha
+        rts
+
+notimpl:
+        lda     #E_NOTIMPL
+        ldx     #0
+        ldy     #0
+        rts
+
+functab:
+        .word   f_init-1,     f_mapinit-1,  f_setpos-1,   w_move-1      ; 0 INIT, 1 MAPINIT, 2 SETPOS, 3 MOVE
+        .word   f_view-1,     f_cell-1,     f_setcell-1,  notimpl-1     ; 4 VIEW, 5 CELL, 6 SETCELL, 7 -
+        .word   notimpl-1,    notimpl-1,    f_itemset-1,  notimpl-1     ; 8 -, 9 (SPRITESET, W3), 10 ITEMSET, 11 -
+        .word   w_geomset-1,  notimpl-1,    notimpl-1,    w_screenset-1 ; 12 GEOMSET, 13 -, 14 -, 15 SCREENSET
+        .word   f_setitem-1                                             ; 16 SETITEM
+NFUNC = (* - functab) / 2
+
+ok:     lda     #E_OK
+ret0:   ldx     #0
+        ldy     #0
+        rts
+e_state: lda    #E_STATE
+        bne     ret0
+e_format: lda   #E_FORMAT
+        bne     ret0
+range:  lda     #E_RANGE
+        bne     ret0
+
+; ---------------------------------------------------------------- 0 INIT
+f_init: lda     #<bss_start
+        sta     ZP0
+        lda     #>bss_start
+        sta     ZP0+1
+        ldy     #0
+@clr:   tya
+        sta     (ZP0),y
+        inc     ZP0
+        bne     :+
+        inc     ZP0+1
+:       lda     ZP0
+        cmp     #<bss_end
+        bne     @clr
+        lda     ZP0+1
+        cmp     #>bss_end
+        bne     @clr
+        lda     #0
+        ldx     #9
+@parm:  sta     PARM+$08,x
+        dex
+        bpl     @parm
+        sta     OBJN
+        lda     #<code_end
+        sta     P0
+        lda     #>code_end
+        sta     P0+1
+        lda     #<bss_end
+        sta     P1
+        lda     #>bss_end
+        sta     P1+1
+        lda     #E_OK
+        ldx     #WBW_VERSION
+        ldy     #0
+        rts
+
+        .include "map.s"
+
+; ---------------------------------------------------------------- 3 MOVE with animation state
+; Before the move: position and direction kept in an_ox/an_oy/an_ov; after a successful move (X = 0) an_act =
+; action and P3 = number of intermediate frames (animFrames), otherwise P3 = 0 and an_n = 0.
+w_move: lda     px
+        sta     an_ox
+        lda     py
+        sta     an_oy
+        lda     vdir
+        sta     an_ov
+        lda     #0
+        sta     P3
+        sta     P3+1
+        sta     an_n
+        lda     argx
+        sta     an_act
+        jsr     f_move
+        cmp     #E_OK
+        bne     @r
+        cpx     #0
+        bne     @r
+        pha
+        lda     an_act          ; 0-3 step: S - 1, 4/5: T - 1, 6: 2T - 1
+        cmp     #4
+        bcs     @t
+        lda     d_steps
+        bcc     @n              ; C = 0
+@t:     cmp     #6
+        lda     d_turn
+        bcc     @n
+        asl
+@n:     sec
+        sbc     #1
+        sta     an_n
+        sta     P3
+        pla
+@r:     rts
+
+; ---------------------------------------------------------------- 12 GEOMSET (DWG)
+w_geomset:
+        lda     #0
+        sta     geom_ok
+        jsr     p0_zp0
+        ldx     #mg_dwg-eqtab
+        jsr     chkeq
+        jcs     e_format
+        ldy     #3              ; mode, VW, VH
+        lda     (ZP0),y
+        cmp     #2
+        jcs     e_format
+        sta     d_mode
+        iny
+        lda     (ZP0),y
+        jeq     e_format
+        sta     d_vw
+        iny
+        lda     (ZP0),y
+        jeq     e_format
+        cmp     #MAXVH+1
+        jcs     e_format
+        sta     d_vh
+        ldy     #6              ; NC, stride, origin (words)
+        ldx     #0
+@w:     lda     (ZP0),y
+        sta     d_nc,x
+        iny
+        inx
+        cpx     #6
+        bne     @w
+        lda     d_nc+1          ; NC <= 640
+        cmp     #>MAXNC
+        bcc     @nc
+        jne     e_format
+        lda     d_nc
+        cmp     #<MAXNC+1
+        jcs     e_format
+@nc:    lda     d_stride+1
+        jne     e_format
+        lda     d_stride
+        cmp     d_vw
+        jcc     e_format
+        ldy     #12             ; T, S, poses
+        lda     (ZP0),y
+        jeq     e_format
+        sta     d_turn
+        iny
+        lda     (ZP0),y
+        jeq     e_format
+        sta     d_steps
+        iny
+        lda     (ZP0),y
+        sta     d_npose
+        lda     d_steps         ; poses = T + 2 (S - 1)
+        sec
+        sbc     #1
+        asl
+        clc
+        adc     d_turn
+        cmp     d_npose
+        jne     e_format
+        ldx     #0              ; YT, YB, pose directory: absolute addresses
+        ldy     #16
+        lda     #6
+        sta     t3
+@a:     clc
+        lda     (ZP0),y
+        adc     ZP0
+        sta     d_yt,x
+        iny
+        lda     (ZP0),y
+        adc     ZP0+1
+        sta     d_yt+1,x
+        iny
+        inx
+        inx
+        cpx     t3
+        bne     @a
+        lda     P1+1            ; origin from P1 unless $FFFF
+        and     P1
+        cmp     #$FF
+        beq     @og
+        lda     P1
+        sta     d_origin
+        lda     P1+1
+        sta     d_origin+1
+@og:    lda     #0              ; frame buffer size VW * VH <= FB_MAX
+        sta     acc
+        sta     acc+1
+        ldx     d_vh
+@m:     clc
+        lda     acc
+        adc     d_vw
+        sta     acc
+        bcc     :+
+        inc     acc+1
+:       dex
+        bne     @m
+        lda     acc+1
+        cmp     #>FB_MAX
+        bcc     @sz
+        jne     range
+        lda     acc
+        jne     range
+@sz:    lda     #<FB            ; row table and clear frame buffer
+        sta     ZP1
+        lda     #>FB
+        sta     ZP1+1
+        ldx     #0
+@r:     lda     ZP1
+        sta     rowl,x
+        lda     ZP1+1
+        sta     rowh,x
+        ldy     d_vw
+        dey
+        lda     #0
+@c:     sta     (ZP1),y
+        dey
+        bpl     @c
+        clc
+        lda     ZP1
+        adc     d_vw
+        sta     ZP1
+        bcc     :+
+        inc     ZP1+1
+:       inx
+        cpx     d_vh
+        bne     @r
+        lda     ZP0
+        sta     dwg
+        lda     ZP0+1
+        sta     dwg+1
+        lda     #0
+        sta     ext_ok
+        sta     an_n
+        lda     #1
+        sta     geom_ok
+        jmp     ok
+
+; ---------------------------------------------------------------- 15 SCREENSET
+w_screenset:
+        lda     P0
+        sta     pg0
+        lda     P0+1
+        sta     pg0+1
+        lda     P1
+        sta     pg1
+        lda     P1+1
+        sta     pg1+1
+        lda     argx
+        and     #1
+        sta     pg_show
+        lda     #0
+        sta     ext_ok
+        lda     #1
+        sta     scr_ok
+        jmp     ok
+
+; ---------------------------------------------------------------- 4 VIEW
+; X = frame k (0: current position; 1 ... an_n: intermediate frame of the last MOVE), Y bit 0 = no page flip.
+f_view: lda     geom_ok
+        and     map_ok
+        and     scr_ok
+        jeq     e_state
+        lda     px
+        sta     rb_x
+        lda     py
+        sta     rb_y
+        lda     vdir
+        sta     rb_v
+        lda     #0
+        sta     rb_pose
+        lda     argx
+        beq     @go
+        cmp     an_n
+        beq     @an
+        jcs     range
+@an:    jsr     animpose
+@go:    jsr     wv_render
+        jsr     wx_xfer
+        jmp     ok
+
+; rb_x/y/v/pose for frame k = argx of action an_act (spec 7, animPose in wire.js). Old position an_ox/an_oy/an_ov,
+; new position px/py/vdir.
+animpose:
+        lda     an_ov           ; steps and turns right/around start from the old direction and cell
+        sta     rb_v
+        lda     an_act
+        cmp     #4
+        bcs     @turn
+        tax
+        lda     argx            ; f = k (0 forward, 3 strafe right: base = old cell)
+        cpx     #1
+        beq     @rev
+        cpx     #2
+        beq     @rev
+        sta     t0
+        lda     an_ox
+        sta     rb_x
+        lda     an_oy
+        sta     rb_y
+        jmp     @pose
+@rev:   lda     d_steps         ; 1 back, 2 strafe left: base = new cell (rb_x/y), f = S - k
+        sec
+        sbc     argx
+        sta     t0
+@pose:  lda     t0              ; forward f: pose T + f - 1; strafe f: T + S - 1 + f - 1
+        clc
+        adc     d_turn
+        sec
+        sbc     #1
+        cpx     #2
+        bcc     @st
+        clc
+        adc     d_steps
+        sec
+        sbc     #1
+@st:    sta     rb_pose
+        rts
+@turn:  tax                     ; turns stay on the cell (rb_x/y = px/py = old cell)
+        cpx     #5
+        beq     @tr
+        bcs     @ta
+        lda     d_turn          ; 4 turn left: new direction (rb_v = vdir), T - k
+        sec
+        sbc     argx
+        sta     rb_pose
+        lda     vdir
+        sta     rb_v
+        rts
+@tr:    lda     argx            ; 5 turn right: old direction, k
+        sta     rb_pose
+        rts
+@ta:    lda     argx            ; 6 around: k < T: old direction, k; else direction + 1, k - T
+        cmp     d_turn
+        bcc     @tr
+        sbc     d_turn
+        sta     rb_pose
+        lda     an_ov
+        clc
+        adc     #1
+        and     #3
+        sta     rb_v
+        rts
+
+        .include "render.s"
+        .include "xfer.s"
+
+        .segment LIBSEG
+; ---------------------------------------------------------------- header checks (chkeq)
+eqtab:
+mg_dmp: .byte   0,'D', 1,'M', 2,1, $FF
+mg_dwg: .byte   0,'D', 1,'W', 2,1, $FF
+code_end:
+
+; ---------------------------------------------------------------- tables without I/O ($D000-$DFFF)
+        .segment "WTAB"
+wl:     .res MAXNC              ; W buffer low / high
+wh:     .res MAXNC
+idb:    .res MAXNC              ; plane id per column (0 = none)
+rowl:   .res MAXVH              ; frame buffer row addresses
+rowh:   .res MAXVH
+tpl:    .res 256                ; tile tables (MAPINIT, mtiles)
+tph:    .res 256
+tsm:    .res 256
+
+; ---------------------------------------------------------------- variables ($E000-$E7FF, INIT clears them)
+        .segment "WBSS"
+argx:   .res 1
+argy:   .res 1
+t0:     .res 1
+t1:     .res 1
+t2:     .res 1
+t3:     .res 1
+acc:    .res 2
+val:    .res 2
+ptrs:
+map_cells = ptrs
+map_cont = ptrs+2
+map_tiles = ptrs+4
+map_ev = ptrs+6
+        .res 8
+; map (order matters: MAPINIT copies header bytes 6-11 to map_ne; offtab indexes map_wh, map_nt, map_ne)
+map_ok: .res 1
+map_w:  .res 1
+map_h:  .res 1
+map_wh: .res 2
+map_nt: .res 2
+map_ne: .res 2
+pos:    .res 2
+vdir:   .res 1
+map_out:.res 1
+map_auto:.res 1
+px:     .res 1
+py:     .res 1
+itemtab:.res 64
+itemn:  .res 1
+; geometry (GEOMSET; order: d_nc, d_stride, d_origin as in the header; d_yt, d_yb, d_pdir)
+geom_ok:.res 1
+dwg:    .res 2
+d_mode: .res 1
+d_vw:   .res 1
+d_vh:   .res 1
+d_nc:   .res 2
+d_stride: .res 2
+d_origin: .res 2
+d_turn: .res 1
+d_steps:.res 1
+d_npose:.res 1
+d_yt:   .res 2
+d_yb:   .res 2
+d_pdir: .res 2
+; pages (SCREENSET) and page extents (xfer.s; used with I/O on)
+scr_ok: .res 1
+pg0:    .res 2
+pg1:    .res 2
+pg_show:.res 1                  ; page shown now (0/1); VIEW draws into the other one
+ext_ok: .res 1                  ; bit 0: extents of page 0 valid, bit 1: page 1
+ext_lo: .res 2*MAXVH            ; per page and row: nonzero range [lo, hi) (page 0: 0 ... 199, page 1: 200 ... 399)
+ext_hi: .res 2*MAXVH
+; animation (MOVE, VIEW)
+an_act: .res 1
+an_n:   .res 1
+an_ox:  .res 1
+an_oy:  .res 1
+an_ov:  .res 1
+; render input
+rb_x:   .res 1
+rb_y:   .res 1
+rb_v:   .res 1
+rb_pose:.res 1
+        .include "wbss.s"       ; variables of render.s and xfer.s
+bss_end:
