@@ -13,6 +13,8 @@
 //   Model: MOVE = tools/js/core/move.js; frames = wire.js render() with animPose (k = 1 ... n, then k = 0); a blocked MOVE
 //   (X <> 0) draws nothing (demo.bas line 2110); both pages as in the transfer (page extents); the frame around the view
 //   (VDR 14,10,292,148 and 12,8,296,152 on both pages) is the outline model `frame()`.
+//   --burst N  type-ahead: N keys at once into the Kernal keyboard buffer per prompt; the model runs them in order and drops
+//            the rest of the group after a blocked move (demo.bas empties the buffer then)
 //   --z64k   no monitor: key hook disks (build.js --keys), one Z64K run per checkpoint (keys up to it), the VDC frame at the end
 //            is dumped by wire/test/Z64KShot.java (reflection) and written as PNG to DIR (default build/demo/wire/shots).
 // Time per key: monitor stopwatch from the key to the next prompt (clocks = us at 1 MHz; the demo runs the moves with FAST).
@@ -64,6 +66,8 @@ function spriteTour(map) {
 let KEYS = (opt('keys', TOUR)).toUpperCase();
 const STYLES = flag('styles');
 const SPRITES = flag('sprites');                      // W3: goblins (default off until the assembly renderer draws sprites)
+const BURST = parseInt(opt('burst', '1'), 10);    // --burst N: N keys at once into the keyboard buffer (type-ahead; a blocked move empties it)
+let GROUPS = [];
 const TMO = parseInt(opt('timeout', flag('z64k') ? '1200' : '600'), 10);
 const hex = (v, n = 4) => v.toString(16).padStart(n, '0');
 
@@ -177,7 +181,6 @@ async function runVice(disk, boot, port, outdir) {
   const lbl = labels(join(db.LIBDIR, 'wlib.lbl'));
   const res = { prompts: [], errors: [], keysSent: 0 };
   const vramf = join(outdir, 'vram.bin');
-  const send = KEYS;
   const script = async (m) => {
     const ev = await m.mem(0x300, 2);
     const errAt = ev[0] | (ev[1] << 8);
@@ -207,9 +210,10 @@ async function runVice(disk, boot, port, outdir) {
       await m.cmd('bank ram00');
       res.prompts.push({ i, cyc, show, vram: new Uint8Array(readFileSync(vramf)) });
       i++;
-      if (i >= send.length) { m.send('quit\n'); return; }
-      await m.cmd(`> 034a ${send.charCodeAt(i).toString(16).padStart(2, '0')}`);
-      await m.cmd('> 00d0 01');
+      if (i >= GROUPS.length) { m.send('quit\n'); return; }
+      const g = GROUPS[i];
+      await m.cmd(`> 034a ${[...g].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join(' ')}`);
+      await m.cmd(`> 00d0 ${g.length.toString(16).padStart(2, '0')}`);
       await m.cmd('stopwatch reset');
       res.keysSent++;
     }
@@ -230,10 +234,11 @@ function compare(r, d, map) {
   for (const p of r.prompts) {
     let note = '', frames = 0;
     if (p.i >= 0) {
-      const k = KEYS[p.i];
-      const o = model.key(k);
-      frames = o.frames;
-      if (o.moved) { moved++; seen.moved.add(k); } else { blocked++; seen.blocked.add(k); }
+      for (const k of GROUPS[p.i]) {                    // demo.bas 2110: a blocked move empties the buffer (rest of the group)
+        const o = model.key(k);
+        frames += o.frames;
+        if (o.moved) { moved++; seen.moved.add(k); } else { blocked++; seen.blocked.add(k); break; }
+      }
     }
     const msg = [];
     if (p.show !== model.show) msg.push(`pg_show ${p.show} <> ${model.show}`);
@@ -241,7 +246,7 @@ function compare(r, d, map) {
     for (let a = 0; a < 0x8000; a++) if (p.vram[a] !== model.vram[a]) { n++; if (first < 0) first = a; }
     if (n) msg.push(`VRAM ${n} bytes wrong, first $${hex(first)}: ${hex(p.vram[first], 2)} <> model ${hex(model.vram[first], 2)}`);
     bad += msg.length ? 1 : 0;
-    rows.push({ i: p.i, key: p.i >= 0 ? KEYS[p.i] : '-', pos: model.pos, dir: model.dir, frames, ms: p.cyc / 1000, msg });
+    rows.push({ i: p.i, key: p.i >= 0 ? GROUPS[p.i] : '-', pos: model.pos, dir: model.dir, frames, ms: p.cyc / 1000, msg });
   }
   return { rows, bad, moved, blocked, seen };
 }
@@ -287,6 +292,7 @@ async function main() {
   if (SPRITES) SWSET = W.parseSw(build.sw.content);
   if (SPRITES && !opt('keys')) KEYS = spriteTour(build.map);
   const d = W.parseDwg(build.dwg.content);
+  for (let a = 0; a < KEYS.length; a += BURST) GROUPS.push(KEYS.slice(a, a + BURST));
   console.log(`demo disk ${build.disk}: DWG ${build.dwg.info.total} bytes, ${build.cfg.widthPx} x ${build.cfg.height}${STYLES ? ' (with styles)' : ' (no styles)'}${SPRITES ? ', goblins' : ', no sprites'}, ${KEYS.length} keys`);
   if (flag('z64k')) {
     const shots = opt('shots', join(ROOT, 'build', 'demo', 'wire', 'shots'));
@@ -309,7 +315,7 @@ async function main() {
   const dir = join(ROOT, 'build', 'demo', 'wire');
   const res = await runVice(build.disk, join(dir, 'boot.prg'), port, dir);
   if (res.errors.length) console.log(`BASIC error ${JSON.stringify(res.errors)}`);
-  const exp = KEYS.length + 1;
+  const exp = GROUPS.length + 1;
   if (res.prompts.length !== exp) console.log(`ERROR: ${res.prompts.length} prompts, expected ${exp}`);
   const { rows, bad, moved, blocked, seen } = compare(res, d, build.map);
   console.log(' #  key pos   dir frames  ms/key');

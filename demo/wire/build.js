@@ -75,7 +75,7 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
 
 /** Key hook: line 2000 reads the next key of the list (ks$), the end of the list ends VICE/Z64K through $D7FF. */
 function keyHook(text, keys) {
-  return text.replace('2000 poke 208,0:getkey k$', `2000 if ki>len(ks$) then bank 15:wait 54784,32:wait 54784,32,32:wait 54784,32:wait 54784,32,32:poke dec("d7ff"),0:end\n2005 k$=mid$(ks$,ki,1):ki=ki+1`)
+  return text.replace('2000 getkey k$', `2000 if ki>len(ks$) then bank 15:wait 54784,32:wait 54784,32,32:wait 54784,32:wait 54784,32,32:poke dec("d7ff"),0:end\n2005 k$=mid$(ks$,ki,1):ki=ki+1`)
     .replace('1 poke 57,0:poke 58,64:clr:trap 9000', `1 poke 57,0:poke 58,64:clr:trap 9000:ks$="${keys}":ki=1`);
 }
 

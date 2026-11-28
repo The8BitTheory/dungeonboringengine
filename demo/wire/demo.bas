@@ -5,7 +5,7 @@
 # Bank 1: DMP $4000, DWG $6000, frame buffer $8000. VRAM: page 0 at 0, page 1 at 16384 (640 x 200 bitmap each).
 1 poke 57,0:poke 58,64:clr:trap 9000
 2 if peek(dec("1c03"))<>dec("30") then print"needs vdc-basic v3 (run boot)":end
-10 print"wireframe demo ...":bank 0:fast
+10 print"wireframe demo ...":bank 0:fast:poke 2592,10
 20 bload"dbe0.2.stub",b0,u8:bload"dbew.lo",b0,u8:bload"dbew.lib",b1,u8:if ds<>0 then 9100
 30 sys 3328:rreg a,x,y:if a<>0 or x<>1 then 9100
 40 bload"demo.dmp",b1,u8:bload"wire.dwg",b1,u8:if ds<>0 then 9100
@@ -33,12 +33,13 @@
 620 data 10, 13,2, 13,3, 13,4, 13,5, 13,6, 13,7, 13,6, 13,5, 13,4, 13,3
 630 data 6, 15,5, 16,5, 17,5, 18,5, 17,5, 16,5
 640 data 10, 12,1, 13,1, 14,1, 15,1, 16,1, 17,1, 16,1, 15,1, 14,1, 13,1
-# Main loop: one key = one move, intermediate frames K = 1 ... P3, then the final view (K = 0)
-2000 poke 208,0:getkey k$
+# Main loop: one key = one move, intermediate frames K = 1 ... P3, then the final view (K = 0). Keys typed ahead stay in the
+# Kernal keyboard buffer (10 keys, $0A20); a blocked move (X <> 0, e.g. against a wall) empties it
+2000 getkey k$
 2010 if k$="X" then 8990
 2020 ac=instr("WSADQET",k$)-1
 2100 if ac<0 then 2000
-2110 sys 3331,3,ac,0:rreg a,x,y
+2110 sys 3331,3,ac,0:rreg a,x,y:if x<>0 then poke 208,0
 @N:2111 if x<>0 then 2000
 @S:2112 pc=peek(3072)+256*peek(3073):gosub 3000:gosub 3100
 2120 n=peek(3078)
