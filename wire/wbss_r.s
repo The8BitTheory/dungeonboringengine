@@ -79,3 +79,73 @@ ecm:    .res 1
 ncm:    .res 1
 ex:     .res 2
 eplo:   .res 1                  ; pixel index (low byte)
+; W2 (decorations)
+w2on:   .res 1                  ; style table present
+rmk:    .res 1                  ; relevance mask of the cell loop ($84 W1, $80 W2)
+stab:   .res 2                  ; style table
+nsty:   .res 1
+ctop:   .res 2                  ; c_top, c_bot (order: outh indexes ctop + 0 / 2)
+cbot:   .res 2
+hzl:    .res 1                  ; hz256
+hzh:    .res 1
+ndeco:  .res 1                  ; deco list (MAXDECO entries)
+dsx0l:  .res 24
+dsx0h:  .res 24
+dw0l:   .res 24
+dw0h:   .res 24
+dsx1l:  .res 24
+dsx1h:  .res 24
+dw1l:   .res 24
+dw1h:   .res 24
+did:    .res 24
+docc:   .res 24
+dsty:   .res 24
+dk:     .res 1                  ; current deco entry, its occluding flag and style; cell: OCCLUDING, side style
+focc:   .res 1
+cocc:   .res 1
+fsty:   .res 1
+dpat:   .res 2                  ; pattern, entries left, offset, current entry
+dn:     .res 1
+dq:     .res 1
+pent:   .res 6
+fdw:    .res 3                  ; dW of the face
+ax:     .res 2                  ; current column / row of a line
+ay:     .res 2
+lac:    .res 3                  ; acc of faceW at ax
+ma:     .res 3                  ; umul: ma * mb -> mp
+mb:     .res 2
+mp:     .res 5
+un:     .res 5                  ; udiv: un / ud -> uq, ur
+ud:     .res 3
+uq:     .res 2
+ur:     .res 3
+lx0:    .res 2                  ; line end points (order: lswap swaps lx0/ly0 with lx1/ly1)
+ly0:    .res 2
+lx1:    .res 2
+ly1:    .res 2
+llac0:  .res 3                  ; faceW acc at lx0 / lx1
+llac1:  .res 3
+tdx:    .res 2
+tdy:    .res 2
+ln:     .res 2                  ; DDA: n, d, t, 2n, 2d, remainder, end, count
+ldd:    .res 2
+lt:     .res 2
+lD:     .res 3
+lst:    .res 3
+lr:     .res 3
+lxe:    .res 2
+lcnt:   .res 2
+cP:     .res 4                  ; colof per face: dx W0, 255 W1, W0 - W1, dx < 256
+cB:     .res 3
+cDW:    .res 3
+cw8:    .res 1
+cu:     .res 1                  ; colof: u, result
+cx:     .res 2
+rc:     .res 2                  ; rowof: class, result
+rwy:    .res 2
+vx:     .res 2                  ; vline: column, classes
+vca:    .res 2
+vcb:    .res 2
+hxa:    .res 2                  ; hline: columns, class
+hxb:    .res 2
+hc:     .res 2

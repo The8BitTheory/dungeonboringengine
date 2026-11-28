@@ -411,3 +411,61 @@ Algorithm (normative: `decorate`, `line`, `faceW`, `colOf`, `rowOf` in `wire.js`
 Model numbers (demo map, demo view.toml with styles 2 grating, 3 window, 4 arch): turn poses ≈ 1 345 VDC accesses
 (max 3 730), step poses ≈ 1 185; pixels ≈ 1 340 per frame (W1: ≈ 790). DWG 7 687 bytes (fov 100° needs wider pose
 rectangles; the $6000–$7FFF slot is almost full at depth 6).
+
+## Result W2 (render side, 2026-11-28, on top of e1fea24)
+
+Implementation in `wire/render.s`, section "W2" (variables `wire/wbss_r.s`):
+- `w2pose` reads header 26–29 per render (style table, hz256). Without a table: `w2on = 0`, the cell loop keeps the
+  W1 relevance mask $84, and nothing else changes. With a table the mask is $80 (any wall); `cellfaces` notes
+  OCCLUDING (`cocc`) and the side's wall style (`fsty`).
+- Collection: at the end of `face` (after cull, near table, inner-face and sx tests, before `zpass` clips e1)
+  `dpush` stores the face when it is non-occluding or its style has lines (`haspat`). The list has at most
+  `MAXDECO` = 24 entries (WBSS, structure of arrays); the demo map needs at most 7.
+- `rdeco` runs after the edge pass. Per face: dW (`ddw`, the same division as the depth pass), then for colOf the
+  per-face values dx · W0, 255 · W1 and W0 − W1 (`colpre`). Then the outline (non-occluding faces) and the pattern
+  lines. Pixels are ORed, so the order does not matter; every pixel also sets its row group bit (`rgm_l/rgm_h`).
+- Exact integer paths (value ranges):
+  - faceW is only evaluated in [sx0, sx1), so W0 · 256 + k · dW lies in [0, 2^24) and is computed mod 2^24
+    (k · dW with k < 256 as an 8-step multiply).
+  - rowOf: w · c as 32 bit. For |c| < 4096 a 12-step multiply directly yields the high bytes w·|c| >> 12, and for
+    negative c the result is −q or ¬q (remainder ≠ 0) = floor. Otherwise the generic 16 × 16 product with an
+    arithmetic shift. hz256 is sign-extended, y = s >> 8 arithmetic.
+  - colOf: numerator dx · u · W0 ≤ 2^40 as 32 × 8, denominator 255 · W1 + u · (W0 − W1) < 2^24. The quotient is
+    ≤ dx < 2^16 (8 division steps if dx < 256, else 16); cx = sx1 is clipped to sx1 − 1.
+  - `line`: DDA along the longer axis; start at the first visible column/row with q = floor(N / 2n),
+    N = 2 t d + n (32 bit, floor for negative N via −q′ − 1, r = 2n − r′). There is no arithmetic for t = 0. Remainder
+    and 2n are 24 bit, because n can be up to 65 534 for faces reaching far outside.
+  - Vertical lines (x0 = x1) test visibility once and draw with `vrun`.
+  - The x-major inner loop uses zero page state, patched immediates (dW, 2d, 2n, VH, plane id) and incremental
+    pointers into wl/wh or idb, pixel mask and row group. y-major lines use the simple loop (none in the demo).
+
+Test: `sim_view.js` has two new configurations, `hires-styled` (demo/wire/view.toml) and `double-styled` (same,
+mode double). Over 5 040 direct + 14 376 `VIEW` frames per configuration the frames are byte-identical with
+`render()`, the masks have 0 missing bits and are exact (188.1 / 187.3 set = nonzero groups per frame). The
+unstyled configurations are unchanged: 142 212 (was 142 169, +43 for the W2 checks in the face loop) and 114 181.
+
+Cycles (sim65, all 5 040 cases; avg (max)):
+
+| Step | hires-styled | double-styled | Forecast | Actual (hires) |
+|---|---|---|---|---|
+| without the decoration pass (`--defs SIM_NODECO`) | 145 345 | 117 316 | – | – |
+| 1 straightforward (generic 16-step multiply, per-pixel visibility and plot via subroutines) | 408 215 (1 437 583) | 321 046 (1 104 616) | – | – |
+| 2 colOf with per-face precomputation + 8-step division for dx < 256; 8-bit multiplier fast path | 359 254 | – | −35 000 | −48 961 |
+| 3 tight x-major loop (zero page, patched constants, incremental pointers/mask/group) | 299 986 | 242 534 | −55 000 | −59 268 |
+| 4 DDA start without arithmetic for t = 0; rowOf as 12-step multiply for \|c\| < 4096 | 282 196 | – | −16 000 | −17 790 |
+| 5 faceW acc of the line end point reused at the line start | **280 487 (846 535)** | **223 209 (664 796)** | −3 000 | −1 709 |
+
+Split of the final hires-styled average: frame without decorations 145 345, decoration arithmetic (dW, colOf,
+faceW, rowOf; `--defs SIM_NOLINE`) ≈ 64 000, line drawing ≈ 71 000. Model per frame: 1.4 decorated faces (max 7),
+11.2 colOf, 26.9 rowOf, 6.3 x-major lines with 292 columns, 7.1 vertical lines with 167 rows, 364 plotted pixels.
+The max case (x = 13, y = 7, v = 0, pose 0) has 23 x-major lines (1 675 columns), 24 vertical lines and 1 957
+pixels.
+
+Not done / rejected:
+- Quarter-square multiplication tables (2 KB, 8 × 8 in ≈ 30 cycles) would cut most of the ≈ 64 000 cycles of
+  arithmetic, but they do not fit: the lib CODE area $B400–$DFFF has only ≈ 130 bytes left (W2 code 4 214 bytes,
+  render total 8 855).
+- Per-pixel visibility skipping over hidden column runs of a line (blocks as in W1b step 11): not measured.
+
+Code size: W2 part 4 214 bytes (`w2pose` … `plot`); `wv_render` with W1 + W2 now 8 855 bytes. Variables: W2 adds
+≈ 400 bytes to WBSS (deco list 264).

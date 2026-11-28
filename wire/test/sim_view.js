@@ -2,7 +2,7 @@
 // sim65 test of the dbew render core (docs/specs/W1-wireframe.md 9): frame buffer of wv_render / VIEW byte-identical
 // with render() of tools/js/core/wire.js over the demo map, plus cycles per render.
 //
-// Usage: node wire/test/sim_view.js [--full] [--no-cycles] [--max] [--phases] [--only hires|double]
+// Usage: node wire/test/sim_view.js [--full] [--no-cycles] [--max] [--phases] [--only <config>]
 //   default      every 4th walkable cell x 4 directions x all poses (direct, rb_*), VIEW path (SETPOS/MOVE/VIEW k
 //                against animPose) on a few cells; cycles: average over the tested cases
 //   --full       all walkable cells, VIEW path on all walkable cells; with --max per-case maximum over all
@@ -29,9 +29,12 @@ const EXTRA = args.includes('--defs') ? args[args.indexOf('--defs') + 1].split('
 const ONLY = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
 const DMP_AT = 0x4000, DWG_AT = 0x6000, FB = 0x8000;
 
+const STYLED = readFileSync(join(ROOT, 'demo', 'wire', 'view.toml'), 'utf8');   // W2: [styles.2/3/4]
 const CONFIGS = [
   { name: 'hires', vp: {} },                                          // 512 x 144 (wire/proto/measure.js)
   { name: 'double', vp: { viewport: { mode: 'double', width_px: 512 } } },
+  { name: 'hires-styled', vp: STYLED },                               // demo view.toml (W2 outlines and patterns)
+  { name: 'double-styled', vp: STYLED.replace(/^mode\s*=\s*"hires"/m, 'mode = "double"') },
 ];
 
 // ------------------------------------------------------------------ build, run

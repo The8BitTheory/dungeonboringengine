@@ -11,7 +11,8 @@
 ; range of cells; faces without a blocked neighbour beyond them -> zpass: whole face skipped if it lies behind the
 ; lower bounds bmn of its 16-column blocks; constant w (dW = 0) has its own loop), redges (edge pass: runs of
 ; columns with the same id and depth class / top and bottom are drawn as horizontal byte spans, the pair actions of
-; edges() at the run ends). SIM_* switches: measurement builds of wire/test/sim_view.js (--phases, --defs). Column loops run in
+; edges() at the run ends), rdeco (W2: outlines and pattern lines of the collected faces, only with a DWG style
+; table). SIM_* switches: measurement builds of wire/test/sim_view.js (--phases, --defs; SIM_NODECO, SIM_NOLINE: W2). Column loops run in
 ; segments of at most 256 columns: the table operands are patched to base = table + x_start + n - 256 and Y runs
 ; from 256 - n up to 0 (iny / bne). Measurements and rejected attempts: docs/specs/W1-wireframe.md, Result W1b.
 
@@ -37,6 +38,16 @@ em1     = zn1
 eb0v    = zn2
 en      = zrl
 zgm     = zn0           ; vrun: group bit, end row (em0, em1 are free then)
+zlac0   = ZPB+0         ; W2 x-major line loop: faceW acc, row, remainder, count, group bit
+zlac1   = ZPB+1
+zlac2   = ZPB+2
+zly     = ZPB+3
+zlyh    = ZPB+6
+zlr0    = ZPB+7
+zlr1    = ZPB+8
+zlr2    = ZPB+9
+zlcnt   = ZPB+10
+zgb     = ZPB+12
 cid     = zc            ; edge pass: id, top, bottom of column x and of x + 1
 ct      = zc+1
 cb      = za1
@@ -113,7 +124,8 @@ wv_render:
 .ifdef SIM_NOEDGES
         rts
 .else
-        jmp     redges
+        jsr     redges
+        jmp     rdeco
 .endif
 
 ; ---------------------------------------------------------------- 5.1 clear W buffer and id buffer
@@ -352,7 +364,7 @@ rpose_mn:    asl     zn0
         lda     #0
         sbc     dpi+1
         sta     ndph+2
-        rts
+        jmp     w2pose
 
 neg8:   eor     #$FF
         clc
@@ -472,8 +484,8 @@ rfaces: sec                     ; ni = amax - amin, nj = bmax - bmin (both > 0)
         sta     ib0
         ldx     map_out         ; outer tile with faces?
         lda     tsm,x
-        and     #$84
-        cmp     #$84
+        and     rmk
+        cmp     rmk
         lda     #0
         rol
         sta     orel
@@ -516,8 +528,10 @@ rfaces_cell:
 celld = *
         lda     $FFFF
         tax
-        lda     tsm,x           ; OCCLUDING ($04) and one wall <> 0 ($80)
+        lda     tsm,x           ; OCCLUDING ($04) and one wall <> 0 ($80); with styles (W2) any wall
+rmk1 = *
         and     #$84
+rmk2 = *
         cmp     #$84
         bne     rfaces_next
         jsr     cellfaces
@@ -751,6 +765,9 @@ setxy_e:
 ; X = tile: the sides of cell (i, j) in the order near, far, left, right
 cellfaces:
         stx     zrec
+        lda     tsm,x           ; W2: OCCLUDING of the cell
+        and     #$04
+        sta     cocc
         jsr     setxy
         ldx     zrec
         lda     tpl,x
@@ -762,6 +779,7 @@ cellfaces:
         ldy     wsn
         lda     (zrec),y
         beq     cellfaces_f
+        sta     fsty
         lda     jb
         and     #$3F
         ora     #$40
@@ -775,6 +793,7 @@ cellfaces_f:     lda     fok             ; far: (i+1, j+1), (i, j+1); id $40 | (
         ldy     wsf
         lda     (zrec),y
         beq     cellfaces_l
+        sta     fsty
         ldx     jb
         inx
         txa
@@ -792,6 +811,7 @@ cellfaces_l:     lda     ib              ; left if i >= il: (i, j+1), (i, j); id
         ldy     wsl
         lda     (zrec),y
         beq     cellfaces_r
+        sta     fsty
         lda     ib
         and     #$3F
         ora     #$80
@@ -807,6 +827,7 @@ cellfaces_r:     lda     irb             ; right if i <= ir: (i+1, j), (i+1, j+1
         ldy     wsr
         lda     (zrec),y
         beq     cellfaces_e
+        sta     fsty
         ldx     ib
         inx
         txa
@@ -855,7 +876,7 @@ face:
         bne     face_a
         lda     e1+2
         ora     e1+3
-        beq     face_skip
+        jeq     face_skip
         bne     face_near
 face_a:     lda     e1+2
         ora     e1+3
@@ -896,7 +917,19 @@ face_ns:    lda     e0              ; sx0 = sx1
         lda     e0+1
         sbc     d_nc+1
         bcs     face_skip
-face_in:    jmp     zpass
+face_in:
+        lda     w2on            ; W2: collect faces with outline / pattern (before zpass clips e1)
+        beq     face_z
+        lda     cocc
+        beq     face_d          ; non-occluding: outline, no depth pass
+        lda     fsty
+        jsr     haspat
+        beq     face_z
+face_d: jsr     dpush
+        lda     cocc
+        bne     face_z
+        rts
+face_z: jmp     zpass
 face_skip:  rts
 
 ; near table entry (i, j, fside) -> e0, e1 (C = 0); none: C = 1
@@ -1943,4 +1976,1794 @@ evw = *
         cpx     zn1
         bne     vrun_l
         ldy     zys
+        rts
+
+; ================================================================ W2: outlines and patterns per wall style
+; (docs/specs/W1-wireframe.md "W2"; normative: decorate, line, faceW, colOf, rowOf and the deco list in render()).
+; DWG header 26-27 = style table (0: none -> W1 behaviour), 28-29 = hz256. Faces with outline / pattern are
+; collected in face order (dpush, at most MAXDECO) and drawn after the edge pass (rdeco); pixels are ORed, so the
+; order does not matter. All products / quotients are exact (see the value ranges in Result W2).
+MAXDECO = 24
+
+; style table, hz256, relevance mask of the cell loop (W1: OCCLUDING + wall, W2: any wall)
+w2pose: lda     #0
+        sta     ndeco
+        sta     w2on
+        lda     dwg
+        sta     ZP0
+        lda     dwg+1
+        sta     ZP0+1
+        ldy     #26
+        lda     (ZP0),y
+        sta     zt
+        iny
+        lda     (ZP0),y
+        tax
+        ora     zt
+        beq     w2pose_no
+        clc
+        lda     zt
+        adc     dwg
+        sta     stab
+        sta     ZP1
+        txa
+        adc     dwg+1
+        sta     stab+1
+        sta     ZP1+1
+        ldy     #28
+        lda     (ZP0),y
+        sta     hzl
+        iny
+        lda     (ZP0),y
+        sta     hzh
+        ldy     #0
+        lda     (ZP1),y
+        sta     nsty
+        ldy     #2
+        lda     (ZP1),y
+        sta     ctop
+        iny
+        lda     (ZP1),y
+        sta     ctop+1
+        iny
+        lda     (ZP1),y
+        sta     cbot
+        iny
+        lda     (ZP1),y
+        sta     cbot+1
+        lda     #1
+        sta     w2on
+        lda     #$80
+        bne     w2pose_m
+w2pose_no:
+        lda     #$84
+w2pose_m:
+        sta     rmk
+        sta     rmk1+1
+        sta     rmk2+1
+        rts
+
+; A = style -> Z = 0 and ZP0 = pattern (byte 0 = number of lines) if the style has lines, else Z = 1
+haspat: beq     haspat_no
+        cmp     nsty
+        beq     :+
+        bcs     haspat_no
+:       asl                     ; offset 6 + 2 (style - 1)
+        clc
+        adc     #4
+        tay
+        lda     stab
+        sta     ZP0
+        lda     stab+1
+        sta     ZP0+1
+        lda     (ZP0),y
+        sta     zt
+        iny
+        lda     (ZP0),y
+        tax
+        ora     zt
+        beq     haspat_no
+        clc
+        lda     zt
+        adc     stab
+        sta     ZP0
+        txa
+        adc     stab+1
+        sta     ZP0+1
+        ldy     #0
+        lda     (ZP0),y
+        rts
+haspat_no:
+        lda     #0
+        rts
+
+; append the face e0, e1, fid, cocc, fsty to the deco list
+dpush:  ldx     ndeco
+        cpx     #MAXDECO
+        bcs     dpush_e
+        lda     e0
+        sta     dsx0l,x
+        lda     e0+1
+        sta     dsx0h,x
+        lda     e0+2
+        sta     dw0l,x
+        lda     e0+3
+        sta     dw0h,x
+        lda     e1
+        sta     dsx1l,x
+        lda     e1+1
+        sta     dsx1h,x
+        lda     e1+2
+        sta     dw1l,x
+        lda     e1+3
+        sta     dw1h,x
+        lda     fid
+        sta     did,x
+        lda     cocc
+        sta     docc,x
+        lda     fsty
+        sta     dsty,x
+        inc     ndeco
+dpush_e:
+        rts
+
+; ---------------------------------------------------------------- decorate all collected faces
+rdeco:
+.ifdef SIM_NODECO
+        rts
+.endif
+        lda     w2on
+        bne     :+
+        rts
+:       lda     #0
+        sta     dk
+rdeco_l:
+        ldx     dk
+        cpx     ndeco
+        bcc     :+
+        rts
+:       lda     dsx0l,x
+        sta     e0
+        lda     dsx0h,x
+        sta     e0+1
+        lda     dw0l,x
+        sta     e0+2
+        lda     dw0h,x
+        sta     e0+3
+        lda     dsx1l,x
+        sta     e1
+        lda     dsx1h,x
+        sta     e1+1
+        lda     dw1l,x
+        sta     e1+2
+        lda     dw1h,x
+        sta     e1+3
+        lda     did,x
+        sta     fid
+        lda     docc,x
+        sta     focc
+        lda     dsty,x
+        sta     fsty
+        jsr     ddw
+        lda     focc
+        bne     rdeco_p
+        ldx     #0              ; outline: top, bottom, left, right
+        jsr     outh
+        ldx     #2
+        jsr     outh
+        lda     e0
+        sta     vx
+        lda     e0+1
+        sta     vx+1
+        jsr     outv
+        sec
+        lda     e1
+        sbc     #1
+        sta     vx
+        lda     e1+1
+        sbc     #0
+        sta     vx+1
+        jsr     outv
+rdeco_p:
+        lda     fsty            ; pattern lines
+        jsr     haspat
+        jeq     rdeco_n
+        sta     dn
+        lda     ZP0
+        sta     dpat
+        lda     ZP0+1
+        sta     dpat+1
+        lda     #1
+        sta     dq
+        jsr     colpre
+rdeco_pl:
+        lda     dpat
+        sta     ZP0
+        lda     dpat+1
+        sta     ZP0+1
+        ldy     dq
+        ldx     #0
+:       lda     (ZP0),y         ; entry: type, then 5 bytes
+        sta     pent,x
+        iny
+        inx
+        cpx     #6
+        bne     :-
+        lda     pent
+        bne     rdeco_h
+        lda     pent+1          ; vertical: u, ca, cb
+        jsr     colof
+        lda     cx
+        sta     vx
+        lda     cx+1
+        sta     vx+1
+        lda     pent+2
+        sta     vca
+        lda     pent+3
+        sta     vca+1
+        lda     pent+4
+        sta     vcb
+        lda     pent+5
+        sta     vcb+1
+        jsr     vline
+        jmp     rdeco_pn
+rdeco_h:
+        lda     pent+1          ; horizontal: u0, u1, c
+        jsr     colof
+        lda     cx
+        sta     hxa
+        lda     cx+1
+        sta     hxa+1
+        lda     pent+2
+        jsr     colof
+        lda     cx
+        sta     hxb
+        lda     cx+1
+        sta     hxb+1
+        lda     pent+3
+        sta     hc
+        lda     pent+4
+        sta     hc+1
+        jsr     hline
+rdeco_pn:
+        clc
+        lda     dq
+        adc     #6
+        sta     dq
+        dec     dn
+        jne     rdeco_pl
+rdeco_n:
+        inc     dk
+        jmp     rdeco_l
+
+; outline: horizontal line X = 0 (c_top) / 2 (c_bot) from sx0 to sx1 - 1
+outh:   lda     ctop,x
+        sta     hc
+        lda     ctop+1,x
+        sta     hc+1
+        lda     e0
+        sta     hxa
+        lda     e0+1
+        sta     hxa+1
+        sec
+        lda     e1
+        sbc     #1
+        sta     hxb
+        lda     e1+1
+        sbc     #0
+        sta     hxb+1
+        jmp     hline
+
+; outline: vertical line at vx from c_top to c_bot
+outv:   lda     ctop
+        sta     vca
+        lda     ctop+1
+        sta     vca+1
+        lda     cbot
+        sta     vcb
+        lda     cbot+1
+        sta     vcb+1
+        jmp     vline
+
+; fdw = trunc((W1 - W0) * 256 / (sx1 - sx0)) (24 bit), as in the depth pass
+ddw:    sec
+        lda     e1
+        sbc     e0
+        sta     zdl
+        lda     e1+1
+        sbc     e0+1
+        sta     zdh
+        lda     #0
+        sta     zn0
+        sta     zsg
+        sec
+        lda     e1+2
+        sbc     e0+2
+        sta     zn1
+        lda     e1+3
+        sbc     e0+3
+        sta     zn2
+        bcs     ddw_p
+        lda     #0
+        sec
+        sbc     zn1
+        sta     zn1
+        lda     #0
+        sbc     zn2
+        sta     zn2
+        inc     zsg
+        bne     ddw_d
+ddw_p:  ora     zn1
+        bne     ddw_d
+        sta     fdw
+        sta     fdw+1
+        sta     fdw+2
+        rts
+ddw_d:  jsr     div24
+        lda     zsg
+        beq     :+
+        sec
+        lda     #0
+        sbc     zn0
+        sta     zn0
+        lda     #0
+        sbc     zn1
+        sta     zn1
+        lda     #0
+        sbc     zn2
+        sta     zn2
+:       lda     zn0
+        sta     fdw
+        lda     zn1
+        sta     fdw+1
+        lda     zn2
+        sta     fdw+2
+        rts
+
+; lac (24 bit) = W0 * 256 + (ax - sx0) * fdw (exact mod 2^24; ax lies in [sx0, sx1)); w = lac+1 / lac+2
+facc:   sec
+        lda     ax
+        sbc     e0
+        sta     mb
+        lda     ax+1
+        sbc     e0+1
+        sta     mb+1
+        lda     fdw
+        sta     ma
+        lda     fdw+1
+        sta     ma+1
+        lda     fdw+2
+        sta     ma+2
+        jsr     umul
+        lda     mp
+        sta     lac
+        clc
+        lda     mp+1
+        adc     e0+2
+        sta     lac+1
+        lda     mp+2
+        adc     e0+3
+        sta     lac+2
+        rts
+
+; rwy = (hz256 + floor(w * c / 4096)) >> 8, w = lac+1/lac+2 (unsigned), c = rc (signed); 32-bit product
+rowof:  lda     rc+1            ; |c| < 4096: 12-step multiply, the high bytes are w |c| >> 12 directly
+        bpl     :+
+        cmp     #$F0
+        jcc     rowof_g
+        jeq     rowof_g         ; c = -4096 ... : generic
+        bne     rowof_f
+:       cmp     #$10
+        jcs     rowof_g
+rowof_f:
+        lda     rc+1
+        bpl     :+
+        sec
+        lda     #0
+        sbc     rc
+        sta     mp
+        lda     #0
+        sbc     rc+1
+        sta     mp+1
+        jmp     :++
+:       lda     rc
+        sta     mp
+        lda     rc+1
+        sta     mp+1
+:       lda     #0
+        sta     mp+2
+        sta     mp+3
+        sta     mp+4
+        ldx     #12
+rowof_l:
+        lda     mp
+        lsr
+        bcc     rowof_s
+        clc
+        lda     mp+2
+        adc     lac+1
+        sta     mp+2
+        lda     mp+3
+        adc     lac+2
+        sta     mp+3
+        lda     mp+4
+        adc     #0
+        sta     mp+4
+rowof_s:
+        ror     mp+4
+        ror     mp+3
+        ror     mp+2
+        ror     mp+1
+        ror     mp
+        dex
+        bne     rowof_l
+        lda     rc+1            ; q = (w |c|) >> 12 = mp+2 ... mp+4; c < 0: q = -q - (remainder <> 0)
+        bpl     rowof_q
+        lda     mp
+        ora     mp+1
+        beq     :+
+        lda     mp+2            ; -q - 1 = ~q
+        eor     #$FF
+        sta     mp+2
+        lda     mp+3
+        eor     #$FF
+        sta     mp+3
+        lda     mp+4
+        eor     #$FF
+        sta     mp+4
+        jmp     rowof_q
+:       sec
+        lda     #0
+        sbc     mp+2
+        sta     mp+2
+        lda     #0
+        sbc     mp+3
+        sta     mp+3
+        lda     #0
+        sbc     mp+4
+        sta     mp+4
+rowof_q:
+        lda     mp+2            ; to the layout of the generic path (q in mp+1 ... mp+3)
+        sta     mp+1
+        lda     mp+3
+        sta     mp+2
+        lda     mp+4
+        sta     mp+3
+        jmp     rowof_h
+rowof_g:
+        lda     lac+1
+        sta     ma
+        lda     lac+2
+        sta     ma+1
+        lda     #0
+        sta     ma+2
+        lda     rc+1
+        bpl     :+
+        sec
+        lda     #0
+        sbc     rc
+        sta     mb
+        lda     #0
+        sbc     rc+1
+        sta     mb+1
+        jmp     :++
+:       lda     rc
+        sta     mb
+        lda     rc+1
+        sta     mb+1
+:       jsr     umul
+        lda     rc+1
+        bpl     :++
+        sec                     ; negative c: p = -p (32 bit)
+        ldx     #0
+        ldy     #4
+:       lda     #0
+        sbc     mp,x
+        sta     mp,x
+        inx
+        dey
+        bne     :-
+:       ldx     #4              ; (p >> 8) >> 4, arithmetic: bytes mp+1 ... mp+3
+:       lda     mp+3
+        cmp     #$80
+        ror     mp+3
+        ror     mp+2
+        ror     mp+1
+        dex
+        bne     :-
+rowof_h:
+        clc                     ; + hz256 (sign-extended)
+        lda     mp+1
+        adc     hzl
+        sta     mp+1
+        lda     mp+2
+        adc     hzh
+        sta     mp+2
+        lda     hzh
+        and     #$80
+        beq     :+
+        lda     #$FF
+:       adc     mp+3
+        sta     rwy+1
+        lda     mp+2
+        sta     rwy
+        rts
+
+; per face for colof: cP = (sx1 - sx0) W0 (32 bit), cB = 255 W1, cDW = W0 - W1 (24 bit signed), cw8 = dx < 256
+colpre: sec
+        lda     e1
+        sbc     e0
+        sta     ma
+        lda     e1+1
+        sbc     e0+1
+        sta     ma+1
+        sta     cw8             ; 0: dx < 256
+        lda     #0
+        sta     ma+2
+        lda     e0+2
+        sta     mb
+        lda     e0+3
+        sta     mb+1
+        jsr     umul
+        ldx     #3
+:       lda     mp,x
+        sta     cP,x
+        dex
+        bpl     :-
+        sec                     ; 255 W1 = 256 W1 - W1
+        lda     #0
+        sbc     e1+2
+        sta     cB
+        lda     e1+2
+        sbc     e1+3
+        sta     cB+1
+        lda     e1+3
+        sbc     #0
+        sta     cB+2
+        sec
+        lda     e0+2
+        sbc     e1+2
+        sta     cDW
+        lda     e0+3
+        sbc     e1+3
+        sta     cDW+1
+        lda     #0
+        sbc     #0
+        sta     cDW+2
+        rts
+
+; cx = min(sx0 + floor(cP u / (cB + u cDW)), sx1 - 1), A = u (spec: (sx1 - sx0) u W0 / ((255 - u) W1 + u W0))
+colof:  sta     cu
+        cmp     #0
+        bne     :+
+        lda     e0
+        sta     cx
+        lda     e0+1
+        sta     cx+1
+        rts
+:       lda     #0              ; numerator cP * u (40 bit), 8 steps
+        sta     un+1
+        sta     un+2
+        sta     un+3
+        sta     un+4
+        lda     cu
+        sta     un
+        ldx     #8
+colof_m:
+        lda     un
+        lsr
+        bcc     colof_s
+        clc
+        lda     un+1
+        adc     cP
+        sta     un+1
+        lda     un+2
+        adc     cP+1
+        sta     un+2
+        lda     un+3
+        adc     cP+2
+        sta     un+3
+        lda     un+4
+        adc     cP+3
+        sta     un+4
+colof_s:
+        ror     un+4
+        ror     un+3
+        ror     un+2
+        ror     un+1
+        ror     un
+        dex
+        bne     colof_m
+        lda     cDW+2           ; denominator cB + u cDW
+        bpl     :+
+        sec
+        lda     #0
+        sbc     cDW
+        sta     ma
+        lda     #0
+        sbc     cDW+1
+        sta     ma+1
+        lda     #0
+        sbc     cDW+2
+        sta     ma+2
+        jmp     :++
+:       lda     cDW
+        sta     ma
+        lda     cDW+1
+        sta     ma+1
+        lda     cDW+2
+        sta     ma+2
+:       lda     cu
+        sta     mb
+        lda     #0
+        sta     mb+1
+        jsr     umul
+        lda     cDW+2
+        bmi     :+
+        clc
+        lda     cB
+        adc     mp
+        sta     ud
+        lda     cB+1
+        adc     mp+1
+        sta     ud+1
+        lda     cB+2
+        adc     mp+2
+        sta     ud+2
+        jmp     :++
+:       sec
+        lda     cB
+        sbc     mp
+        sta     ud
+        lda     cB+1
+        sbc     mp+1
+        sta     ud+1
+        lda     cB+2
+        sbc     mp+2
+        sta     ud+2
+:       lda     cw8
+        bne     :+
+        jsr     udiv8           ; dx < 256: quotient < 256
+        jmp     :++
+:       jsr     udiv
+:       clc
+        lda     e0
+        adc     uq
+        sta     cx
+        lda     e0+1
+        adc     uq+1
+        sta     cx+1
+        cmp     e1+1            ; cx <= sx1; cx = sx1 -> sx1 - 1
+        bne     :+
+        lda     cx
+        cmp     e1
+        bne     :+
+        sec
+        sbc     #1
+        sta     cx
+        bcs     :+
+        dec     cx+1
+:       rts
+
+; mp (40 bit) = ma (24 bit) * mb (16 bit)
+umul:   lda     mb+1            ; 8-bit multiplier: 8 steps, 32-bit product
+        bne     umul16
+        sta     mp+1
+        sta     mp+2
+        sta     mp+3
+        sta     mp+4
+        lda     mb
+        sta     mp
+        ldx     #8
+umul8_l:
+        lda     mp
+        lsr
+        bcc     umul8_s
+        clc
+        lda     mp+1
+        adc     ma
+        sta     mp+1
+        lda     mp+2
+        adc     ma+1
+        sta     mp+2
+        lda     mp+3
+        adc     ma+2
+        sta     mp+3
+umul8_s:
+        ror     mp+3
+        ror     mp+2
+        ror     mp+1
+        ror     mp
+        dex
+        bne     umul8_l
+        rts
+umul16: lda     #0
+        sta     mp+2
+        sta     mp+3
+        sta     mp+4
+        lda     mb
+        sta     mp
+        lda     mb+1
+        sta     mp+1
+        ldx     #16
+umul_l: lda     mp
+        lsr
+        bcc     umul_s
+        clc
+        lda     mp+2
+        adc     ma
+        sta     mp+2
+        lda     mp+3
+        adc     ma+1
+        sta     mp+3
+        lda     mp+4
+        adc     ma+2
+        sta     mp+4
+umul_s: ror     mp+4
+        ror     mp+3
+        ror     mp+2
+        ror     mp+1
+        ror     mp
+        dex
+        bne     umul_l
+        rts
+
+; uq (< 256), ur = un (32 bit) / ud (24 bit), with un < ud * 256
+udiv8:  lda     un+1
+        sta     ur
+        lda     un+2
+        sta     ur+1
+        lda     un+3
+        sta     ur+2
+        lda     un
+        sta     uq+1
+        lda     #0
+        sta     uq
+        ldx     #8
+        bne     udiv_l
+; uq (16 bit), ur (24 bit) = un (40 bit) / ud (24 bit), with un < ud * 65536
+udiv:   lda     un+2
+        sta     ur
+        lda     un+3
+        sta     ur+1
+        lda     un+4
+        sta     ur+2
+        lda     un
+        sta     uq
+        lda     un+1
+        sta     uq+1
+        ldx     #16
+udiv_l: asl     uq
+        rol     uq+1
+        rol     ur
+        rol     ur+1
+        rol     ur+2
+        bcs     udiv_s
+        lda     ur
+        cmp     ud
+        lda     ur+1
+        sbc     ud+1
+        lda     ur+2
+        sbc     ud+2
+        bcc     udiv_n
+udiv_s: lda     ur
+        sbc     ud
+        sta     ur
+        lda     ur+1
+        sbc     ud+1
+        sta     ur+1
+        lda     ur+2
+        sbc     ud+2
+        sta     ur+2
+        inc     uq
+udiv_n: dex
+        bne     udiv_l
+        rts
+
+; ---------------------------------------------------------------- lines of a face
+; vertical line at vx from class vca to vcb (line() with x0 = x1: one column, visibility tested once)
+vline:  lda     vx
+        sta     ax
+        lda     vx+1
+        sta     ax+1
+        jsr     facc
+        lda     vca
+        sta     rc
+        lda     vca+1
+        sta     rc+1
+        jsr     rowof
+        lda     rwy
+        sta     ly0
+        lda     rwy+1
+        sta     ly0+1
+        lda     vcb
+        sta     rc
+        lda     vcb+1
+        sta     rc+1
+        jsr     rowof
+        lda     rwy
+        sta     ly1
+        lda     rwy+1
+        sta     ly1+1
+        lda     ly0             ; one point: line()
+        cmp     ly1
+        bne     :+
+        lda     ly0+1
+        cmp     ly1+1
+        bne     :+
+        lda     vx
+        sta     lx0
+        sta     lx1
+        lda     vx+1
+        sta     lx0+1
+        sta     lx1+1
+        jsr     savlac0
+        jmp     line
+:       lda     ly0             ; lo = ly0, hi = ly1 (swap if ly0 > ly1)
+        cmp     ly1
+        lda     ly0+1
+        sbc     ly1+1
+        bvc     :+
+        eor     #$80
+:       bmi     vline_c
+        ldx     #1
+:       lda     ly0,x
+        ldy     ly1,x
+        sta     ly1,x
+        tya
+        sta     ly0,x
+        dex
+        bpl     :-
+vline_c:
+        lda     ly1+1           ; hi < 0 or lo >= VH: nothing
+        bmi     vline_e
+        lda     ly0+1
+        bmi     :+
+        bne     vline_e
+        lda     ly0
+        cmp     d_vh
+        bcs     vline_e
+        bcc     :++
+:       lda     #0              ; lo = max(lo, 0)
+        sta     ly0
+        sta     ly0+1
+:       lda     ly1+1           ; hi = min(hi, VH - 1)
+        bne     :+
+        lda     ly1
+        cmp     d_vh
+        bcc     :++
+:       ldx     d_vh
+        dex
+        stx     ly1
+:       lda     ax+1            ; column inside, visible
+        bmi     vline_e
+        lda     ax
+        cmp     d_nc
+        lda     ax+1
+        sbc     d_nc+1
+        bcs     vline_e
+        jsr     vis
+        bcc     vline_e
+        jsr     pxcol
+        sec
+        lda     ly1
+        sbc     ly0
+        tax
+        inx
+        lda     ly0
+.ifdef SIM_NOLINE
+        rts
+.endif
+        jmp     vrun
+vline_e:
+        rts
+
+; horizontal line from hxa to hxb at class hc
+hline:  lda     hxa
+        sta     ax
+        sta     lx0
+        lda     hxa+1
+        sta     ax+1
+        sta     lx0+1
+        lda     hc
+        sta     rc
+        lda     hc+1
+        sta     rc+1
+        jsr     facc
+        jsr     savlac0
+        jsr     rowof
+        lda     rwy
+        sta     ly0
+        lda     rwy+1
+        sta     ly0+1
+        lda     hxb
+        sta     ax
+        sta     lx1
+        lda     hxb+1
+        sta     ax+1
+        sta     lx1+1
+        jsr     facc
+        ldx     #2
+:       lda     lac,x
+        sta     llac1,x
+        dex
+        bpl     :-
+        jsr     rowof
+        lda     rwy
+        sta     ly1
+        lda     rwy+1
+        sta     ly1+1
+        jmp     line
+
+; llac0 = lac (faceW acc at lx0, reused at the line start)
+savlac0:
+        ldx     #2
+:       lda     lac,x
+        sta     llac0,x
+        dex
+        bpl     :-
+        rts
+
+; lac at the start column ax: the end point lx0 (llac0) or computed
+lstart: lda     focc
+        bne     lstart_e
+        lda     ax
+        cmp     lx0
+        bne     :++
+        lda     ax+1
+        cmp     lx0+1
+        bne     :++
+        ldx     #2
+:       lda     llac0,x
+        sta     lac,x
+        dex
+        bpl     :-
+lstart_e:
+        rts
+:       jmp     facc
+
+; line (lx0, ly0) - (lx1, ly1) as line() in wire.js: DDA along the longer axis, started at the first visible
+; column / row with the exact remainder
+line:
+.ifdef SIM_NOLINE
+        rts
+.endif
+        sec                     ; |dx| -> tdx, |dy| -> tdy
+        lda     lx1
+        sbc     lx0
+        sta     tdx
+        lda     lx1+1
+        sbc     lx0+1
+        sta     tdx+1
+        bpl     :+
+        jsr     neg_tdx
+:       sec
+        lda     ly1
+        sbc     ly0
+        sta     tdy
+        lda     ly1+1
+        sbc     ly0+1
+        sta     tdy+1
+        bpl     :+
+        jsr     neg_tdy
+:       lda     tdx
+        cmp     tdy
+        lda     tdx+1
+        sbc     tdy+1
+        jcc     ly_maj
+        ; ---- x-major: x0 <= x1
+        lda     lx1
+        cmp     lx0
+        lda     lx1+1
+        sbc     lx0+1
+        bvc     :+
+        eor     #$80
+:       bpl     :+
+        jsr     lswap
+:       sec                     ; n = x1 - x0, d = y1 - y0
+        lda     lx1
+        sbc     lx0
+        sta     ln
+        lda     lx1+1
+        sbc     lx0+1
+        sta     ln+1
+        sec
+        lda     ly1
+        sbc     ly0
+        sta     ldd
+        lda     ly1+1
+        sbc     ly0+1
+        sta     ldd+1
+        lda     lx0+1           ; xs = max(x0, 0)
+        bpl     :+
+        lda     #0
+        sta     ax
+        sta     ax+1
+        beq     :++
+:       lda     lx0
+        sta     ax
+        lda     lx0+1
+        sta     ax+1
+:       lda     lx1+1           ; xe = min(x1, NC - 1)
+        jmi     lx_e
+        lda     lx1
+        cmp     d_nc
+        lda     lx1+1
+        sbc     d_nc+1
+        bcc     :+
+        sec
+        lda     d_nc
+        sbc     #1
+        sta     lxe
+        lda     d_nc+1
+        sbc     #0
+        sta     lxe+1
+        jmp     :++
+:       lda     lx1
+        sta     lxe
+        lda     lx1+1
+        sta     lxe+1
+:       lda     lxe             ; xs > xe: nothing (xs >= 0, xe >= 0 here)
+        cmp     ax
+        lda     lxe+1
+        sbc     ax+1
+        jcc     lx_e
+        sec                     ; count = xe - xs + 1
+        lda     lxe
+        sbc     ax
+        sta     lcnt
+        lda     lxe+1
+        sbc     ax+1
+        sta     lcnt+1
+        inc     lcnt
+        bne     :+
+        inc     lcnt+1
+:       lda     ln
+        ora     ln+1
+        bne     :+
+        lda     ly0             ; n = 0: y = y0
+        sta     ay
+        lda     ly0+1
+        sta     ay+1
+        jmp     :++
+:       sec                     ; t = xs - x0
+        lda     ax
+        sbc     lx0
+        sta     lt
+        lda     ax+1
+        sbc     lx0+1
+        sta     lt+1
+        jsr     dsetup
+        clc                     ; y = y0 + q
+        lda     ly0
+        adc     uq
+        sta     ay
+        lda     ly0+1
+        adc     uq+1
+        sta     ay+1
+:       jsr     lstart
+        jsr     lxsetup
+lx_l:   lda     zlyh            ; 0 <= y < VH?
+        bne     lx_s
+        ldx     zly
+lxvh = *
+        cpx     #0
+        bcs     lx_s
+        ldy     #0              ; visible? (patched: occluding idb[x] = fid / w >= wbuf[x])
+lxv1 = *
+        lda     zlac1
+lxv2 = *
+        cmp     (ZP0),y
+lxv3 = *
+        lda     zlac2
+lxv4 = *
+        sbc     (ZP1),y
+lxv5 = *
+        bcc     lx_s
+        lda     rowh,x          ; plot (zxb, zmsk) in row X
+        sta     zpp+1
+        lda     rowl,x
+        clc
+        adc     zxb
+        tay
+        bcc     :+
+        inc     zpp+1
+:       lda     (zpp),y
+        ora     zmsk
+        sta     (zpp),y
+lxg1 = *
+        lda     rgm_l,x         ; row group (array patched per group)
+        ora     zgb
+lxg2 = *
+        sta     rgm_l,x
+lx_s:   lda     zlcnt           ; next column
+        bne     :+
+        dec     zlcnt+1
+:       dec     zlcnt
+        lda     zlcnt
+        ora     zlcnt+1
+        jeq     lx_e
+        lsr     zmsk
+lxm2 = *
+        lsr     zmsk            ; hires: nop nop
+        bne     :+
+lxm0 = *
+        lda     #$80
+        sta     zmsk
+        inc     zxb
+        lda     zxb
+        and     #7
+        bne     :+
+        jsr     lxgrp
+:       inc     ZP0
+        bne     :+
+        inc     ZP0+1
+:       inc     ZP1
+        bne     :+
+        inc     ZP1+1
+:       clc                     ; lac += dW
+        lda     zlac0
+lxf0 = *
+        adc     #0
+        sta     zlac0
+        lda     zlac1
+lxf1 = *
+        adc     #0
+        sta     zlac1
+        lda     zlac2
+lxf2 = *
+        adc     #0
+        sta     zlac2
+        clc                     ; remainder += 2d
+        lda     zlr0
+lxs0 = *
+        adc     #0
+        sta     zlr0
+        lda     zlr1
+lxs1 = *
+        adc     #0
+        sta     zlr1
+        lda     zlr2
+lxs2 = *
+        adc     #0
+        sta     zlr2
+        bit     ldd+1
+        bmi     lx_n
+        lda     zlr0            ; d >= 0: remainder >= 2n -> -2n, y + 1
+lxd0 = *
+        cmp     #0
+        lda     zlr1
+lxd1 = *
+        sbc     #0
+        lda     zlr2
+lxd2 = *
+        sbc     #0
+        bcc     lx_j
+        sta     zlr2
+        lda     zlr0
+        sbc     lD
+        sta     zlr0
+        lda     zlr1
+        sbc     lD+1
+        sta     zlr1
+        inc     zly
+        bne     lx_j
+        inc     zlyh
+lx_j:   jmp     lx_l
+lx_n:   lda     zlr2            ; d < 0: remainder < 0 -> +2n, y - 1
+        bpl     lx_j
+        clc
+        lda     zlr0
+        adc     lD
+        sta     zlr0
+        lda     zlr1
+        adc     lD+1
+        sta     zlr1
+        lda     zlr2
+        adc     lD+2
+        sta     zlr2
+        lda     zly
+        bne     :+
+        dec     zlyh
+:       dec     zly
+        jmp     lx_l
+lx_e:   rts
+
+; x-major loop setup: pointers at column ax, pixel column, row group, patched constants, zero page state
+lxsetup:
+        lda     focc
+        beq     :+
+        clc                     ; occluding: idb[x] = fid
+        lda     #<idb
+        adc     ax
+        sta     ZP0
+        lda     #>idb
+        adc     ax+1
+        sta     ZP0+1
+        lda     #$B1            ; lda (ZP0),y / cmp #fid / nop nop / nop nop / bne
+        sta     lxv1
+        lda     #ZP0
+        sta     lxv1+1
+        lda     #$C9
+        sta     lxv2
+        lda     fid
+        sta     lxv2+1
+        lda     #$EA
+        sta     lxv3
+        sta     lxv3+1
+        sta     lxv4
+        sta     lxv4+1
+        lda     #$D0
+        sta     lxv5
+        jmp     :++
+:       clc                     ; w >= wbuf[x]
+        lda     #<wl
+        adc     ax
+        sta     ZP0
+        lda     #>wl
+        adc     ax+1
+        sta     ZP0+1
+        clc
+        lda     #<wh
+        adc     ax
+        sta     ZP1
+        lda     #>wh
+        adc     ax+1
+        sta     ZP1+1
+        lda     #$A5            ; lda zlac1
+        sta     lxv1
+        lda     #zlac1
+        sta     lxv1+1
+        lda     #$D1
+        sta     lxv2
+        lda     #ZP0
+        sta     lxv2+1
+        lda     #$A5
+        sta     lxv3
+        lda     #zlac2
+        sta     lxv3+1
+        lda     #$F1
+        sta     lxv4
+        lda     #ZP1
+        sta     lxv4+1
+        lda     #$90            ; bcc
+        sta     lxv5
+:       jsr     pxcol
+        jsr     lxgrp
+        lda     d_vh
+        sta     lxvh+1
+        ldx     #$EA            ; mode: second lsr only in double mode, mask reset $80 / $C0
+        ldy     #$80
+        lda     d_mode
+        beq     :+
+        ldx     #$46
+        ldy     #$C0
+:       stx     lxm2
+        sty     lxm0+1
+        lda     #zmsk
+        cpx     #$EA
+        bne     :+
+        lda     #$EA
+:       sta     lxm2+1
+        lda     fdw
+        sta     lxf0+1
+        lda     fdw+1
+        sta     lxf1+1
+        lda     fdw+2
+        sta     lxf2+1
+        lda     lst
+        sta     lxs0+1
+        lda     lst+1
+        sta     lxs1+1
+        lda     lst+2
+        sta     lxs2+1
+        lda     lD
+        sta     lxd0+1
+        lda     lD+1
+        sta     lxd1+1
+        lda     lD+2
+        sta     lxd2+1
+        lda     lac
+        sta     zlac0
+        lda     lac+1
+        sta     zlac1
+        lda     lac+2
+        sta     zlac2
+        lda     lr
+        sta     zlr0
+        lda     lr+1
+        sta     zlr1
+        lda     lr+2
+        sta     zlr2
+        lda     ay
+        sta     zly
+        lda     ay+1
+        sta     zlyh
+        lda     lcnt
+        sta     zlcnt
+        lda     lcnt+1
+        sta     zlcnt+1
+        rts
+
+; row group of byte column zxb: bit zgb, array rgm_l / rgm_h patched into the x-major loop
+lxgrp:  lda     zxb
+        lsr
+        lsr
+        lsr
+        tax
+        lda     gbit,x
+        sta     zgb
+        cpx     #8
+        bcs     :+
+        lda     #<rgm_l
+        ldx     #>rgm_l
+        jmp     :++
+:       lda     #<rgm_h
+        ldx     #>rgm_h
+:       sta     lxg1+1
+        stx     lxg1+2
+        sta     lxg2+1
+        stx     lxg2+2
+        rts
+
+        ; ---- y-major: y0 <= y1
+ly_maj: lda     ly1
+        cmp     ly0
+        lda     ly1+1
+        sbc     ly0+1
+        bvc     :+
+        eor     #$80
+:       bpl     :+
+        jsr     lswap
+:       sec                     ; n = y1 - y0, d = x1 - x0
+        lda     ly1
+        sbc     ly0
+        sta     ln
+        lda     ly1+1
+        sbc     ly0+1
+        sta     ln+1
+        sec
+        lda     lx1
+        sbc     lx0
+        sta     ldd
+        lda     lx1+1
+        sbc     lx0+1
+        sta     ldd+1
+        lda     ly0+1           ; ys = max(y0, 0)
+        bpl     :+
+        lda     #0
+        sta     ay
+        sta     ay+1
+        beq     :++
+:       lda     ly0
+        sta     ay
+        lda     ly0+1
+        sta     ay+1
+:       lda     ly1+1           ; ye = min(y1, VH - 1)
+        jmi     lx_e
+        bne     :+
+        lda     ly1
+        cmp     d_vh
+        bcc     :++
+:       ldx     d_vh
+        dex
+        stx     lxe
+        lda     #0
+        sta     lxe+1
+        beq     :++
+:       lda     ly1
+        sta     lxe
+        lda     #0
+        sta     lxe+1
+:       lda     ay+1            ; ys >= VH: nothing
+        jne     lx_e
+        lda     lxe
+        cmp     ay
+        jcc     lx_e
+        sec
+        sbc     ay
+        sta     lcnt
+        inc     lcnt
+        lda     #0
+        sta     lcnt+1
+        sec                     ; t = ys - y0
+        lda     ay
+        sbc     ly0
+        sta     lt
+        lda     ay+1
+        sbc     ly0+1
+        sta     lt+1
+        jsr     dsetup
+        clc                     ; x = x0 + q
+        lda     lx0
+        adc     uq
+        sta     ax
+        lda     lx0+1
+        adc     uq+1
+        sta     ax+1
+        jsr     lstart
+ly_l:   lda     ax+1            ; 0 <= x < NC and visible: plot
+        bmi     ly_s
+        lda     ax
+        cmp     d_nc
+        lda     ax+1
+        sbc     d_nc+1
+        bcs     ly_s
+        jsr     vis
+        bcc     ly_s
+        jsr     plot
+ly_s:   dec     lcnt
+        beq     ly_e
+        inc     ay
+        jsr     lrstep
+        bcc     ly_l
+        lda     ldd+1           ; x +- 1, lac +- dW
+        bmi     :++
+        inc     ax
+        bne     :+
+        inc     ax+1
+:       jsr     lacadd
+        jmp     ly_l
+:       lda     ax
+        bne     :+
+        dec     ax+1
+:       dec     ax
+        jsr     lacsub
+        jmp     ly_l
+ly_e:   rts
+
+; swap the end points
+lswap:  ldx     #3
+:       lda     lx0,x
+        ldy     lx1,x
+        sta     lx1,x
+        tya
+        sta     lx0,x
+        dex
+        bpl     :-
+        ldx     #2
+:       lda     llac0,x
+        ldy     llac1,x
+        sta     llac1,x
+        tya
+        sta     llac0,x
+        dex
+        bpl     :-
+        rts
+
+neg_tdx:
+        sec
+        lda     #0
+        sbc     tdx
+        sta     tdx
+        lda     #0
+        sbc     tdx+1
+        sta     tdx+1
+        rts
+neg_tdy:
+        sec
+        lda     #0
+        sbc     tdy
+        sta     tdy
+        lda     #0
+        sbc     tdy+1
+        sta     tdy+1
+        rts
+
+; lac +- fdw
+lacadd: clc
+        lda     lac
+        adc     fdw
+        sta     lac
+        lda     lac+1
+        adc     fdw+1
+        sta     lac+1
+        lda     lac+2
+        adc     fdw+2
+        sta     lac+2
+        rts
+lacsub: sec
+        lda     lac
+        sbc     fdw
+        sta     lac
+        lda     lac+1
+        sbc     fdw+1
+        sta     lac+1
+        lda     lac+2
+        sbc     fdw+2
+        sta     lac+2
+        rts
+
+; DDA start: q = floor((2 t d + n) / 2n) -> uq (signed), remainder lr in [0, 2n); lD = 2n, lst = 2d (24 bit)
+dsetup: lda     ln              ; lD = 2n
+        asl
+        sta     lD
+        sta     ud
+        lda     ln+1
+        rol
+        sta     lD+1
+        sta     ud+1
+        lda     #0
+        rol
+        sta     lD+2
+        sta     ud+2
+        lda     ldd             ; lst = 2d (sign-extended)
+        asl
+        sta     lst
+        lda     ldd+1
+        rol
+        sta     lst+1
+        lda     ldd+1
+        and     #$80
+        beq     :+
+        lda     #$FF
+:       sta     lst+2
+        lda     lt              ; t = 0 (start not clipped): q = 0, r = n
+        ora     lt+1
+        bne     :+
+        sta     uq
+        sta     uq+1
+        sta     lr+2
+        lda     ln
+        sta     lr
+        lda     ln+1
+        sta     lr+1
+        rts
+:       lda     lt              ; P = t * |d|
+        sta     ma
+        lda     lt+1
+        sta     ma+1
+        lda     #0
+        sta     ma+2
+        lda     ldd+1
+        bpl     :+
+        sec
+        lda     #0
+        sbc     ldd
+        sta     mb
+        lda     #0
+        sbc     ldd+1
+        sta     mb+1
+        jmp     :++
+:       lda     ldd
+        sta     mb
+        lda     ldd+1
+        sta     mb+1
+:       jsr     umul
+        asl     mp              ; 2 P (32 bit)
+        rol     mp+1
+        rol     mp+2
+        rol     mp+3
+        lda     ldd+1
+        bmi     dsetup_n
+        clc                     ; N = n + 2P >= 0
+        lda     mp
+        adc     ln
+        sta     un
+        lda     mp+1
+        adc     ln+1
+        sta     un+1
+        lda     mp+2
+        adc     #0
+        sta     un+2
+        lda     mp+3
+        adc     #0
+        sta     un+3
+        lda     #0
+        sta     un+4
+        jsr     udiv
+        jmp     dsetup_r
+dsetup_n:
+        sec                     ; N = n - 2P: sign?
+        lda     ln
+        sbc     mp
+        sta     un
+        lda     ln+1
+        sbc     mp+1
+        sta     un+1
+        lda     #0
+        sbc     mp+2
+        sta     un+2
+        lda     #0
+        sbc     mp+3
+        sta     un+3
+        bmi     :+
+        lda     #0
+        sta     un+4
+        jsr     udiv
+        jmp     dsetup_r
+:       ldx     #0              ; N < 0: |N| / D = q', r'; q = -q' (r' = 0) or -q' - 1, r = D - r'
+        ldy     #4
+        sec
+:       lda     #0
+        sbc     un,x
+        sta     un,x
+        inx
+        dey
+        bne     :-
+        lda     #0
+        sta     un+4
+        jsr     udiv
+        lda     ur
+        ora     ur+1
+        ora     ur+2
+        beq     :+
+        inc     uq              ; q' + 1
+        bne     :+
+        inc     uq+1
+:       sec                     ; uq = -uq
+        lda     #0
+        sbc     uq
+        sta     uq
+        lda     #0
+        sbc     uq+1
+        sta     uq+1
+        lda     ur
+        ora     ur+1
+        ora     ur+2
+        beq     dsetup_r
+        sec                     ; r = D - r'
+        lda     lD
+        sbc     ur
+        sta     ur
+        lda     lD+1
+        sbc     ur+1
+        sta     ur+1
+        lda     lD+2
+        sbc     ur+2
+        sta     ur+2
+dsetup_r:
+        lda     ur
+        sta     lr
+        lda     ur+1
+        sta     lr+1
+        lda     ur+2
+        sta     lr+2
+        rts
+
+; lr += lst; d >= 0: lr >= lD -> lr -= lD, C = 1; d < 0: lr < 0 -> lr += lD, C = 1; else C = 0
+lrstep: clc
+        lda     lr
+        adc     lst
+        sta     lr
+        lda     lr+1
+        adc     lst+1
+        sta     lr+1
+        lda     lr+2
+        adc     lst+2
+        sta     lr+2
+        bit     ldd+1
+        bmi     lrstep_n
+        lda     lr
+        cmp     lD
+        lda     lr+1
+        sbc     lD+1
+        lda     lr+2
+        sbc     lD+2
+        bcc     lrstep_e
+        lda     lr
+        sbc     lD
+        sta     lr
+        lda     lr+1
+        sbc     lD+1
+        sta     lr+1
+        lda     lr+2
+        sbc     lD+2
+        sta     lr+2
+        sec
+lrstep_e:
+        rts
+lrstep_n:
+        lda     lr+2
+        bpl     lrstep_c
+        clc
+        lda     lr
+        adc     lD
+        sta     lr
+        lda     lr+1
+        adc     lD+1
+        sta     lr+1
+        lda     lr+2
+        adc     lD+2
+        sta     lr+2
+        sec
+        rts
+lrstep_c:
+        clc
+        rts
+
+; visibility of column ax (0 ... NC - 1): occluding face idb[x] = fid; otherwise w (lac) >= wbuf[x]. C = 1 visible
+vis:    lda     focc
+        beq     vis_w
+        clc
+        lda     #<idb
+        adc     ax
+        sta     ZP0
+        lda     #>idb
+        adc     ax+1
+        sta     ZP0+1
+        ldy     #0
+        lda     (ZP0),y
+        cmp     fid
+        beq     :+
+        clc
+        rts
+:       sec
+        rts
+vis_w:  clc
+        lda     #<wl
+        adc     ax
+        sta     ZP0
+        lda     #>wl
+        adc     ax+1
+        sta     ZP0+1
+        clc
+        lda     #<wh
+        adc     ax
+        sta     ZP1
+        lda     #>wh
+        adc     ax+1
+        sta     ZP1+1
+        ldy     #0
+        lda     lac+1
+        cmp     (ZP0),y
+        lda     lac+2
+        sbc     (ZP1),y
+        rts
+
+; zxb, zmsk of column ax; zt = byte column (pixel px = ax, double 2 ax)
+pxcol:  lda     ax
+        sta     zt
+        lda     ax+1
+        ldx     d_mode
+        beq     :+
+        asl     zt
+        rol
+:       ldx     zt
+        stx     eplo
+        lsr
+        ror     zt
+        lsr
+        ror     zt
+        lsr
+        ror     zt
+        lda     zt
+        sta     zxb
+        lda     eplo
+        and     #7
+        tax
+        lda     pmh,x
+        ldy     d_mode
+        beq     :+
+        lda     pmd,x
+:       sta     zmsk
+        rts
+
+; pixel (ax, ay) with its row group bit
+plot:   jsr     pxcol
+        ldx     ay
+        lda     rowh,x
+        sta     zpp+1
+        lda     rowl,x
+        clc
+        adc     zxb
+        tay
+        bcc     :+
+        inc     zpp+1
+:       lda     (zpp),y
+        ora     zmsk
+        sta     (zpp),y
+        lda     zxb
+        lsr
+        lsr
+        lsr
+        tay
+        lda     gbit,y
+        cpy     #8
+        bcs     :+
+        ora     rgm_l,x
+        sta     rgm_l,x
+        rts
+:       ora     rgm_h,x
+        sta     rgm_h,x
         rts
