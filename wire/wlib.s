@@ -336,7 +336,9 @@ f_view: lda     geom_ok
         jcs     range
 @an:    jsr     animpose
 @go:    jsr     wv_render
-        jsr     wx_xfer
+.ifndef SIM
+        jsr     wx_xfer         ; sim65 has no VDC
+.endif
         jmp     ok
 
 ; rb_x/y/v/pose for frame k = argx of action an_act (spec 7, animPose in wire.js). Old position an_ox/an_oy/an_ov,

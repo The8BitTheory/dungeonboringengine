@@ -158,6 +158,7 @@ export function bakeDwg(cfg) {
           const t = (cfg.near - p0[1]) / (p1[1] - p0[1]);
           const pc = [p0[0] + t * (p1[0] - p0[0]), cfg.near];
           const e0 = proj(cfg, cam, ...(in0 ? p0 : pc)), e1 = proj(cfg, cam, ...(in1 ? p1 : pc));
+          if (Math.max(e0[0], e1[0]) <= 0 || Math.min(e0[0], e1[0]) >= cfg.nc) continue;   // outside the view
           near.push([i & 255, j & 255, side, 0, ...le16(e0[0]), ...le16(e0[1]), ...le16(e1[0]), ...le16(e1[1])]);
         }
       }
@@ -358,7 +359,7 @@ export function encodeVdc(bm, vw, vh, stride, prev = null) {
     while (lo < vw && !row[lo]) lo++;
     while (hi > lo && !row[hi - 1]) hi--;
     ext.push(lo < hi ? [lo, hi] : null);
-    let a = lo, b = hi;
+    let a = lo < hi ? lo : vw, b = lo < hi ? hi : 0;   // empty new row: only the previous extent
     const pv = prev ? prev[r] : [0, vw];
     if (pv) { a = Math.min(a, pv[0]); b = Math.max(b, pv[1]); }
     if (a >= b) continue;

@@ -1,0 +1,259 @@
+#!/usr/bin/env node
+// sim65 test of the dbew render core (docs/specs/W1-wireframe.md 9): frame buffer of wv_render / VIEW byte-identical
+// with render() of tools/js/core/wire.js over the demo map, plus cycles per render.
+//
+// Usage: node wire/test/sim_view.js [--full] [--no-cycles] [--max] [--phases] [--only hires|double]
+//   default      every 4th walkable cell x 4 directions x all poses (direct, rb_*), VIEW path (SETPOS/MOVE/VIEW k
+//                against animPose) on a few cells; cycles: average over the tested cases
+//   --full       all walkable cells, VIEW path on all walkable cells; with --max per-case maximum over all
+//   --max        per-case cycles (one sim65 run per case; default: the tested subset) -> max and average
+//   --phases     cycle shares: clear + pose, cells + face tests, z setup + division, z loops, edge pass (extra builds
+//                with SIM_NOFACES, SIM_NOEDGES, SIM_NOZ, SIM_NOZL: phases skipped)
+// Builds build/wire/sim/wsim*.prg (cl65, lib with -DSIM: VIEW without transfer).
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, mkdtempSync } from 'node:fs';
+import { tmpdir, cpus } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as W from '../../tools/js/core/wire.js';
+import * as M from '../../tools/js/core/map.js';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, '..', '..');
+const OUT = join(ROOT, 'build', 'wire', 'sim');
+const args = process.argv.slice(2);
+const FULL = args.includes('--full'), NOCYC = args.includes('--no-cycles');
+const MAX = args.includes('--max'), PHASES = args.includes('--phases');
+const ONLY = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
+const DMP_AT = 0x4000, DWG_AT = 0x6000, FB = 0x8000;
+
+const CONFIGS = [
+  { name: 'hires', vp: {} },                                          // 512 x 144 (wire/proto/measure.js)
+  { name: 'double', vp: { viewport: { mode: 'double', width_px: 512 } } },
+];
+
+// ------------------------------------------------------------------ build, run
+function build(name, defs = []) {
+  mkdirSync(OUT, { recursive: true });
+  const prg = join(OUT, `${name}.prg`);
+  const src = [join(HERE, 'sim', 'wsim.c'), join(HERE, 'sim', 'glue.s'), join(ROOT, 'wire', 'wlib.s')];
+  const r = spawnSync('cl65', ['-t', 'sim6502', '-g', '-C', join(HERE, 'sim', 'wsim.cfg'), '-O', '--asm-define', 'SIM',
+    ...defs.flatMap((d) => ['--asm-define', d]), '--asm-include-dir', join(ROOT, 'engine'),
+    '--asm-include-dir', join(ROOT, 'wire'), '-Ln', prg.replace(/\.prg$/, '.lbl'), '-m', prg.replace(/\.prg$/, '.map'),
+    '-o', prg, ...src], { cwd: OUT, stdio: 'inherit' });
+  for (const s of src) { const o = s.replace(/\.[^.]+$/, '.o'); if (existsSync(o)) rmSync(o); }
+  if (r.status !== 0) throw new Error(`cl65 failed (${name})`);
+  return prg;
+}
+
+function labels(prg) {
+  const d = {};
+  for (const line of readFileSync(prg.replace(/\.prg$/, '.lbl'), 'latin1').split('\n')) {
+    const m = /^al ([0-9A-Fa-f]+) \.(\S+)/.exec(line);
+    if (m) d[m[2]] = parseInt(m[1], 16);
+  }
+  return d;
+}
+
+const TMP = mkdtempSync(join(tmpdir(), 'wsim-'));
+process.on('exit', () => rmSync(TMP, { recursive: true, force: true }));
+let tmpN = 0;
+
+class Scene {
+  constructor() { this.parts = [Buffer.from('DWS1')]; }
+  clone() { const s = new Scene(); s.parts = this.parts.slice(); return s; }
+  push(...b) { this.parts.push(Buffer.from(b.flat(2))); return this; }
+  seg(addr, data) { this.push(1, le(addr), le(data.length)); this.parts.push(Buffer.from(data)); return this; }
+  call(f, x = 0, y = 0, p = [0, 0, 0, 0]) { return this.push(2, f, x, y, p.map(le)); }
+  dump(addr, n) { return this.push(3, le(addr), le(n)); }
+  clear(addr, n) { return this.push(4, le(addr), le(n)); }
+  render(t, pos, n = 0) { return this.push(t, pos.x, pos.y, pos.v, pos.pose, t === 5 ? le(n) : []); }
+  encode() { return Buffer.concat([...this.parts, Buffer.from([0])]); }
+}
+const le = (v) => [v & 255, (v >> 8) & 255];
+
+/** sim65 run (async) -> {items, cycles}; items: {t: 'C', f, a, x, y, p} | {t: 'D', addr, data} | {t: 'F', data} */
+function run(prg, scene, fbLen) {
+  const n = tmpN++;
+  const sc = join(TMP, `s${n}`), rs = join(TMP, `r${n}`);
+  writeFileSync(sc, scene.encode());
+  return new Promise((resolve, reject) => {
+    const p = spawn('sim65', ['-c', prg, sc, rs]);
+    let txt = '';
+    const guard = setTimeout(() => p.kill(), 600000);         // guard against hangs only
+    p.stdout.on('data', (d) => { txt += d; });
+    p.stderr.on('data', (d) => { txt += d; });
+    p.on('close', (code) => {
+      clearTimeout(guard);
+      if (code) { reject(new Error(`sim65 exit ${code}: ${txt}`)); return; }
+      const cycles = parseInt(/(\d+) cycles/.exec(txt)[1], 10);
+      const d = readFileSync(rs);
+      rmSync(sc); rmSync(rs);
+      if (d.subarray(0, 4).toString() !== 'DWR1') { reject(new Error('result: magic')); return; }
+      const items = [];
+      let i = 4;
+      while (i < d.length) {
+        const t = String.fromCharCode(d[i]);
+        if (t === 'C') {
+          items.push({ t, f: d[i + 1], a: d[i + 2], x: d[i + 3], y: d[i + 4], p: [0, 1, 2, 3].map((k) => d[i + 5 + 2 * k] | (d[i + 6 + 2 * k] << 8)) });
+          i += 13;
+        } else if (t === 'D') {
+          const nn = d[i + 3] | (d[i + 4] << 8);
+          items.push({ t, addr: d[i + 1] | (d[i + 2] << 8), data: d.subarray(i + 5, i + 5 + nn) });
+          i += 5 + nn;
+        } else if (t === 'F') {
+          items.push({ t, data: d.subarray(i + 1, i + 1 + fbLen) });
+          i += 1 + fbLen;
+        } else { reject(new Error(`result: record ${d[i]} at ${i}`)); return; }
+      }
+      resolve({ items, cycles });
+    });
+  });
+}
+
+/** Runs the jobs (functions returning promises) with limited parallelism. */
+async function pool(jobs, par = Math.max(1, cpus().length)) {
+  const res = new Array(jobs.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(par, jobs.length) }, async () => {
+    while (next < jobs.length) { const k = next++; res[k] = await jobs[k](); }
+  }));
+  return res;
+}
+
+function firstDiff(got, exp, vw) {
+  for (let i = 0; i < exp.length; i++) {
+    if (got[i] !== exp[i]) return `row ${Math.floor(i / vw)} byte ${i % vw}: sim $${got[i].toString(16)} <> ref $${exp[i].toString(16)}`;
+  }
+  return got.length === exp.length ? null : 'length';
+}
+
+// ------------------------------------------------------------------ test
+const m = M.loadsToml(readFileSync(join(ROOT, 'demo', 'demo.toml'), 'utf8'), 'demo.toml');
+const tile = W.mapAccess(m);
+const dmp = M.toDmp(m, DMP_AT).subarray(2);
+const walk = [];
+for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) if (!(tile(x, y).flags & 1)) walk.push([x, y]);
+const cells = FULL ? walk : walk.filter((_, i) => i % 4 === 0);
+const viewCells = FULL ? walk : walk.filter((_, i) => i % 16 === 5);
+
+const prg = build('wsim');
+const lb = labels(prg);
+let fails = 0;
+const summary = [];
+
+for (const C of CONFIGS) {
+  if (ONLY && C.name !== ONLY) continue;
+  const cfg = W.parseWire(C.vp);
+  const dwg = W.bakeDwg(cfg);
+  const d = W.parseDwg(dwg.content);
+  const fbLen = d.vw * d.vh;
+  const setup = new Scene().seg(DMP_AT, dmp).seg(DWG_AT, dwg.content)
+    .call(0).call(1, 0, 0, [DMP_AT, 0, 0, 0]).call(12, 0, 0, [DWG_AT, 0xFFFF, 0, 0]).call(15, 0, 0, [0, 0x4000, 0, 0]);
+  const nSetup = 4;
+  const checkSetup = (items) => {
+    for (let k = 0; k < nSetup; k++) if (items[k].a !== 0) throw new Error(`${C.name}: setup call F=${items[k].f} A=${items[k].a}`);
+  };
+
+  // 1. direct: rb_* + wv_render
+  const cases = [];
+  for (const [x, y] of cells) for (let v = 0; v < 4; v++) for (let pose = 0; pose < d.npose; pose++) cases.push({ x, y, v, pose });
+  const CH = 200;
+  const jobs = [];
+  for (let k = 0; k < cases.length; k += CH) {
+    const part = cases.slice(k, k + CH);
+    jobs.push(async () => {
+      const sc = setup.clone();
+      for (const c of part) sc.render(5, c, fbLen);
+      const r = await run(prg, sc, fbLen);
+      checkSetup(r.items);
+      return part.map((c, n) => [c, r.items[nSetup + n].data]);
+    });
+  }
+  let nok = 0, nbad = 0;
+  for (const res of await pool(jobs)) {
+    for (const [c, got] of res) {
+      const exp = W.render(d, tile, c).bitmap;
+      const e = firstDiff(got, exp, d.vw);
+      if (e) { if (nbad++ < 10) console.log(`FAIL ${C.name} x=${c.x} y=${c.y} v=${c.v} pose=${c.pose}: ${e}`); } else nok++;
+    }
+  }
+  console.log(`${C.name}: direct ${nok}/${cases.length} ok`);
+  fails += nbad;
+
+  // 2. VIEW path: SETPOS, VIEW 0; MOVE act, VIEW 1 ... P3 against animPose
+  const vjobs = viewCells.map(([x, y]) => async () => {
+    const sc = setup.clone();
+    const plan = [];
+    for (let v = 0; v < 4; v++) {
+      for (let act = 0; act < 7; act++) {
+        sc.call(2, v, 0, [y * m.width + x, 0, 0, 0]).call(4, 0, 1).dump(FB, fbLen).clear(FB, fbLen);
+        sc.call(3, act).dump(lb.px, 2).dump(lb.vdir, 1);
+        const nf = W.animFrames(d, act);
+        for (let k = 1; k <= nf; k++) sc.call(4, k, 1).dump(FB, fbLen).clear(FB, fbLen);
+        plan.push({ v, act, nf });
+      }
+    }
+    const r = await run(prg, sc, fbLen);
+    checkSetup(r.items);
+    let i = nSetup, ok = 0, bad = 0;
+    for (const { v, act, nf } of plan) {
+      const chk = (got, pos, what) => {
+        const e = firstDiff(got, W.render(d, tile, pos).bitmap, d.vw);
+        if (e) { if (bad++ < 5) console.log(`FAIL ${C.name} VIEW ${what} cell ${x},${y} v=${v} act=${act}: ${e}`); } else ok++;
+      };
+      const sp = r.items[i++], v0 = r.items[i++], fb0 = r.items[i++];
+      if (sp.a !== 0 || v0.a !== 0) throw new Error(`SETPOS/VIEW A=${sp.a}/${v0.a}`);
+      chk(fb0.data, { x, y, v, pose: 0 }, 'k=0');
+      const mv = r.items[i++], pxy = r.items[i++].data, vd = r.items[i++].data[0];
+      const moved = mv.a === 0 && mv.x === 0;
+      const n = mv.p[3];
+      if (n !== (moved ? nf : 0)) { bad++; console.log(`FAIL ${C.name} MOVE ${act} at ${x},${y},${v}: P3 = ${n}`); }
+      const neu = { x: pxy[0], y: pxy[1], v: vd };
+      for (let k = 1; k <= nf; k++) {
+        const vk = r.items[i++], fbk = r.items[i++];
+        if (k > n) { if (vk.a !== 6) { bad++; console.log(`FAIL VIEW ${k} > P3: A = ${vk.a}`); } continue; }
+        if (vk.a !== 0) { bad++; console.log(`FAIL VIEW ${k}: A = ${vk.a}`); continue; }
+        chk(fbk.data, W.animPose(d, act, { x, y, v }, neu, k), `k=${k}`);
+      }
+    }
+    return [ok, bad];
+  });
+  let vok = 0, vbad = 0;
+  for (const [o, b] of await pool(vjobs)) { vok += o; vbad += b; }
+  console.log(`${C.name}: VIEW path ${vok}/${vok + vbad} frames ok (${viewCells.length} cells x 4 directions x 7 moves)`);
+  fails += vbad;
+
+  // 3. cycles
+  if (!NOCYC) {
+    const avgOf = async (p, list) => {
+      const a = setup.clone(), b = setup.clone();
+      for (const c of list) { a.render(6, c); b.render(7, c); }
+      const [ra, rb] = await Promise.all([run(p, a, fbLen), run(p, b, fbLen)]);
+      return (ra.cycles - rb.cycles) / list.length;
+    };
+    const avg = await avgOf(prg, cases);
+    const turn = await avgOf(prg, cases.filter((c) => c.pose < d.turn));
+    const step = await avgOf(prg, cases.filter((c) => c.pose >= d.turn));
+    let line = `${C.name}: cycles per render avg ${avg.toFixed(0)} (turn poses ${turn.toFixed(0)}, step poses ${step.toFixed(0)}) over ${cases.length} cases`;
+    if (MAX) {
+      const base = (await run(prg, setup.clone().render(7, cases[0]), fbLen)).cycles;
+      const per = await pool(cases.map((c) => async () => (await run(prg, setup.clone().render(6, c), fbLen)).cycles - base));
+      let mx = 0, mi = 0;
+      per.forEach((v, k) => { if (v > mx) { mx = v; mi = k; } });
+      const c = cases[mi];
+      line += `; max ${mx} at x=${c.x} y=${c.y} v=${c.v} pose=${c.pose} (per-case avg ${(per.reduce((s, v) => s + v, 0) / per.length).toFixed(0)})`;
+    }
+    console.log(line);
+    summary.push(line);
+    if (PHASES) {
+      const [e, zs, f, c] = await Promise.all([['noedge', ['SIM_NOEDGES']], ['nozl', ['SIM_NOEDGES', 'SIM_NOZL']],
+        ['noz', ['SIM_NOEDGES', 'SIM_NOZ']], ['noface', ['SIM_NOFACES', 'SIM_NOEDGES']]]
+        .map(([n, defs]) => avgOf(build(`wsim_${n}`, defs), cases)));
+      console.log(`${C.name}: phases: clear + pose ${c.toFixed(0)}, cells + face tests ${(f - c).toFixed(0)},`
+        + ` z setup + division ${(zs - f).toFixed(0)}, z loops ${(e - zs).toFixed(0)}, edge pass ${(avg - e).toFixed(0)}`);
+    }
+  }
+}
+console.log(fails ? `FAILED: ${fails}` : 'all ok');
+process.exit(fails ? 1 : 0);

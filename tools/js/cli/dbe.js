@@ -16,6 +16,7 @@ import { geomCli } from './geom.js';
 import { texCli } from './tex.js';
 import { sprCli } from './spr.js';
 import { bakeCli } from './bake.js';
+import { wireCli } from './wire.js';
 import { crawlconvCli, crawlmapCli, crawl01Cli, wallconvCli, crawlspritesCli } from './crawl.js';
 
 class Usage extends Error {}
@@ -102,7 +103,7 @@ function cmdVrl(argv, io) {
   }
 }
 
-const TOOLS = { vrl: cmdVrl, map: mapCli, view: viewCli, geom: geomCli, tex: texCli, spr: sprCli, bake: bakeCli,
+const TOOLS = { vrl: cmdVrl, map: mapCli, view: viewCli, geom: geomCli, tex: texCli, spr: sprCli, bake: bakeCli, wire: wireCli,
   crawlconv: crawlconvCli, crawlmap: crawlmapCli, crawl01: crawl01Cli, wallconv: wallconvCli, crawlsprites: crawlspritesCli };
 
 /** Run the CLI in-process: returns the exit code; io.out/io.err receive lines (default console). */

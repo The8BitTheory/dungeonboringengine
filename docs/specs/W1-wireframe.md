@@ -162,3 +162,52 @@ written.
 
 W1a skeleton (lib, build, map include) · W1b render core (asm, sim65 parity) · W1c transfer and pages (VICE) ·
 W1d animation and BASIC demo · W2 non-occluding faces and doors · W3 monochrome sprites and items.
+
+## Result W1b (render core, 2026-11-28)
+
+`wv_render` in `wire/render.s` (variables `wire/wbss_r.s`), 3 483 bytes of code ($B8CC–$C666), no new WTAB tables,
+about 80 bytes of variables. Zero page: ZPB ($63–$72) and ZP1 ($FC/$FD); ZP0 is not used. Self-modifying code:
+table operands of the column loops are patched per segment of at most 256 columns.
+
+Test `node wire/test/sim_view.js` (lib with `-DSIM`, `VIEW` without the transfer). It compares the frame buffer with
+`render()`, both with direct calls (rb_* + `wv_render`) and through `SETPOS`/`MOVE`/`VIEW k` against `animPose`.
+Two configurations: hires 512 × 144 and double 512 px (NC 256). Default (≈ 3 s): every 4th walkable cell, 1 280
+direct frames + 916 `VIEW` frames per configuration. `--full` (≈ 20 s, with `--max` ≈ 1 min): 5 040 direct +
+14 376 `VIEW` frames per configuration, all byte-identical. `--phases` splits the cycles with the switches
+`SIM_NOFACES`/`SIM_NOEDGES`/`SIM_NOZ`/`SIM_NOZL`.
+
+Cycles per render in sim65 (all 5 040 cases of the demo map; avg = run with renders minus run without, max = one
+sim65 run per case). Base: commit b5de06f plus the W1b working tree.
+
+| Step | hires avg | double avg | Forecast | Actual (hires) |
+|---|---|---|---|---|
+| 0 straightforward implementation | 293 487 (max 534 012) | 182 661 (max 358 580) | – | – |
+| 1 edge pass: same plane with the same top/bottom skips the run code | 272 367 | 172 850 | −35 000 | −21 120 |
+| 2 top/bottom pixels collected per byte column | 263 703 | 172 934 | −16 000 | −8 664 (double ±0) |
+| 3 edge-pass state in free zero page, collection inlined | 249 105 | 165 630 | −10 000 | −14 598 |
+| 4 own z loop for dW = 0 (constant w, compare with immediates) | 226 751 | 154 499 | −20 000 | −22 354 |
+| 5 edge pass as a run scanner: columns with the same (id, top, bottom) cost ≈ 45 cycles, each run is drawn as horizontal byte spans, pair actions only at run ends (replaces 1–3) | 186 116 | 136 982 | −35 000 | −40 635 |
+| 6 division for D < 256 (95 % of the divisions): 16 steps with the remainder in C:A | 178 332 | 128 910 | −8 000 | −7 784 |
+| 7 sloped z loop: A holds acc bits 16–23 at the loop head (no reload) | **175 684 (max 412 463)** | **127 617 (max 299 593)** | −2 700 | −2 648 |
+
+Final split (hires / double): clear + pose 11 818 / 6 566, cells + face tests 29 177 / 29 242, z setup + division
+17 774 / 17 959, z loops 66 766 / 36 884, edge pass 50 148 / 36 966. Turn poses take longer than step poses
+(hires 201 588 vs 158 414). At 2 MHz the average render takes ≈ 88 ms (hires) / 64 ms (double); the maximum
+(x = 10, y = 9, v = 1, 45° turn pose) takes ≈ 206 ms / 150 ms.
+
+Model statistics per frame (hires, `wire.js`): 88 cells, 29 relevant, 53 face tests, 30 faces drawn,
+1 723 z columns (819 with dW = 0, only 496 written), 463 columns with a plane, 459 same-plane pairs (435 with the
+same top and bottom), 21 divisions (20 with D < 256), 2.7 near-table lookups.
+
+Rejected or not attempted (estimates, no prototype):
+- Skipping occluded z blocks (minimum of wh per 8 columns, a face skips a block if its maximum w lies below it):
+  ≈ 600 hidden sloped columns per frame would save ≈ 20 000, but keeping the block minima up to date
+  (≈ 9 000) and the per-block tests (≈ 4 000) eat most of it; net ≈ −7 000 (4 %) for considerable complexity.
+- Clearing W/id in the edge pass instead of `rclear`: three extra stores per column (≈ 8 700) against ≈ 8 000 for
+  the clear loop, no gain. Not clearing `wl` is wrong for W < 256 (possible with near = 0.05 and depth 12).
+- A 16-bit DDA instead of the 24-bit accumulator: not bit-exact with `zpass()`. Keeping the low acc byte in X
+  is already done; moving acc bits 8–15 into X saves nothing (no `stx abs,y`).
+- Fewer `SITE` patches per z segment (shared bases): ≈ 1 000 (0.5 %).
+- Changing the face order: not allowed (equal w keeps the first face, so the order changes idb).
+
+Changes outside render.s: `wire/wlib.s` only skips `jsr wx_xfer` under `SIM`. `wire.js` needed no fix.
