@@ -1,4 +1,9 @@
 ; variables of render.s (segment WBSS)
+        .export rgm_l, rgm_h
+rgm_l:  .res MAXVH              ; per frame buffer row: bit g = bytes 8 g ... 8 g + 7 may be nonzero (groups 0-7 /
+rgm_h:  .res MAXVH              ; 8-15); render sets them, the transfer clears them (zero when wv_render starts)
+gm_l:   .res 1                  ; group mask of the current horizontal span
+gm_h:   .res 1
 ph:     .res 16                 ; pose header: amin amax bmin bmax jn jf il ir nnear na oc(2) on(2) 0(2)
 zcr:    .res 2                  ; corner pointer of the row start (i = amin, j)
 nrt:    .res 2                  ; near table

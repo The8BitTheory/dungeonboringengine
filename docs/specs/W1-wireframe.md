@@ -50,8 +50,8 @@ width_px   = 512       # 640-pixel scale; multiple of 8 (hires) or 16 (double)
 height     = 144       # lines
 origin     = 0         # byte offset of the top left corner in a page
 stride     = 80        # bytes per VDC line
-fov        = 70        # horizontal field of view in degrees
-wall_height = 0.85     # wall height in cell widths
+fov        = 100       # horizontal field of view in degrees (decision 2026-11-28: C)
+wall_height = 0.75     # wall height in cell widths
 eye        = 0.5       # eye height as fraction of the wall height
 horizon    = 72        # line of the horizon (default height / 2)
 pixel_aspect = 0.4167  # width / height of a column (hires 0.4167, double 0.8333)
@@ -252,6 +252,32 @@ $D000).
 Changes outside render.s: `wire/wlib.s` only skips `jsr wx_xfer` under `SIM`. `wire.js` needed no fix; the
 inner-face rule came from the main agent.
 
+### W1b-3: row group masks for the transfer (2026-11-28, on top of 7c205ab)
+
+Interface: `rgm_l`/`rgm_h` (`wbss_r.s`, WBSS, exported, MAXVH bytes each). Bit g of row r (groups 0–7 in `rgm_l`, 8–15
+in `rgm_h`) = frame buffer bytes 8 g … 8 g + 7 of row r may be nonzero. They are zero when `wv_render` starts, the
+transfer clears them per row. `w_geomset` clears them and now rejects VW > 128 (E_FORMAT). The render sets them where
+it writes the frame buffer (there are only two places):
+- horizontal byte spans (`erun`/`hspan`): group mask of the bytes rb0 … last byte from four 16-entry tables (groups ≥ g,
+  groups ≤ g), computed once per run end, then ORed into the row by each of the two spans (top, bottom);
+- vertical runs (`vrun`): one group bit per run, ORed per row inside the pixel loop (row index in X, array `rgm_l`/`rgm_h`
+  selected by a patched operand).
+
+Test (`sim_view.js`): after every frame (direct and `VIEW` path) the harness checks that every nonzero 8-byte group has
+its bit set and that no bit lies beyond VW, then clears the frame buffer and the masks. Result over all 5 040 + 14 376
+frames per configuration: 0 missing bits, 0 bits beyond VW. The masks are exact: 168.9 set groups per frame, the same
+number as truly nonzero groups (100 %), hires; double 168.0 / 168.0. They are exact because every set bit belongs to a
+byte that receives at least one pixel.
+
+Cycles (sim65, all 5 040 cases; the `wire.js` defaults changed meanwhile to fov 100, wall height 0.75, so the base is
+re-measured with the build switch `SIM_NOMASK`):
+
+| Step | hires avg (max) | double avg (max) | Forecast | Actual (hires) |
+|---|---|---|---|---|
+| base without masks (`--defs SIM_NOMASK`), new defaults | 136 285 | 107 833 | – | – |
+| 13 masks, separate row loop in `vrun` | 142 592 (257 637) | 114 121 (224 314) | +3 700 | +6 307 |
+| 14 mask update merged into the `vrun` pixel loop | **142 169 (257 195)** | **113 707 (223 872)** | −1 000 | −423 (mask cost now +5 884 = 4.3 %; without masks the merged loop costs +447 because of `inx/cpx` instead of `dex/bne`) |
+
 ## Result W1c (transfer and page flip, 2026-11-28)
 
 Files: `wire/xfer.s` (`wx_xfer`), `wire/wbss_x.s`, test `wire/test/vice_wire.js` with helper `wire/test/zt.s` (bank 0 `$1300`:
@@ -324,3 +350,63 @@ VICE also with page 1 = `$4080`, i.e. different low bytes).
    that wait already.
 
 Code size of xfer.s now 739 bytes (was 636).
+
+### W1c round 3: scan from the row group masks (2026-11-28)
+
+`wx_xfer` no longer scans the frame buffer for nlo/nhi: per row it reads `rgm_l`/`rgm_h` (render core, bit g = bytes
+8g ... 8g+7 may be nonzero), clears both bytes, takes the first and last set group and refines inside them byte by byte
+(a superset mask is fine; if no nonzero byte is found between the first set group and the last byte the row counts as
+empty). Zero mask = empty row, no frame buffer read. `-DNOMASK` keeps the previous group scan (for comparison). Size 752
+bytes (with the old scan source excluded). The mask after the transfer is zero (checked per VIEW in VICE).
+
+Test (`vice_wire.js --mask exact|super|full|mixed`): preload computes the masks and BLOADs them into `rgm_l`/`rgm_h` with the
+frame (exact; superset with 30 % random extra groups; all groups set); a control run with all-zero masks fails as it must.
+VICE preload 2 variants × 20 frames for each kind, with and without the access counter: all equal. Z64K preload hires, 10
+frames, exact masks: all equal.
+
+Time per VIEW, same frames, same render (NOMASK → masks): VICE transfer only (12 rendered frames) 98.8 → 70.9 ms (-28 %);
+Z64K transfer only (10 frames) 100.8 → 74.3 ms (-26 %); VDC accesses are 14.6 ms of it (15 µs each).
+Full tour: with the render state at the time of the test (render.s being changed in parallel) the VRAM of the tour did not
+match the model even with the old scan (frame 0: 269 bytes), so the tour was **not** validated with masks; VICE timing only
+as an indication: 172.7 → 146.2 ms.
+
+**Rejected: skipping zero groups inside [nlo, nhi) with the masks** (`-DZSKIP`, kept in `xfer.s` as an option, off by default).
+At every group boundary of a zero run the next set group is found from the row mask (table `zge`, 16-bit lowest-bit search)
+and the zero groups in between are not read. Correct (VICE preload, mixed masks, 3 variants × 20 frames), but slower:
+VICE 12 rendered frames, hires, exact masks, same render: 68.7 ms without, 71.1 ms with (+3.4 %); Z64K 10 frames: 70.0 vs
+72.3 ms (+3.3 %); `-DNOMASK` (group scan) 94.7 / 97.4 ms. Reason: the boundary test costs 7 cycles per byte before each
+boundary plus ≈ 60 cycles per skipped run, and the zero runs inside a row are short (the wireframe is dense), so the plain
+10 cycles per byte loop wins. Test DWGs of `vice_wire.js` are built without `[styles]` (the `hires` variant no longer reads
+`demo/wire/view.toml`).
+
+## W2 – Outlines and patterns per wall style (model, 2026-11-28)
+
+Decision (user, 2026-11-28): non-occluding faces get their outline **and** a pattern per wall style; occluding faces
+may also carry a pattern (e.g. a door on a wall). Default geometry C (fov 100°, wall height 0.75).
+
+`view.toml`: `[styles.<n>] lines = [["v", u, v0, v1], ["h", v, u0, u1], ...]` for wall style n = 1 … 31; u runs
+across the face from its screen-left end, v up from the floor, both 0 … 1; at most 32 lines per style.
+Without any `[styles]` section the DWG has no style table and `VIEW` behaves exactly as W1 (only occluding faces).
+
+DWG: header 26–27 = offset of the style table (0 = none), 28–29 = horizon · 256 (signed word, `hz256`).
+Style table: NSTY, 0, c_top (word), c_bot (word), then NSTY words (offset of the pattern of style 1 … NSTY relative
+to the table, 0 = none). Pattern: n, then n entries of 6 bytes: `0, u, c_a, c_b` (vertical line at u from height
+class c_a to c_b) or `1, u0, u1, c, 0` (horizontal line at height class c from u0 to u1). u as 0 … 255.
+Height class c = round(G · 2^20 · (eye − v)), G = fy · wall_height / K; row y(W, c) = (hz256 + floor(W · c / 4096)) >> 8.
+
+Algorithm (normative: `decorate`, `line`, `faceW`, `colOf`, `rowOf` in `wire.js`), after the edge pass:
+- Faces collected in the face loop (same cull, near-table and inner-face rules): every non-occluding face (tile
+  without OCCLUDING, wall style ≠ 0) and every occluding face whose style has a pattern; in face-loop order.
+- Visibility per column: occluding face `idb[x] = plane id`; non-occluding face `faceW(x) >= wbuf[x]` with
+  faceW(x) = (W0 · 256 + (x − sx0) · dW) >> 8 (dW as in the depth pass; any x).
+- Non-occluding faces: outline = horizontal lines c_top and c_bot from column sx0 to sx1 − 1 and vertical lines at
+  sx0 and sx1 − 1 from c_top to c_bot. Then the pattern lines of the style.
+- Column of u: colOf = min(sx0 + floor((sx1 − sx0) · u · W0 / ((255 − u) · W1 + u · W0)), sx1 − 1).
+- Vertical line at column x: rows y(faceW(x), c_a) … y(faceW(x), c_b). Horizontal line: from (xa, y(faceW(xa), c))
+  to (xb, y(faceW(xb), c)).
+- `line`: along the longer axis (x if |dx| ≥ |dy|), other coordinate f(t) = a + floor((2 (t − t0)(b − a) + n) / 2n);
+  only pixels inside the viewport whose column passes the visibility test.
+
+Model numbers (demo map, demo view.toml with styles 2 grating, 3 window, 4 arch): turn poses ≈ 1 345 VDC accesses
+(max 3 730), step poses ≈ 1 185; pixels ≈ 1 340 per frame (W1: ≈ 790). DWG 7 687 bytes (fov 100° needs wider pose
+rectangles; the $6000–$7FFF slot is almost full at depth 6).

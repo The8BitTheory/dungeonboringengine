@@ -8,7 +8,8 @@
      2 f x y p0(2) .. p3(2)     lib call (A = f, X, Y; parameter block P0-P3) -> 'C' f a x y p0..p3
      3 addr(2) len(2)           read out -> 'D' addr len data
      4 addr(2) len(2)           clear memory
-     5 x y v pose len(2)        rb_x/y/v/pose, wv_render -> 'F' + len bytes of the frame buffer; then cleared
+     5 x y v pose len(2) vh     rb_x/y/v/pose, wv_render -> 'F' + len bytes of the frame buffer + vh bytes rgm_l +
+                                vh bytes rgm_h (row group masks); then frame buffer and masks are cleared
      6 x y v pose               as 5 without output and without clearing (cycle measurement)
      7 x y v pose               as 6 without wv_render (overhead of 6)
      8 addr(2)                  jsr addr (debugging of single routines)
@@ -17,7 +18,7 @@
 #include <string.h>
 
 extern unsigned char wsim_f, wsim_a, wsim_x, wsim_y;
-extern unsigned char rb_x, rb_y, rb_v, rb_pose;
+extern unsigned char rb_x, rb_y, rb_v, rb_pose, rgm_l[], rgm_h[];
 void wsim_call(void);
 void wsim_render(void);
 
@@ -79,9 +80,14 @@ int main(int argc, char **argv)
             if (t != 7) wsim_render();
             if (t == 5) {
                 n = rd16();
+                f = fgetc(in);
                 fputc('F', out);
                 fwrite(FB, 1, n, out);
+                fwrite(rgm_l, 1, f, out);
+                fwrite(rgm_h, 1, f, out);
                 memset(FB, 0, n);
+                memset(rgm_l, 0, f);
+                memset(rgm_h, 0, f);
             }
             break;
         case 8:

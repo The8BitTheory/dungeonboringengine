@@ -172,6 +172,8 @@ w_geomset:
         iny
         lda     (ZP0),y
         jeq     e_format
+        cmp     #129            ; VW <= 128: 16 row groups of 8 bytes (rgm_l/rgm_h)
+        jcs     e_format
         sta     d_vw
         iny
         lda     (ZP0),y
@@ -292,6 +294,12 @@ w_geomset:
         lda     #0
         sta     ext_ok
         sta     an_n
+        ldx     #MAXVH-1        ; row group masks = 0 (invariant like the frame buffer)
+:       sta     rgm_l,x
+        sta     rgm_h,x
+        dex
+        cpx     #$FF
+        bne     :-
         lda     #1
         sta     geom_ok
         jmp     ok

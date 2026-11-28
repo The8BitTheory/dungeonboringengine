@@ -42,6 +42,7 @@ const EMU = opt('emu', 'vice');
 const VARIANTS = opt('variant', 'hires,double,small').split(',');
 const NFRAMES = parseInt(opt('frames', EMU === 'z64k' ? '10' : '18'), 10);
 const PLAIN = args.includes('--plain');          // VICE with the normal lib (no access counter)
+const MASK = opt('mask', 'mixed');                // preload: group masks exact | super | full | mixed
 const TMO = parseInt(opt('timeout', EMU === 'z64k' ? '900' : '300'), 10);
 
 const hex = (v, n = 4) => v.toString(16).padStart(n, '0');
@@ -73,7 +74,7 @@ function labels(path) {
 
 // ------------------------------------------------------------------ data: map, DWG, frames
 const VIEWS = {
-  hires: () => W.parseWire(readFileSync(join(ROOT, 'demo', 'wire', 'view.toml'), 'utf8')),
+  hires: () => W.parseWire({ viewport: { mode: 'hires', width_px: 512, height: 144, origin: 1608, stride: 80, depth: 6 } }),   // no [styles] (W2) in the test DWGs
   double: () => W.parseWire({ viewport: { mode: 'double', width_px: 512, height: 144, origin: 1608, stride: 80, depth: 6 } }),
   small: () => W.parseWire({ viewport: { mode: 'hires', width_px: 320, height: 100, origin: 4020, stride: 80, depth: 5 } }),
 };
@@ -105,6 +106,23 @@ function synth(kind, vw, vh, rnd) {
       }
   }
   return bm;
+}
+
+/** Group masks of the render core (rgm_l / rgm_h): bit g = bytes 8g ... 8g+7 may be nonzero. kind: exact, super (random extra
+ *  groups), full (all groups of the row). */
+function masks(bm, vw, vh, kind, rnd) {
+  const ng = Math.ceil(vw / 8), lo = new Uint8Array(200), hi = new Uint8Array(200);
+  for (let r = 0; r < vh; r++) {
+    let m = 0;
+    for (let g = 0; g < ng; g++) {
+      let nz = false;
+      for (let x = 8 * g; x < Math.min(vw, 8 * g + 8); x++) if (bm[r * vw + x]) nz = true;
+      if (kind === 'none') nz = false;
+      if (nz || kind === 'full' || (kind === 'super' && rnd() < 0.3)) m |= 1 << g;
+    }
+    lo[r] = m & 255; hi[r] = m >> 8;
+  }
+  return [lo, hi];
 }
 
 /** Model: both pages, page extents, display start (docs/specs/W1-wireframe.md 6). */
@@ -205,7 +223,8 @@ function plan(variant) {
     for (let i = 0; i < NFRAMES; i++) {
       const [kind, fl] = seq[i % seq.length].split(':');
       const bm = kind === 'r' ? rframe() : kind.startsWith('tour') ? tour(d, tile, map, 22).filter((e) => e.bm)[parseInt(kind.slice(4), 10)].bm : synth(kind, d.vw, d.vh, rnd);
-      addView([3, n++, fl ? parseInt(fl, 10) : 0, bm], bm, fl ? parseInt(fl, 10) : 0);
+      const mk = MASK === 'mixed' ? ['exact', 'super', 'full'][n % 3] : MASK;
+      addView([3, n++, fl ? parseInt(fl, 10) : 0, bm, masks(bm, d.vw, d.vh, mk, rnd)], bm, fl ? parseInt(fl, 10) : 0);
     }
   } else {                                              // full: tour with all intermediate frames
     recs.push([0, map.start, map.direction, null]);
@@ -235,7 +254,7 @@ function basic(pl, z64k, wvRender) {
   add('100 read t,a,b,c0,c1,c2,c3,ra,rb:if t<0 then 8000');
   add('110 if t=0 then poke 3072,a-256*int(a/256):poke 3073,int(a/256):sys 3331,2,b,0:goto 100');
   add('120 if t=1 then sys 3331,3,a,0:goto 100');
-  add('130 k=a:if t=3 then k=0:f$="f"+mid$(str$(a),2):bload(f$),b1,u8:if ds<>0 then r=61:goto 8995');
+  add('130 k=a:if t=3 then k=0:f$="f"+mid$(str$(a),2):bload(f$),b1,u8:bload("l"+mid$(str$(a),2)),b1,u8:bload("h"+mid$(str$(a),2)),b1,u8:if ds<>0 then r=61:goto 8995');
   add('140 poke 2832,4:poke 2833,k:poke 2834,b:sys 3148:sys 4870:sys 3149');
   if (z64k) add('150 gosub 3000');
   add('160 goto 100');
@@ -265,7 +284,7 @@ function basic(pl, z64k, wvRender) {
 }
 
 // ------------------------------------------------------------------ disk
-function makeDisk(pl, variant, d64, xc) {
+function makeDisk(pl, variant, d64, xc, lbl) {
   const b = join(ROOT, 'build', 'wire');
   const dir = join(OUT, variant);
   mkdirSync(dir, { recursive: true });
@@ -274,12 +293,18 @@ function makeDisk(pl, variant, d64, xc) {
   writeFileSync(join(dir, 'dwg'), pl.dwg.bytes);
   files.push(['dmp', join(dir, 'dmp')], ['dwg', join(dir, 'dwg')]);
   if (MODE === 'preload') {
-    pl.recs.forEach(([t, a, , bm]) => {
+    pl.recs.forEach(([t, a, , bm, masks_]) => {
       if (t !== 3) return;
       const f = new Uint8Array(2 + bm.length);
       f[0] = 0; f[1] = 0x80; f.set(bm, 2);
       writeFileSync(join(dir, `f${a}`), f);
       files.push([`f${a}`, join(dir, `f${a}`)]);
+      [['l', lbl.rgm_l], ['h', lbl.rgm_h]].forEach(([c, ad], i) => {
+        const m = new Uint8Array(202);
+        m[0] = ad & 255; m[1] = ad >> 8; m.set(masks_[i], 2);
+        writeFileSync(join(dir, `${c}${a}`), m);
+        files.push([`${c}${a}`, join(dir, `${c}${a}`)]);
+      });
     });
   }
   const cmd = ['-format', 'wire,01', d64.endsWith('.d81') ? 'd81' : 'd64', d64];
@@ -347,6 +372,7 @@ async function runVice(pl, d64, boot, lbl, port, dir) {
         cur.lo = await m.mem(lbl.ext_lo, 400);
         cur.hi = await m.mem(lbl.ext_hi, 400);
         cur.vars = await m.mem(lbl.pg_show, 1);
+        cur.rgm = [...await m.mem(lbl.rgm_l, 200), ...await m.mem(lbl.rgm_h, 200)];
         cur.ok = (await m.mem(lbl.ext_ok, 1))[0];
         cur.acc = PLAIN ? [0, 0] : await m.mem(lbl.xc_acc, 2);
         await m.cmd('bank vdc');
@@ -379,6 +405,7 @@ function compareVice(pl, res) {
     if (s.tab[5] !== e.r12 || s.tab[6] !== e.r13) msg.push(`R12/R13 ${hex(s.tab[5], 2)}/${hex(s.tab[6], 2)} <> ${hex(e.r12, 2)}/${hex(e.r13, 2)}`);
     if (s.vars[0] !== e.show) msg.push(`pg_show ${s.vars[0]} <> ${e.show}`);
     if (s.ok !== e.ok) msg.push(`ext_ok ${s.ok} <> ${e.ok}`);
+    if (s.rgm.some((x) => x)) msg.push('group masks not cleared');
     if (s.fb.some((x) => x)) msg.push(`frame buffer not cleared (${s.fb.filter((x) => x).length} bytes)`);
     const acc = s.acc[0] | (s.acc[1] << 8);
     if (!PLAIN && acc !== e.acc) msg.push(`accesses ${acc} <> model ${e.acc}`);
@@ -486,7 +513,7 @@ async function main() {
     writeFileSync(bas, basic(pl, z, (z || PLAIN ? lbl0 : lbl).wv_render));
     vs.tok(bas, boot);
     const d64 = join(dir, z ? 'test.d64' : 'test.d81');
-    makeDisk(pl, variant, d64, !z && !PLAIN);
+    makeDisk(pl, variant, d64, !z && !PLAIN, (z || PLAIN) ? lbl0 : lbl);
     const nv = pl.views.length;
     const accs = pl.views.map((v) => v.exp.acc);
     const mean = accs.reduce((a, b) => a + b, 0) / nv;

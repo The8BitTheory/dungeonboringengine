@@ -5,7 +5,8 @@ width_px = 512
 height   = 144
 origin   = 1608          # line 20, byte 8: 20 * 80 + 8
 stride   = 80
-fov      = 70
+fov      = 100
+wall_height = 0.75
 depth    = 6
 
 [anim]
@@ -16,3 +17,15 @@ step_steps = 4
 name = "wire"
 dir  = "../../build/demo/wire"
 load = 0x6000
+
+# W2: lines per wall style (demo walls.toml: 1 brick, 2 grating, 3 window, 4 arch); u across, v up, 0 ... 1.
+# Non-occluding faces (window, grating, arch) also get their outline.
+[styles.2]
+lines = [["v", 0.2, 0, 1], ["v", 0.4, 0, 1], ["v", 0.6, 0, 1], ["v", 0.8, 0, 1]]
+
+[styles.3]
+lines = [["v", 0.2, 0.3, 0.85], ["v", 0.8, 0.3, 0.85], ["h", 0.3, 0.2, 0.8], ["h", 0.85, 0.2, 0.8],
+         ["v", 0.5, 0.3, 0.85], ["h", 0.575, 0.2, 0.8]]
+
+[styles.4]
+lines = [["v", 0.2, 0, 0.8], ["v", 0.8, 0, 0.8], ["h", 0.8, 0.2, 0.8]]

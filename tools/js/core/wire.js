@@ -46,8 +46,8 @@ export function parseWire(text) {
     nc: mode === MODE_HIRES ? widthPx : widthPx / 2,
     stride: num(vp, 'stride', 80, 1, 255),
     origin: num(vp, 'origin', 0, 0, 65535),
-    fov: num(vp, 'fov', 70, 30, 110),
-    wallHeight: num(vp, 'wall_height', 0.85, 0.2, 2),
+    fov: num(vp, 'fov', 100, 30, 120),
+    wallHeight: num(vp, 'wall_height', 0.75, 0.2, 2),
     eye: num(vp, 'eye', 0.5, 0.05, 0.95),
     horizon: num(vp, 'horizon', height / 2, 0, height),
     aspect: num(vp, 'pixel_aspect', mode === MODE_HIRES ? 0.4167 : 0.8333, 0.1, 4),
@@ -58,9 +58,30 @@ export function parseWire(text) {
     name: out.name || 'wire',
     dir: out.dir || '.',
     load: out.load === undefined ? 0x6000 : out.load,
+    styles: d.styles === undefined ? null : parseStyles(d.styles),
   };
   if (cfg.vw > cfg.stride) throw new WireError(`width ${cfg.vw} bytes > stride ${cfg.stride}`);
   return cfg;
+}
+
+/**
+ * [styles.<n>] lines = [["v", u, v0, v1], ["h", v, u0, u1], ...] (u across the face from the screen-left end, v up from
+ * the floor, both 0 ... 1) -> Map n -> lines. Style numbers 1 ... 31 (wall style of the map, as in the DTS of DBE).
+ */
+export function parseStyles(st) {
+  const m = new globalThis.Map();
+  for (const [k, v] of Object.entries(st)) {
+    const n = Number(k);
+    if (!Number.isInteger(n) || n < 1 || n > 31) throw new WireError(`styles.${k}: style number 1 ... 31`);
+    const lines = (v.lines || []).map((l, i) => {
+      const ok = Array.isArray(l) && l.length === 4 && (l[0] === 'v' || l[0] === 'h') && l.slice(1).every((x) => typeof x === 'number' && x >= 0 && x <= 1);
+      if (!ok) throw new WireError(`styles.${k}.lines[${i}]: ["v", u, v0, v1] or ["h", v, u0, u1] with values 0 ... 1`);
+      return l;
+    });
+    if (lines.length > 32) throw new WireError(`styles.${k}: at most 32 lines`);
+    m.set(n, lines);
+  }
+  return m;
 }
 
 /** The poses in DWG order: turn k = 0 .. T-1 (k = 0 cardinal), forward f = 1 .. S-1, strafe right f = 1 .. S-1. */
@@ -178,9 +199,38 @@ export function bakeDwg(cfg) {
   const npose = poses.length;
   const oYT = HDR, oYB = HDR + 512, oDir = HDR + 1024, oPose0 = oDir + 2 * npose;
   let total = oPose0 + blocks.reduce((s, b) => s + b.length, 0);
+  let sty = null, oSty = 0;
+  const hz256 = Math.round(cfg.horizon * 256);
+  if (cfg.styles) {
+    const g = cam.fy * cfg.wallHeight / cam.k * 1048576;               // y = horizon + G (eye - v) W, G scaled 2^20
+    const cv = (v) => Math.round(g * (cfg.eye - v));
+    const nsty = Math.max(0, ...cfg.styles.keys());
+    const head = [nsty, 0, ...le16(cv(1)), ...le16(cv(0))];
+    const pats = [];
+    let po = head.length + 2 * nsty;
+    const offs = [];
+    for (let n = 1; n <= nsty; n++) {
+      const lines = cfg.styles.get(n);
+      if (!lines || !lines.length) { offs.push(0, 0); continue; }
+      const b = [lines.length];
+      for (const [t, a, b0, b1] of lines) {
+        const u8 = (x) => Math.round(x * 255);
+        if (t === 'v') b.push(0, u8(a), ...le16(cv(b1)), ...le16(cv(b0)));       // top first
+        else b.push(1, u8(Math.min(b0, b1)), u8(Math.max(b0, b1)), ...le16(cv(a)), 0);
+      }
+      offs.push(...le16(po));
+      pats.push(...b);
+      po += b.length;
+    }
+    sty = Uint8Array.from([...head, ...offs, ...pats]);
+    oSty = total;
+    total += sty.length;
+  }
   const c = new Uint8Array(total);
   c.set([0x44, 0x57, 1, cfg.mode, cfg.vw, cfg.height, ...le16(cfg.nc), ...le16(cfg.stride), ...le16(cfg.origin),
-    cfg.turn, cfg.steps, npose, 0, ...le16(oYT), ...le16(oYB), ...le16(oDir), ...le16(total), ...le16(cam.k)]);
+    cfg.turn, cfg.steps, npose, 0, ...le16(oYT), ...le16(oYB), ...le16(oDir), ...le16(total), ...le16(cam.k),
+    ...le16(oSty), ...le16(hz256 & 0xFFFF)]);
+  if (sty) c.set(sty, oSty);
   c.set(yt, oYT);
   c.set(yb, oYB);
   let o = oPose0;
@@ -215,6 +265,23 @@ export function parseDwg(c) {
     npose: c[14], k: u16(24),
   };
   d.yt = c.subarray(u16(16), u16(16) + 512);
+  d.hz256 = s16(c[28], c[29]);
+  d.styles = null;
+  if (u16(26)) {
+    const o = u16(26), n = c[o];
+    d.styles = { ctop: s16(c[o + 2], c[o + 3]), cbot: s16(c[o + 4], c[o + 5]), pat: [null] };
+    for (let k = 1; k <= n; k++) {
+      const po = u16(o + 6 + 2 * (k - 1));
+      const lines = [];
+      if (po) {
+        for (let l = 0, q = o + po + 1; l < c[o + po]; l++, q += 6) {
+          lines.push(c[q] === 0 ? { t: 'v', u: c[q + 1], ca: s16(c[q + 2], c[q + 3]), cb: s16(c[q + 4], c[q + 5]) }
+            : { t: 'h', u0: c[q + 1], u1: c[q + 2], c: s16(c[q + 3], c[q + 4]) });
+        }
+      }
+      d.styles.pat.push(lines);
+    }
+  }
   d.yb = c.subarray(u16(18), u16(18) + 512);
   d.poses = [];
   for (let n = 0; n < d.npose; n++) {
@@ -269,11 +336,13 @@ export function render(d, tile, pos) {
   const st = { faces: 0, cols: 0, pix: 0 };
   const v = pos.v, fx = DX[v], fy = DY[v], rx = DX[(v + 1) & 3], ry = DY[(v + 1) & 3];
   const sideFace = [(v + 2) & 3, v, (v + 3) & 3, (v + 1) & 3];
+  const deco = [];                                    // W2: faces with outline and/or pattern lines
   for (let j = p.bmin; j < p.bmax; j++) {
     for (let i = p.amin; i < p.amax; i++) {
       const t = tile(pos.x + i * rx + j * fx, pos.y + i * ry + j * fy);
       if (!(t.walls[0] | t.walls[1] | t.walls[2] | t.walls[3])) continue;
-      if (!(t.flags & 4)) continue;                   // W1: only OCCLUDING faces (others: W2)
+      const occ = t.flags & 4;
+      if (!occ && !d.styles) continue;                // without style table only OCCLUDING faces (W1)
       for (let side = 0; side < 4; side++) {
         if (side === SIDE_NEAR && j < p.cull[0]) continue;
         if (side === SIDE_FAR && j > p.cull[1]) continue;
@@ -293,12 +362,16 @@ export function render(d, tile, pos) {
         if (e0[0] > e1[0]) [e0, e1] = [e1, e0];
         if (e0[0] === e1[0] || e1[0] <= 0 || e0[0] >= nc) continue;
         const id = side <= SIDE_FAR ? 0x40 | ((side === SIDE_NEAR ? b0 : b0) & 0x3F) : 0x80 | (a0 & 0x3F);
+        const style = t.walls[sideFace[side]];
+        if (d.styles && (!occ || (d.styles.pat[style] && d.styles.pat[style].length))) deco.push({ e0, e1, id, occ, style });
+        if (!occ) continue;
         st.faces++;
         zpass(e0, e1, id, nc, wbuf, idb, st);
       }
     }
   }
   edges(d, wbuf, idb, bm, st);
+  for (const f of deco) decorate(d, f, wbuf, idb, bm, st);
   return { bitmap: bm, wbuf, idb, stats: st };
 }
 
@@ -401,5 +474,69 @@ export function animPose(d, act, old, neu, k) {
     case 5: return { x: old.x, y: old.y, v: old.v, pose: k };
     default:
       return k < T ? { x: old.x, y: old.y, v: old.v, pose: k } : { x: old.x, y: old.y, v: (old.v + 1) & 3, pose: k - T };
+  }
+}
+
+// ------------------------------------------------------------------ W2: outlines of non-occluding faces, pattern lines
+
+/** W at column x of the face (same formula as the depth pass, also outside the screen). */
+export function faceW(e0, e1, x) {
+  const dw = Math.trunc(((e1[1] - e0[1]) * 256) / (e1[0] - e0[0]));
+  return (e0[1] * 256 + (x - e0[0]) * dw) >> 8;
+}
+
+/** Row of height class c (y = horizon + G (eye - v) W, c = G (eye - v) * 2^20) at W. */
+export function rowOf(d, w, c) { return (d.hz256 + Math.floor((w * c) / 4096)) >> 8; }
+
+/** Column of the point u (0 ... 255) on the face, perspective-correct; at most sx1 - 1. */
+export function colOf(e0, e1, u) {
+  const [sx0, w0] = e0, [sx1, w1] = e1;
+  const num = (sx1 - sx0) * u * w0, den = (255 - u) * w1 + u * w0;
+  return Math.min(sx0 + Math.floor(num / den), sx1 - 1);
+}
+
+/**
+ * Line (x0, y0) - (x1, y1): iterate over the longer axis (x if |dx| >= |dy|), the other coordinate
+ * f(t) = a + floor((2 (t - t0) (b - a) + n) / (2 n)) (n = length); only pixels inside the viewport whose column
+ * passes vis(x).
+ */
+export function line(d, x0, y0, x1, y1, vis, plot) {
+  const nc = d.nc, vh = d.vh;
+  if (Math.abs(x1 - x0) >= Math.abs(y1 - y0)) {
+    if (x0 > x1) [x0, y0, x1, y1] = [x1, y1, x0, y0];
+    const n = x1 - x0;
+    for (let x = Math.max(x0, 0); x <= Math.min(x1, nc - 1); x++) {
+      const y = n ? y0 + Math.floor((2 * (x - x0) * (y1 - y0) + n) / (2 * n)) : y0;
+      if (y >= 0 && y < vh && vis(x)) plot(x, y);
+    }
+  } else {
+    if (y0 > y1) [x0, y0, x1, y1] = [x1, y1, x0, y0];
+    const n = y1 - y0;
+    for (let y = Math.max(y0, 0); y <= Math.min(y1, vh - 1); y++) {
+      const x = x0 + Math.floor((2 * (y - y0) * (x1 - x0) + n) / (2 * n));
+      if (x >= 0 && x < nc && vis(x)) plot(x, y);
+    }
+  }
+}
+
+function decorate(d, f, wbuf, idb, bm, st) {
+  const { e0, e1 } = f;
+  const plot = d.mode === MODE_HIRES
+    ? (x, y) => { bm[y * d.vw + (x >> 3)] |= 0x80 >> (x & 7); st.pix++; }
+    : (x, y) => { bm[y * d.vw + (x >> 2)] |= 0xC0 >> (2 * (x & 3)); st.pix++; };
+  const vis = f.occ ? (x) => idb[x] === f.id : (x) => faceW(e0, e1, x) >= wbuf[x];
+  const S = d.styles;
+  const vline = (x, ca, cb) => { const w = faceW(e0, e1, x); line(d, x, rowOf(d, w, ca), x, rowOf(d, w, cb), vis, plot); };
+  const hline = (xa, xb, c) => line(d, xa, rowOf(d, faceW(e0, e1, xa), c), xb, rowOf(d, faceW(e0, e1, xb), c), vis, plot);
+  const xl = e0[0], xr = e1[0] - 1;
+  if (!f.occ) {                                       // outline: top, bottom, left, right
+    hline(xl, xr, S.ctop);
+    hline(xl, xr, S.cbot);
+    vline(xl, S.ctop, S.cbot);
+    vline(xr, S.ctop, S.cbot);
+  }
+  for (const l of S.pat[f.style] || []) {
+    if (l.t === 'v') vline(colOf(e0, e1, l.u), l.ca, l.cb);
+    else hline(colOf(e0, e1, l.u0), colOf(e0, e1, l.u1), l.c);
   }
 }

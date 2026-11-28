@@ -2,7 +2,8 @@
 ; zpass(), edges() in tools/js/core/wire.js, byte for byte).
 ;
 ; Input: rb_x, rb_y (base cell), rb_v (direction), rb_pose; DWG via d_* and dwg; map via map.s (map_cells, map_w,
-; map_h, map_out, tile tables tpl/tph/tsm). Output: frame buffer rows rowl/rowh (FB must be zero on entry).
+; map_h, map_out, tile tables tpl/tph/tsm). Output: frame buffer rows rowl/rowh (FB must be zero on entry) and the row
+; group masks rgm_l/rgm_h (bit g = bytes 8 g ... 8 g + 7 may be nonzero; zero on entry, exact).
 ; Runs with I/O off (WTAB tables). Self-modifying code (the lib runs in RAM). Zero page: ZPB ($63-$72), ZP0
 ; ($FA/$FB, neighbour cell) and ZP1 ($FC/$FD, tile record).
 ;
@@ -35,6 +36,7 @@ em0     = zn0           ; edge pass: span masks first / last byte, first byte, m
 em1     = zn1
 eb0v    = zn2
 en      = zrl
+zgm     = zn0           ; vrun: group bit, end row (em0, em1 are free then)
 cid     = zc            ; edge pass: id, top, bottom of column x and of x + 1
 ct      = zc+1
 cb      = za1
@@ -1763,6 +1765,24 @@ epms = *
         sta     em0
         lda     #0
 :       sta     en
+.ifndef SIM_NOMASK               ; SIM_NOMASK: timing build without row group masks
+        lda     rb0             ; group mask of the bytes rb0 ... zt: groups rb0 >> 3 ... zt >> 3
+        lsr
+        lsr
+        lsr
+        tax
+        lda     zt
+        lsr
+        lsr
+        lsr
+        tay
+        lda     gfrl,x
+        and     gtol,y
+        sta     gm_l
+        lda     gfrh,x
+        and     gtoh,y
+        sta     gm_h
+.endif
         ldx     ct
         cpx     #255
         beq     :+
@@ -1777,7 +1797,16 @@ erun_e: lda     zt
         rts
 
 ; X = row: horizontal span eb0v (mask em0), en - 1 bytes $FF, then mask em1 (en = 0: only em0)
-hspan:  lda     rowh,x
+hspan:
+.ifndef SIM_NOMASK
+        lda     rgm_l,x         ; row groups
+        ora     gm_l
+        sta     rgm_l,x
+        lda     rgm_h,x
+        ora     gm_h
+        sta     rgm_h,x
+.endif
+        lda     rowh,x
         sta     zpp+1
         lda     rowl,x
         clc
@@ -1822,6 +1851,11 @@ ecolx:  lda     ecb
         sta     zmsk
         rts
 
+gbit:   .byte   $01, $02, $04, $08, $10, $20, $40, $80, $01, $02, $04, $08, $10, $20, $40, $80
+gfrl:   .byte   $FF, $FE, $FC, $F8, $F0, $E0, $C0, $80, 0, 0, 0, 0, 0, 0, 0, 0     ; groups >= g
+gfrh:   .byte   $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FE, $FC, $F8, $F0, $E0, $C0, $80
+gtol:   .byte   $01, $03, $07, $0F, $1F, $3F, $7F, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF ; groups <= g
+gtoh:   .byte   0, 0, 0, 0, 0, 0, 0, 0, $01, $03, $07, $0F, $1F, $3F, $7F, $FF
 pmh:    .byte   $80, $40, $20, $10, $08, $04, $02, $01
 pmd:    .byte   $C0, $60, $30, $18, $0C, $06, $03, $01
 pmde:   .byte   $C0, $C0, $30, $30, $0C, $0C, $03, $03  ; double: column mask by its right pixel (odd index)
@@ -1854,18 +1888,50 @@ vrun:
         rts
 .endif
         sty     zys
-        tay
-        lda     rowh,y
+        sta     zt              ; zt = first row, zn1 = end row
+        stx     zn1
+        clc
+        adc     zn1
+        sta     zn1
+.ifndef SIM_NOMASK
+        lda     zxb             ; row groups: bit of byte column zxb (array rgm_l / rgm_h patched)
+        lsr
+        lsr
+        lsr
+        tax
+        lda     gbit,x
+        sta     zgm
+        cpx     #8
+        bcs     :+
+        lda     #<rgm_l
+        ldx     #>rgm_l
+        jmp     :++
+:       lda     #<rgm_h
+        ldx     #>rgm_h
+:       sta     vg1+1
+        stx     vg1+2
+        sta     vg2+1
+        stx     vg2+2
+.endif
+        ldx     zt
+        lda     rowh,x
         sta     zpp+1
-        lda     rowl,y
+        lda     rowl,x
         clc
         adc     zxb
         tay
         bcc     vrun_l
         inc     zpp+1
-vrun_l:     lda     (zpp),y
+vrun_l: lda     (zpp),y
         ora     zmsk
         sta     (zpp),y
+.ifndef SIM_NOMASK
+vg1 = *
+        lda     rgm_l,x
+        ora     zgm
+vg2 = *
+        sta     rgm_l,x
+.endif
         tya
         clc
 evw = *
@@ -1873,7 +1939,8 @@ evw = *
         tay
         bcc     :+
         inc     zpp+1
-:       dex
+:       inx
+        cpx     zn1
         bne     vrun_l
         ldy     zys
         rts

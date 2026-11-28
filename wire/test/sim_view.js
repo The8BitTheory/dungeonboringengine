@@ -69,7 +69,7 @@ class Scene {
   call(f, x = 0, y = 0, p = [0, 0, 0, 0]) { return this.push(2, f, x, y, p.map(le)); }
   dump(addr, n) { return this.push(3, le(addr), le(n)); }
   clear(addr, n) { return this.push(4, le(addr), le(n)); }
-  render(t, pos, n = 0) { return this.push(t, pos.x, pos.y, pos.v, pos.pose, t === 5 ? le(n) : []); }
+  render(t, pos, n = 0, vh = 0) { return this.push(t, pos.x, pos.y, pos.v, pos.pose, t === 5 ? [le(n), vh] : []); }
   encode() { return Buffer.concat([...this.parts, Buffer.from([0])]); }
 }
 const le = (v) => [v & 255, (v >> 8) & 255];
@@ -123,6 +123,22 @@ async function pool(jobs, par = Math.max(1, cpus().length)) {
   return res;
 }
 
+/** Row group masks (rgm_l/rgm_h, bit g = bytes 8 g ... 8 g + 7): missing bits over nonzero groups (bug), set and
+ *  truly nonzero groups (tightness). gl, gh: vh bytes each. */
+function maskCheck(fb, gl, gh, vw, vh, st, what) {
+  for (let r = 0; r < vh; r++) {
+    const m = gl[r] | (gh[r] << 8);
+    for (let g = 0; 8 * g < vw; g++) {
+      let nz = false;
+      for (let b = 8 * g; b < Math.min(8 * g + 8, vw); b++) if (fb[r * vw + b]) { nz = true; break; }
+      const set = (m >> g) & 1;
+      st.set += set; st.nz += nz ? 1 : 0;
+      if (nz && !set) { if (st.miss++ < 5) console.log(`FAIL mask ${what}: row ${r} group ${g} nonzero, bit not set`); }
+    }
+    if (m >> Math.ceil(vw / 8)) st.extra++;
+  }
+}
+
 function firstDiff(got, exp, vw) {
   for (let i = 0; i < exp.length; i++) {
     if (got[i] !== exp[i]) return `row ${Math.floor(i / vw)} byte ${i % vw}: sim $${got[i].toString(16)} <> ref $${exp[i].toString(16)}`;
@@ -166,22 +182,29 @@ for (const C of CONFIGS) {
     const part = cases.slice(k, k + CH);
     jobs.push(async () => {
       const sc = setup.clone();
-      for (const c of part) sc.render(5, c, fbLen);
-      const r = await run(prg, sc, fbLen);
+      for (const c of part) sc.render(5, c, fbLen, d.vh);
+      const r = await run(prg, sc, fbLen + 2 * d.vh);
       checkSetup(r.items);
       return part.map((c, n) => [c, r.items[nSetup + n].data]);
     });
   }
   let nok = 0, nbad = 0;
+  const mst = { miss: 0, set: 0, nz: 0, extra: 0 };
   for (const res of await pool(jobs)) {
-    for (const [c, got] of res) {
+    for (const [c, all] of res) {
+      const got = all.subarray(0, fbLen);
+      maskCheck(got, all.subarray(fbLen, fbLen + d.vh), all.subarray(fbLen + d.vh), d.vw, d.vh, mst,
+        `${C.name} x=${c.x} y=${c.y} v=${c.v} pose=${c.pose}`);
       const exp = W.render(d, tile, c).bitmap;
       const e = firstDiff(got, exp, d.vw);
       if (e) { if (nbad++ < 10) console.log(`FAIL ${C.name} x=${c.x} y=${c.y} v=${c.v} pose=${c.pose}: ${e}`); } else nok++;
     }
   }
   console.log(`${C.name}: direct ${nok}/${cases.length} ok`);
-  fails += nbad;
+  console.log(`${C.name}: row group masks: ${mst.miss} missing bits, ${mst.extra} bits beyond VW; set groups `
+    + `${(mst.set / cases.length).toFixed(1)} per frame vs nonzero ${(mst.nz / cases.length).toFixed(1)} `
+    + `(${(100 * mst.nz / Math.max(1, mst.set)).toFixed(1)} % tight)`);
+  fails += nbad + mst.miss + mst.extra;
 
   // 2. VIEW path: SETPOS, VIEW 0; MOVE act, VIEW 1 ... P3 against animPose
   const vjobs = viewCells.map(([x, y]) => async () => {
@@ -189,37 +212,39 @@ for (const C of CONFIGS) {
     const plan = [];
     for (let v = 0; v < 4; v++) {
       for (let act = 0; act < 7; act++) {
-        sc.call(2, v, 0, [y * m.width + x, 0, 0, 0]).call(4, 0, 1).dump(FB, fbLen).clear(FB, fbLen);
+        sc.call(2, v, 0, [y * m.width + x, 0, 0, 0]).call(4, 0, 1).dump(FB, fbLen).clear(FB, fbLen).dump(lb.rgm_l, 400).clear(lb.rgm_l, 400);
         sc.call(3, act).dump(lb.px, 2).dump(lb.vdir, 1);
         const nf = W.animFrames(d, act);
-        for (let k = 1; k <= nf; k++) sc.call(4, k, 1).dump(FB, fbLen).clear(FB, fbLen);
+        for (let k = 1; k <= nf; k++) sc.call(4, k, 1).dump(FB, fbLen).clear(FB, fbLen).dump(lb.rgm_l, 400).clear(lb.rgm_l, 400);
         plan.push({ v, act, nf });
       }
     }
     const r = await run(prg, sc, fbLen);
     checkSetup(r.items);
     let i = nSetup, ok = 0, bad = 0;
+    const vst = { miss: 0, set: 0, nz: 0, extra: 0 };
     for (const { v, act, nf } of plan) {
-      const chk = (got, pos, what) => {
+      const chk = (got, gm, pos, what) => {
+        maskCheck(got, gm.subarray(0, d.vh), gm.subarray(200, 200 + d.vh), d.vw, d.vh, vst, `VIEW ${what} ${x},${y},${v}`);
         const e = firstDiff(got, W.render(d, tile, pos).bitmap, d.vw);
         if (e) { if (bad++ < 5) console.log(`FAIL ${C.name} VIEW ${what} cell ${x},${y} v=${v} act=${act}: ${e}`); } else ok++;
       };
-      const sp = r.items[i++], v0 = r.items[i++], fb0 = r.items[i++];
+      const sp = r.items[i++], v0 = r.items[i++], fb0 = r.items[i++], gm0 = r.items[i++];
       if (sp.a !== 0 || v0.a !== 0) throw new Error(`SETPOS/VIEW A=${sp.a}/${v0.a}`);
-      chk(fb0.data, { x, y, v, pose: 0 }, 'k=0');
+      chk(fb0.data, gm0.data, { x, y, v, pose: 0 }, 'k=0');
       const mv = r.items[i++], pxy = r.items[i++].data, vd = r.items[i++].data[0];
       const moved = mv.a === 0 && mv.x === 0;
       const n = mv.p[3];
       if (n !== (moved ? nf : 0)) { bad++; console.log(`FAIL ${C.name} MOVE ${act} at ${x},${y},${v}: P3 = ${n}`); }
       const neu = { x: pxy[0], y: pxy[1], v: vd };
       for (let k = 1; k <= nf; k++) {
-        const vk = r.items[i++], fbk = r.items[i++];
+        const vk = r.items[i++], fbk = r.items[i++], gmk = r.items[i++];
         if (k > n) { if (vk.a !== 6) { bad++; console.log(`FAIL VIEW ${k} > P3: A = ${vk.a}`); } continue; }
         if (vk.a !== 0) { bad++; console.log(`FAIL VIEW ${k}: A = ${vk.a}`); continue; }
-        chk(fbk.data, W.animPose(d, act, { x, y, v }, neu, k), `k=${k}`);
+        chk(fbk.data, gmk.data, W.animPose(d, act, { x, y, v }, neu, k), `k=${k}`);
       }
     }
-    return [ok, bad];
+    return [ok, bad + vst.miss + vst.extra];
   });
   let vok = 0, vbad = 0;
   for (const [o, b] of await pool(vjobs)) { vok += o; vbad += b; }
