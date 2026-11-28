@@ -11,7 +11,7 @@
 WIRE     = 1            ; map.s: without the DBE-only helpers
 WBW_VERSION = 1
 FB       = $8000        ; frame buffer (VW * VH bytes, rows contiguous)
-FB_MAX   = $3000        ; 12288 bytes
+FB_MAX   = $2400        ; 9216 bytes ($8000-$A3FF); $A400-$AFFF is code (segment XFERX)
 MAXNC    = 640
 MAXVH    = 200
 CR_LIBIO_W = $7E        ; bank 1 RAM with I/O (transfer)
@@ -22,16 +22,19 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
 .ifdef SIM
 .define LIBSEG "LIBCODE"
 .define XFERSEG "LIBCODE"
+.define XFERXSEG "LIBCODE"
 .define LOWSEG "WLOW"            ; sim65: $1300 (wire/test/sim/wsim.cfg)
 .else
 .define LIBSEG "CODE"
 .define XFERSEG "XFER"
+.define XFERXSEG "XFERX"
 .define LOWSEG "LOW"            ; bank 0 $1300-$1BFF (dbew.lo, loaded next to the stub): common RAM during every lib call
 .endif
 
 .ifndef SIM
+        .import __XFERX_LOAD__
         .segment "LOADADDR"
-        .word   LIB
+        .word   __XFERX_LOAD__
         .segment "LOWHDR"
         .word   LOW_BASE
 .endif

@@ -111,7 +111,7 @@ Pixel: hires byte y · VW + (x >> 3), mask `$80 >> (x & 7)`; double byte y · VW
 
 Per row r: nonzero range [lo, hi) of the new frame; write range = union with the range that was nonzero in this page
 (page extents; after `SCREENSET`/`GEOMSET` the whole row). Empty: row skipped. Otherwise new address R18/R19 (only if
-it does not continue the previous row), then runs: ≥ 3 equal bytes as fill (R31 = byte, R30 = n − 1, at most 256
+it does not continue the previous row; only R19 if the high byte of the VRAM address equals that of the end of the previous write, since "Transfer for the demo view"), then runs: ≥ 3 equal bytes as fill (R31 = byte, R30 = n − 1, at most 256
 bytes per fill), otherwise literal R31 writes. Every `$D601` access waits for the ready bit (Z64K requires it).
 The bytes read are cleared in the frame buffer (invariant: the frame buffer is zero before `VIEW`). VDC registers
 touched: R18, R19, R24 (bit 7 = 0 for fill; restored), R30, R31, R12/R13 (display start at the page flip, after
@@ -142,8 +142,8 @@ SYS 3331,4,0
 
 ## 8. Memory
 
-Bank 1: `$4000–$5FFF` DMP, `$6000–$7FFF` DWG, `$8000–$AFFF` frame buffer (VW · VH ≤ 12 288), `$B000–$DFFF` lib code
-in one file: `$B000` entry, then the transfer code (segment XFER, runs with I/O on, must end below `$B400`), from
+Bank 1: `$4000–$5FFF` DMP, `$6000–$7FFF` DWG, `$8000–$A3FF` frame buffer (VW · VH ≤ 9 216; before 12 288, changed by "Transfer for the demo view"), `$A400–$DFFF` lib code
+in one file (load address `$A400`): `$A400–$AFFF` transfer code `xfer.s` (segment XFERX, runs with I/O on, bank 1 RAM below `$C000`), `$B000` entry (segment XFER, 7 bytes, until `$B3FF` free), from
 `$B400` the rest (may lie under I/O, the lib runs with `$FF00 = $7F`); `$E000–$E7FF` variables (incl. page extents
 and row masks, read with I/O on), `$E800–$F4FF` tables (W buffer, id buffer, row table, tile tables), `$F500–$FBFF`
 free (W3: sprites; also free space behind a small DMP). Bank 0 as DBE (stub `$0D00`, parameter block `$0C00`,
@@ -672,3 +672,107 @@ Baseline (lib 1c2d2aa, unchanged):
 
 So the transfer (≈ 113 − 44 ≈ 69 ms of an unstyled VIEW) now dominates: 176 rows instead of 144, while the render
 shrinks with the column count (144 instead of 512).
+
+## Transfer for the demo view (2026-11-28, on top of 631994c)
+
+Goal: cut the transfer CPU time of the demo view (288 × 176 native, 36 × 176 bytes). Tools: `wire/test/vice_wire.js` (VICE, CIA / stopwatch) and
+a cycle-exact profiler that is not part of the repository (JS 6502 interpreter `wire/test/prof6502.js` + mock VDC, runs `wx_xfer` of the real `dbew.lib`
+on 60 rendered frames of `W.render`, exact group masks, VRAM compared with the frame, FB and masks checked; per-label cycles from the ld65 debug file).
+Calibration of the mock against VICE (same 20 preload frames, per frame): VICE needs ≈ 60 CPU cycles (≈ 30 µs) per `$D601` access as busy time
+(mock `vdcw = 60` agrees with the VICE stopwatch within 2 %, after allowing for the Kernal IRQ); Z64K/real VDC ≈ 15 µs = 30 cycles (`vdcw = 30`).
+All VICE times below include the render (VIEW as a whole); the transfer part is the difference.
+
+### Profile of the baseline (631994c), demo, 60 rendered frames, cycles per frame (mock, no VDC wait)
+
+| part | cycles | share |
+|---|---|---|
+| row loop set-up (read/clear masks, FB pointer) | 6 632 | 6.7 % |
+| lo/hi locate (mask groups, then bytes) | 20 178 | 20.4 % |
+| union with the page extents | 15 245 | 15.4 % |
+| R18/R19 of the row | 10 085 | 10.2 % |
+| zero runs in front of / behind the nonzero range / new-empty rows | 7 408 | 7.5 % |
+| run detection and literal dispatch (`@pa`, `@l1`) | 9 814 | 9.9 % |
+| zero bytes inside the range (`@zc`) | 6 385 | 6.5 % |
+| fill counting, R30, clearing | 4 149 | 4.2 % |
+| literal tails and VDC wait loops of literals | 6 790 | 6.9 % |
+| end of row (`x_le`) and row advance | 11 662 | 11.8 % |
+| prologue, flip, extent pre-fill | 383 | 0.4 % |
+| **total** | **98 743** | |
+
+Further numbers: 176 rows per frame, of which 78 are empty (new and in most cases old extent too) and 98 nonempty with mean nonzero range 10.6 bytes,
+244 nonzero bytes and 78 fills (75 of them zero runs) per frame; 45 % of the nonempty rows have exactly one nonzero byte, 31 % a range > 16 bytes.
+Accesses per frame 822: R18 128 + R19 128, R30 150, R31 416. A VDC busy time of 60 cycles per access (VICE) adds 14 000 cycles (+14 %) on top of the CPU
+work (mock `vdcw = 60`: 112 700), at 30 cycles (real) only +2 500 (+2.5 %): the transfer is CPU bound, because between two accesses there are
+on average 120 CPU cycles. The Kernal IRQ share measured in VICE: 0.85 ms of 99 ms (0.9 %), not 7 %. Flip: pages with equal low byte, no vblank wait.
+(The ≈ 69 ms of the task are VICE time with the VDC busy time and the IRQ; mock CPU work is 54 ms at 1.84 MHz.)
+
+### What was done (kept)
+
+1. **Empty rows skipped early.** A row with both masks zero costs only the check of the old extent (`@e1`: previous extent empty -> next row,
+   ≈ 45 cycles including the VRAM row address advance; before ≈ 200). Old extent nonempty: only its zeros are written (no FB read). The test
+   "aa >= bb" of the union is dropped for the fast path. -12 000 cycles.
+2. **FB row pointer from the row table** (`rowl/rowh` of the render core) only for nonempty rows instead of an add per row.
+3. **Table based locate** (`lb8`, `hb8`, 2 × 256 bytes in XFERX): first byte of the lowest / last byte of the highest set group by one lookup,
+   then an unrolled chain of at most 8 byte reads without loop counter (replaces the bit shift search and the group arithmetic); for VW <= 64 (`rgm_h` = 0)
+   only. A false group (superset mask, or reading into the next row behind a partial last group) leaves the fast path for the general code
+   (unchanged, kept for VW > 64 and false groups). **Bug fixed** (also in the old code): for VW not a multiple of 8 the last group reads into the next row;
+   a nonzero byte found at x >= VW now counts as a false group (preload with `--mask full|super|mixed` failed for the demo view at 631994c).
+4. **R19 only** if the high byte of the update address is unchanged (the address is known: end of the last write). Model change: `encodeVdc(..., base)`
+   counts 1 instead of 2 for such a row, `base` = page + origin (callers `vice_wire.js`, `vice_demo.js` pass it; `measure.js` does not, base 0).
+   Accesses per frame 822 -> 727 (-12 %), also helps in VICE (60 cycles per access).
+5. **SEI** during the transfer (`php/sei ... plp`), `-DNOSEI` switches it off. Gain measured in VICE: 99.78 -> 98.94 ms (-0.85 %), so small that it is
+   mainly useful as protection: no Kernal IRQ (cursor, keyboard scan) can touch the VDC inside a register/data sequence. Side effects: during a VIEW
+   the jiffy clock (TI) and the keyboard scan lose the ticks of one IRQ period (the CIA IRQ stays pending, so at most one tick is caught up); NMI
+   is not affected. The stub's IRQ copy in bank 1 is not reached during the transfer any more.
+6. **Inlined R18/R19 writes**, `x_lv` set only when R18 is written, row counter in Y, 4 x unrolled zero count (`@zc`, -0.5 %).
+7. **Moved the transfer to `$A400`.** FB_MAX 12 288 -> **9 216** (not 8 000: the 512 × 144 test variants `hires` and `double` need 9 216 bytes),
+   `tools/js/cli/wire.js` check 9 216, `wlib.cfg` new area XFERX `$A400–$AFFF`, file header `$A400` (`.word __XFERX_LOAD__`; the loader takes the
+   address from the file). XFERX holds 1 646 of 3 072 bytes, XFER (`$B000`) only the entry; code space free: 1 426 bytes in XFERX, 1 017 in XFER.
+   The 12 288 limit in the spec above is replaced by 9 216. The test build (`-DXCOUNT`) uses the same layout. Bank 0 space was not needed
+   (`zt.s` unchanged at `$0E00`).
+
+### Result (mock, mean over 40 rendered frames, cycles per transfer; VICE, `vice_wire.js --mode full --plain`, 67 VIEW calls incl. render)
+
+| variant | mock old | mock new | mock vdcw 60 old -> new | VICE VIEW old | VICE VIEW new | accesses old -> new (mock) |
+|---|---|---|---|---|---|---|
+| demo 288 × 176 | 99 372 | 76 918 (-22.6 %) | 113 356 -> 88 159 (-22.2 %) | 110.3 ms (113.4 in the first run) | 98.6 ms | 826 -> 731 |
+| hires 512 × 144 | 92 976 | 74 448 (-19.9 %) | 107 189 -> 86 011 | 150.3 ms | 138.0 ms | 808 -> 719 |
+| double 512 × 144 | 92 511 | 73 974 (-20.0 %) | 106 337 -> 85 153 | 134.1 ms | 121.5 ms | 796 -> 707 |
+| small 320 × 100 | 58 465 | 45 650 (-21.9 %) | 67 931 -> 53 530 | 102.2 ms | 93.9 ms | 514 -> 459 |
+
+VICE run-to-run difference of the same code: up to 3 ms (old demo 110.3 ... 113.4 ms). Demo transfer share (VIEW minus ≈ 44 ms render): ≈ 66-69 ms -> ≈ 55 ms.
+The target of <= 35 ms is **not reached** (about -20 % instead of -50 %); see below what is left.
+
+Verified: `vice_wire.js --mode full --variant hires,double,small,demo --plain` 67/67 each, all equal; `--mode preload` (access counter build, mixed masks, 20 frames) all four
+variants equal; demo and small also with `--mask exact`, `super`, `full`; the mock (VRAM, FB and masks per frame) equal for exact / superset / full masks, all four
+variants. Not run: `vice_demo.js`, Z64K, `sim_view.js` (render.s untouched). **Known, not from this change** (identical at 631994c): `--mode full --variant demo` with the
+access counter build (without `--plain`) fails in frames 57, 60, 64 (render result differs from the model in row 0, byte 3; the same lib in the normal layout is
+correct), so the full tour of the demo view was verified with `--plain` only.
+
+### Checklist (user guidance)
+
+1. *Values recomputed per iteration:* `VW - 1` (now `x_vm1`, once per VIEW); FB row pointer (add per row -> table lookup only for nonempty rows);
+   row start check "aa >= bb" (dropped); `d_stride`/`d_vh`/`d_vw` are absolute loads each row (1 cycle each, left); the range test of the first-row flag
+   `x_lv` (now set once). Not done: the VRAM row address `x_va` is still an add per row (176 adds, 2 800 cycles); a per-page table `va[r]` (800 bytes, built
+   when `ext_ok` for the page is 0) would save ≈ 1 400 cycles net.
+2. *Passes over the same data:* render (masks) -> locate (reads the bytes of the first/last group) -> run detection (reads the range again) -> clear (in the
+   run loop) are already fused for clearing and emitting; the locate pass reads ≈ 8 bytes per row twice. Per-row byte extents from the render core would remove
+   it, but the vertical runs of the render touch one row per step: min/max per row costs ≈ 20 cycles per run row (≈ 36 000 per frame) against 16 000 for the whole
+   locate now; **not built**. Byte-exact bit masks (one bit per byte, the render patches the array per column as for the group masks, bit `1 << (x & 7)` instead of
+   the group bit) would make the locate a table lookup (≈ 40 cycles per row instead of ≈ 110), but `hspan` (horizontal spans, 5 places in render.s) must set bit ranges and
+   the masks need `VW/8 × VH` bytes (880 for the demo): estimated -7 000 cycles, **not built** (render.s risk, no prototype).
+3. *Tables:* `lb8`/`hb8` (512 bytes) done; mask -> extents would need the byte exact masks above. Bank 0 `$0400–$07FF` etc. not used (code and tables fit in `$A400`).
+4. *Special routines:* the fast path is specialised for VW <= 64 (one mask byte), exact masks and a nonempty row; the general code remains for VW > 64 and false
+   groups. Not done: a path for the 45 % rows with exactly one nonzero byte (skips `@pa`: saves ≈ 30 cycles of ≈ 500, -1.7 % estimated); self-modified absolute operands for the
+   FB row (4 instead of 5 cycles per read, patch 14 per row: no gain) and for the page extents (1 cycle per access, 600 cycles per frame, no gain).
+
+### Rejected / not built (with numbers)
+
+- *Group aligned extents* (no byte locate, the range is [8 g_lo, min(VW, 8 g_hi + 8))): saves the byte locate (≈ 13 000 cycles) but writes the zeros of the partial groups:
+  expected ≈ 2 more accesses per row (≈ 200 per frame, 60 cycles each in VICE = 12 000), net ≈ 0, changes the model; not built.
+- *Mask based zero skipping* inside the range: measured slower in round 3/4 (+3 %); `@zc` 4 x unrolled instead: -0.5 % (kept).
+- *Page extents via patched absolute operands* instead of `(x_elo),y`: -1 cycle per access, i.e. ≈ 600 of 76 000; not built.
+- *VDC busy time*: in VICE every `$D601` write blocks ≈ 60 cycles; the CPU work behind the last write of a row hides only 60 cycles of the ≈ 350 cycles of
+  next-row set-up. Software pipelining (next row's locate/union between the data writes of this row) would hide more but needs a second set of row state variables; not built.
+- *Left*: the 78 + 98 rows still cost ≈ 330 cycles of fixed overhead per nonempty row (mask read, locate 2 × ≈ 40, union ≈ 60, address ≈ 50, advance ≈ 30); halving the
+  transfer needs the byte exact render side extents/masks (item 2).

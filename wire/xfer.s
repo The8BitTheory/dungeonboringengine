@@ -9,7 +9,7 @@
 ; The CPU work for the next run (scan, clear) runs while the VDC is busy: the wait loop is the last step before each
 ; data write. $FF00 = $7E (I/O) only inside; code and variables are outside $D000-$DFFF.
 ; Zero page: ZPB $63-$72 (saved by the stub for VIEW) and $FA-$FD.
-        .segment XFERSEG               ; first in the code area: runs with I/O on, must end below $D000
+        .segment XFERXSEG              ; $A400-$AFFF: runs with I/O on (bank 1 RAM below $C000)
 
 VDCA    = $D600
 VDCD    = $D601
@@ -46,6 +46,14 @@ wx_xfer:
         rts
 .else
 wx_xfer:
+.ifndef NOSEI
+        php                     ; interrupts off during the transfer (no IRQ time, no Kernal VDC access inside a sequence)
+        sei
+.endif
+        lda     d_vw
+        sec
+        sbc     #1
+        sta     x_vm1
         lda     pg_show
         eor     #1
         sta     x_hid
@@ -117,85 +125,120 @@ wx_xfer:
         sta     VDCD
 
 ; ---- rows
-@row:
-.ifdef NOMASK
-        ldy     #0              ; first nonzero byte: OR of 8 bytes per step (reads up to 7 bytes behind the row)
-@lg:
+@row:   ldy     x_rr
+        lda     rgm_l,y         ; group masks of the render core (rgm_l/rgm_h): bit g = bytes 8g ... 8g+7 may be nonzero
+        ora     rgm_h,y
+        jeq     @e1             ; new row empty
+        lda     rowl,y          ; FB row pointer (row table of the render core)
+        sta     x_fp
+        lda     rowh,y
+        sta     x_fp+1
+        lda     rgm_h,y
+        jne     @slow           ; VW > 64: general path
+        lda     rgm_l,y         ; ---- fast path: VW <= 64, one mask byte; tables give the first/last byte of a group
+        sta     x_aa
+        tax
+        lda     #0              ; masks are zero again after the transfer
+        sta     rgm_l,y
+        ldy     lb8,x           ; first byte of the lowest group; at most 8 bytes read (superset mask: false group -> @fb)
         lda     (x_fp),y
+        bne     @fl
         iny
-        ora     (x_fp),y
+        lda     (x_fp),y
+        bne     @fl
         iny
-        ora     (x_fp),y
+        lda     (x_fp),y
+        bne     @fl
         iny
-        ora     (x_fp),y
+        lda     (x_fp),y
+        bne     @fl
         iny
-        ora     (x_fp),y
+        lda     (x_fp),y
+        bne     @fl
         iny
-        ora     (x_fp),y
+        lda     (x_fp),y
+        bne     @fl
         iny
-        ora     (x_fp),y
+        lda     (x_fp),y
+        bne     @fl
         iny
-        ora     (x_fp),y
-        bne     @lloc
-        iny
-        cpy     d_vw
-        bcc     @lg
-@empty: lda     #$FF
+        lda     (x_fp),y
+        bne     @fl
+@fb:    lda     x_aa            ; false group: the general path from the mask (rgm_l is cleared already)
+        sta     mk_l
+        lda     #0
+        sta     x_xs
+        sta     mk_h
+        ldy     x_rr
+        jmp     @nlo
+@fl:    cpy     x_vm1           ; found behind the row (superset mask, next row's bytes): false group
+        beq     :+
+        bcs     @fb
+:       sty     x_nlo
+        ldy     hb8,x           ; last byte of the highest group, clamped to VW - 1
+        cpy     x_vm1
+        bcc     :+
+        ldy     x_vm1
+:       lda     (x_fp),y
+        bne     @fh
+        dey
+        lda     (x_fp),y
+        bne     @fh
+        dey
+        lda     (x_fp),y
+        bne     @fh
+        dey
+        lda     (x_fp),y
+        bne     @fh
+        dey
+        lda     (x_fp),y
+        bne     @fh
+        dey
+        lda     (x_fp),y
+        bne     @fh
+        dey
+        lda     (x_fp),y
+        bne     @fh
+        dey
+        lda     (x_fp),y
+        beq     @fb
+@fh:    iny
+        sty     x_nhi
+        ldy     x_rr            ; union with the previous extent (fast path: the range is never empty)
+        lda     x_nlo
+        cmp     (x_elo),y
+        bcc     :+
+        lda     (x_elo),y
+:       sta     x_aa
+        lda     x_nlo
+        sta     (x_elo),y
+        lda     x_nhi
+        cmp     (x_ehi),y
+        bcs     :+
+        lda     (x_ehi),y
+:       sta     x_bb
+        lda     x_nhi
+        sta     (x_ehi),y
+        jmp     @go
+@e1:    lda     (x_ehi),y       ; new row empty: only the previous extent is zeroed
+        jeq     @next           ; previous extent empty too: nothing to do
+        sta     x_bb
+        lda     (x_elo),y
+        sta     x_aa
+        lda     #$FF
+        sta     (x_elo),y
         sta     x_nlo
         lda     #0
+        sta     (x_ehi),y
         sta     x_nhi
-        beq     @un
-@lloc:  tya
-        sec
-        sbc     #7
-        tay
-@l:     lda     (x_fp),y
-        bne     @lf
-        iny
-        bne     @l
-@lf:    cpy     d_vw            ; found only behind the row: empty
-        bcs     @empty
-        sty     x_nlo
-        ldy     d_vw            ; last nonzero byte: 8 bytes per step downwards (stops at the first nonzero, >= nlo)
-        dey
-@hg:
-        lda     (x_fp),y
-        dey
-        ora     (x_fp),y
-        dey
-        ora     (x_fp),y
-        dey
-        ora     (x_fp),y
-        dey
-        ora     (x_fp),y
-        dey
-        ora     (x_fp),y
-        dey
-        ora     (x_fp),y
-        dey
-        ora     (x_fp),y
-        bne     @hloc
-        dey
-        jmp     @hg
-@hloc:  tya
-        clc
-        adc     #7
-        tay
-@h:     lda     (x_fp),y
-        bne     @hf
-        dey
-        jmp     @h
-@hf:    iny
-        sty     x_nhi
-.else
-        ldy     x_rr            ; group masks of the render core (rgm_l/rgm_h): bit g = bytes 8g ... 8g+7 may be nonzero
-        lda     rgm_l,y
-        sta     x_aa            ; working copies (false groups are cleared), pristine copy in mk_l/mk_h for the zero runs
+        jmp     @go
+@slow:  lda     rgm_l,y         ; general path: working copies (false groups are cleared), pristine copy in mk_l/mk_h
+        sta     x_aa
         sta     mk_l
         lda     rgm_h,y
         sta     x_xs
         sta     mk_h
-        lda     #0              ; masks are zero again after the transfer
+        lda     #0
         sta     rgm_l,y
         sta     rgm_h,y
 @nlo:   ldx     #0              ; first byte: lowest set group (8 bytes read, unrolled)
@@ -253,7 +296,7 @@ wx_xfer:
         iny
         lda     (x_fp),y
         bne     @lf
-        lda     x_aa            ; false group (superset mask): clear its bit and look further
+@fg:    lda     x_aa            ; false group (superset mask): clear its bit and look further
         bne     :+
         lda     x_xs
         sec
@@ -271,7 +314,10 @@ wx_xfer:
         lda     #0
         sta     x_nhi
         beq     @un
-@lf:    sty     x_nlo
+@lf:    cpy     x_vm1           ; found behind the row (superset mask, next row's bytes): false group
+        beq     :+
+        bcs     @fg
+:       sty     x_nlo
         ldx     #15             ; last byte: highest set group, from its last byte down (clamped to VW - 1)
         lda     mk_h
         bne     @h0
@@ -325,7 +371,6 @@ wx_xfer:
         jmp     @h
 @hf:    iny
         sty     x_nhi
-.endif
 @un:    ldy     x_rr            ; union with the previous extent, store the new one
         lda     x_nlo
         cmp     (x_elo),y
@@ -354,18 +399,32 @@ wx_xfer:
         tay
         lda     x_lv
         beq     @sa
+        cpy     x_le+1
+        bne     @sa
         lda     x_xs
         cmp     x_le
-        bne     @sa
-        cpy     x_le+1
-        beq     @na
-@sa:    tya
-        ldx     #18
-        jsr     wrreg
-        lda     x_xs
+        beq     @na             ; the write continues where the last one ended
+        ldx     #19             ; same high byte: only R19
+        stx     VDCA
+:       bit     VDCA
+        bpl     :-
+        sta     VDCD
+        ACNT    1
+        jmp     @na
+@sa:    ldx     #18
+        stx     VDCA
+:       bit     VDCA
+        bpl     :-
+        sty     VDCD
         ldx     #19
-        jsr     wrreg
+        stx     VDCA
+        lda     x_xs
+:       bit     VDCA
+        bpl     :-
+        sta     VDCD
         ACNT    2
+        lda     #$FF            ; x_le is valid from now on
+        sta     x_lv
 @na:    lda     #31             ; R31 for the data
         sta     VDCA
         lda     x_nlo
@@ -447,8 +506,17 @@ wx_xfer:
 @tl1:   jmp     @tail
 @zc:    iny                     ; zeros: the run ends before the last nonzero byte (nhi - 1), no bound needed
         lda     (x_fp),y
+        bne     @zf
+        iny
+        lda     (x_fp),y
+        bne     @zf
+        iny
+        lda     (x_fp),y
+        bne     @zf
+        iny
+        lda     (x_fp),y
         beq     @zc
-        jmp     @fe
+@zf:    jmp     @fe
 @tail:  cpy     x_nhi           ; fewer than 3 bytes left: literal
         bcs     @tz
         lda     (x_fp),y
@@ -474,23 +542,16 @@ wx_xfer:
         lda     x_va+1
         adc     #0
         sta     x_le+1
-        lda     #$FF
-        sta     x_lv
 @next:  clc
-        lda     x_fp
-        adc     d_vw
-        sta     x_fp
-        bcc     :+
-        inc     x_fp+1
-:       clc
         lda     x_va
         adc     d_stride
         sta     x_va
         bcc     :+
         inc     x_va+1
-:       inc     x_rr
-        lda     x_rr
-        cmp     d_vh
+:       ldy     x_rr
+        iny
+        sty     x_rr
+        cpy     d_vh
         jcc     @row
 
 ; ---- end: R24, extents, page flip
@@ -522,15 +583,18 @@ wx_xfer:
         jsr     wrreg
         lda     pg0
         cmp     pg1
-        beq     @fl
+        beq     @flp
         lda     pg0,y
         ldx     #13
         jsr     wrreg
-@fl:
+@flp:
         lda     x_hid
         sta     pg_show
 @done:  lda     #CR_LIB
         sta     MMUCR
+.ifndef NOSEI
+        plp
+.endif
         rts
 
 wrreg:  stx     VDCA
@@ -566,12 +630,32 @@ zrun:   tax
         bne     @lw
         rts
 
-; zge_l/h[g]: mask bits of the groups >= g (16 groups)
-zge_l:  .repeat 16, i
-        .byte   (($FFFF << i) & $FFFF) & $FF
+; lb8[m]: 8 * index of the lowest set bit of m (first byte of the lowest group), hb8[m]: 8 * index of the highest set bit + 7
+.macro LB8 m
+  .repeat 8, b
+    .if (m <> 0) && ((m >> b) & 1) && ((m & ((1 << b) - 1)) = 0)
+        .byte   8 * b
+    .endif
+  .endrepeat
+  .if m = 0
+        .byte   0
+  .endif
+.endmacro
+.macro HB8 m
+  .repeat 8, b
+    .if (m <> 0) && ((m >> b) & 1) && ((m >> (b + 1)) = 0)
+        .byte   8 * b + 7
+    .endif
+  .endrepeat
+  .if m = 0
+        .byte   0
+  .endif
+.endmacro
+lb8:    .repeat 256, i
+        LB8     i
         .endrepeat
-zge_h:  .repeat 16, i
-        .byte   (($FFFF << i) & $FFFF) >> 8
+hb8:    .repeat 256, i
+        HB8     i
         .endrepeat
 
 pgmask: lda     #1              ; A = 1 << x_hid

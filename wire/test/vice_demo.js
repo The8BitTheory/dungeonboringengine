@@ -101,7 +101,7 @@ class Model {
   view(bm) {
     const d = this.d, hid = 1 - this.show;
     const prev = this.ok[hid] ? this.ext[hid] : null;
-    const e = W.encodeVdc(bm, d.vw, d.vh, d.stride, prev);
+    const e = W.encodeVdc(bm, d.vw, d.vh, d.stride, prev, PAGES[hid] + d.origin);
     for (let r = 0; r < d.vh; r++) {
       const nw = e.ext[r];
       const pv = prev ? prev[r] : [0, d.vw];

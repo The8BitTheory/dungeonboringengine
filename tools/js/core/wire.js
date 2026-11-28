@@ -441,9 +441,10 @@ function edges(d, wbuf, idb, bm, st) {
 /**
  * Transfer model: per row the write range = union of the nonzero range of the new frame and the range that was
  * nonzero on this page (prev[r] = [lo, hi) or null); runs of >= 3 equal bytes as fill (R31 + R30), the rest literal.
+ * R18/R19 per row: R19 only if the high byte of the VRAM address (base + offset) stays (base = page + origin).
  * Returns {acc (VDC accesses with ready wait), rows, ext (new ranges for this page)}.
  */
-export function encodeVdc(bm, vw, vh, stride, prev = null) {
+export function encodeVdc(bm, vw, vh, stride, prev = null, base = 0) {
   let acc = 0, rows = 0, lastEnd = -1;
   const ext = [];
   for (let r = 0; r < vh; r++) {
@@ -458,7 +459,7 @@ export function encodeVdc(bm, vw, vh, stride, prev = null) {
     if (a >= b) continue;
     rows++;
     const start = r * stride + a;
-    if (start !== lastEnd) acc += 2;                 // R18/R19
+    if (start !== lastEnd) acc += lastEnd >= 0 && ((base + start) >> 8) === ((base + lastEnd) >> 8) ? 1 : 2;   // R19 only if R18 (high byte) stays
     lastEnd = r * stride + b;
     let x = a;
     while (x < b) {

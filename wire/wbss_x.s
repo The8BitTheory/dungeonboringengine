@@ -6,3 +6,4 @@ xc_acc: .res 2                  ; test build (-DXCOUNT): VDC data accesses of th
 .endif
 mk_l:   .res 1                  ; group mask of the row being transferred (copy of rgm_l/rgm_h before they are cleared)
 mk_h:   .res 1
+x_vm1:  .res 1                  ; VW - 1
