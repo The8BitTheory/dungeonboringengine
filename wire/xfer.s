@@ -9,7 +9,7 @@
 ; The CPU work for the next run (scan, clear) runs while the VDC is busy: the wait loop is the last step before each
 ; data write. $FF00 = $7E (I/O) only inside; code and variables are outside $D000-$DFFF.
 ; Zero page: ZPB $63-$72 (saved by the stub for VIEW) and $FA-$FD.
-        .segment LIBSEG
+        .segment XFERSEG               ; first in the code area: runs with I/O on, must end below $D000
 
 VDCA    = $D600
 VDCD    = $D601

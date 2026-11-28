@@ -21,8 +21,10 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
 
 .ifdef SIM
 .define LIBSEG "LIBCODE"
+.define XFERSEG "LIBCODE"
 .else
 .define LIBSEG "CODE"
+.define XFERSEG "XFER"
 .endif
 
 .ifndef SIM
@@ -39,9 +41,10 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
 
         .segment "WBSS"
 bss_start:
-        .segment LIBSEG
+        .segment XFERSEG        ; entry at $B000 (stub: JSR LIB), then the transfer code (xfer.s), below $D000
 entry:  jmp     dispatch
         .byte   "DBW", WBW_VERSION
+        .segment LIBSEG
 
 dispatch:
         stx     argx

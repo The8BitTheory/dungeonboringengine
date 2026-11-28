@@ -49,7 +49,7 @@ int main(int argc, char **argv)
         switch (t) {
         case 1:
             a = rd16(); n = rd16();
-            if (a < 0x0200 || (a < 0x2E00 && a + n > 0x2000) || (a < 0xD000 && a + n > 0xB000)
+            if (a < 0x0200 || (a < 0x2E00 && a + n > 0x2000) || (a < 0xE000 && a + n > 0xB000)
                 || (unsigned long)a + n > 0x10000UL) return 3;
             if (fread((void *)a, 1, n, in) != n) return 2;
             break;

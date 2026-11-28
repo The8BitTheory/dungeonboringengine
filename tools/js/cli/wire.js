@@ -27,8 +27,8 @@ export function wireCli(argv, io) {
     for (const p of dwg.info.poses) io.out(`  ${p.kind} ${p.k}: cells ${p.amax - p.amin} x ${p.bmax - p.bmin}, near ${p.near}, ${p.bytes} bytes`);
     return 0;
   }
-  const inLow = cfg.load >= 0x4000 && end <= 0x8000, inHigh = cfg.load >= 0xE800 && end <= 0xFC00;
-  if (!inLow && !inHigh) throw new W.WireError(`DWG ${hex(cfg.load)}-${hex(end - 1)} outside the free bank 1 areas ($4000-$7FFF, $E800-$FBFF)`);
+  const inLow = cfg.load >= 0x4000 && end <= 0x8000, inHigh = cfg.load >= 0xF500 && end <= 0xFC00;
+  if (!inLow && !inHigh) throw new W.WireError(`DWG ${hex(cfg.load)}-${hex(end - 1)} outside the free bank 1 areas ($4000-$7FFF, $F500-$FBFF)`);
   if (cfg.vw * cfg.height > 12288) throw new W.WireError(`frame buffer ${cfg.vw * cfg.height} bytes > 12288`);
   const dir = out ? resolve(out) : resolve(dirname(toml), cfg.dir);
   mkdirSync(dir, { recursive: true });

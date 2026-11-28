@@ -142,13 +142,14 @@ SYS 3331,4,0
 
 ## 8. Memory
 
-Bank 1: `$4000–$5FFF` DMP, `$6000–$7FFF` DWG, `$8000–$AFFF` frame buffer (VW · VH ≤ 12 288), `$B000–$CFFF` lib code
-(also runs with I/O on during the transfer), `$D000–$DFFF` tables without I/O (W buffer, id buffer, row table,
-tile tables), `$E000–$E7FF` variables (page extents: used during the transfer, therefore not under I/O),
-`$E800–$FBFF` free (W3: sprites). Bank 0 as DBE (stub `$0D00`, parameter block `$0C00`, `$1C00–$3FFF` VDC-BASIC
-never written; `$1300–$1BFF` unused by dbew). Zero page as DBE (`$FA–$FD`; `$63–$72` only in `VIEW` and `GEOMSET`,
-saved by the stub). VRAM: two pages given by the game (e.g. `$0000` and `$4000`); only the viewport rectangle is
-written.
+Bank 1: `$4000–$5FFF` DMP, `$6000–$7FFF` DWG, `$8000–$AFFF` frame buffer (VW · VH ≤ 12 288), `$B000–$DFFF` lib code
+in one file: `$B000` entry, then the transfer code (segment XFER, runs with I/O on, must end below `$B400`), from
+`$B400` the rest (may lie under I/O, the lib runs with `$FF00 = $7F`); `$E000–$E7FF` variables (incl. page extents
+and row masks, read with I/O on), `$E800–$F4FF` tables (W buffer, id buffer, row table, tile tables), `$F500–$FBFF`
+free (W3: sprites; also free space behind a small DMP). Bank 0 as DBE (stub `$0D00`, parameter block `$0C00`,
+`$1C00–$3FFF` VDC-BASIC never written; `$1300–$1BFF` unused by dbew). Zero page as DBE (`$FA–$FD`; `$63–$72` only in
+`VIEW` and `GEOMSET`, saved by the stub). VRAM: two pages given by the game (e.g. `$0000` and `$4000`); only the
+viewport rectangle is written. (Layout changed 2026-11-28 after W1 round 3: code had reached `$CDC6` of `$CFFF`.)
 
 ## 9. Tests
 
