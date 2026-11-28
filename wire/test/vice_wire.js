@@ -81,6 +81,7 @@ function labels(path) {
 const VIEWS = {
   hires: () => W.parseWire({ viewport: { mode: 'hires', width_px: 512, height: 144, origin: 1608, stride: 80, depth: 6 } }),   // no [styles] (W2) in the test DWGs
   double: () => W.parseWire({ viewport: { mode: 'double', width_px: 512, height: 144, origin: 1608, stride: 80, depth: 6 } }),
+  demo: () => W.parseWire({ viewport: { mode: 'double', width_px: 288, height: 176, origin: 962, stride: 80, depth: 6, fov: 65, wall_height: 1.25 } }),   // demo/wire/view.toml without [styles]
   small: () => W.parseWire({ viewport: { mode: 'hires', width_px: 320, height: 100, origin: 4020, stride: 80, depth: 5 } }),
 };
 

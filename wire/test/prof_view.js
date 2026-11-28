@@ -18,9 +18,10 @@ const opt = (k, d) => (args.includes(k) ? args[args.indexOf(k) + 1] : d);
 const every = +opt('--every', 7), top = +opt('--top', 40);
 const one = opt('--case', null);
 
-const STYLED = readFileSync(join(ROOT, 'demo', 'wire', 'view.toml'), 'utf8');
+const STYLED = readFileSync(join(HERE, 'view512.toml'), 'utf8');
+const DEMO = readFileSync(join(ROOT, 'demo', 'wire', 'view.toml'), 'utf8');
 const vp = { hires: {}, double: { viewport: { mode: 'double', width_px: 512 } }, 'hires-styled': STYLED,
-  'double-styled': STYLED.replace(/^mode\s*=\s*"hires"/m, 'mode = "double"') }[cfgName];
+  'double-styled': STYLED.replace(/^mode\s*=\s*"hires"/m, 'mode = "double"'), demo: DEMO.replace(/\[styles[\s\S]*$/, ''), 'demo-styled': DEMO }[cfgName];
 const cfg = W.parseWire(vp);
 const dwg = W.bakeDwg(cfg);
 const d = W.parseDwg(dwg.content);

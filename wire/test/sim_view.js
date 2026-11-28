@@ -30,7 +30,8 @@ const EXTRA = args.includes('--defs') ? args[args.indexOf('--defs') + 1].split('
 const ONLY = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
 const DMP_AT = 0x4000, DWG_AT = 0x6000, FB = 0x8000;
 
-const STYLED = readFileSync(join(ROOT, 'demo', 'wire', 'view.toml'), 'utf8');   // W2: [styles.2/3/4]
+const STYLED = readFileSync(join(HERE, 'view512.toml'), 'utf8');                  // W2: [styles.2/3/4], 512 x 144 hires reference
+const DEMO = readFileSync(join(ROOT, 'demo', 'wire', 'view.toml'), 'utf8');      // demo view: double 288 x 176, fov 65, wall 1.25
 const CONFIGS = [
   { name: 'hires', vp: {} },                                          // 512 x 144 (wire/proto/measure.js)
   { name: 'double', vp: { viewport: { mode: 'double', width_px: 512 } } },
@@ -42,6 +43,9 @@ const CONFIGS = [
   { name: 'double-spr', vp: { viewport: { mode: 'double', width_px: 512 } }, spr: true },
   { name: 'hires-styled-spr', vp: STYLED, spr: true },
   { name: 'double-styled-spr', vp: STYLED.replace(/^mode\s*=\s*"hires"/m, 'mode = "double"'), spr: true },
+  { name: 'demo', vp: DEMO.replace(/\[styles[\s\S]*$/, '') },
+  { name: 'demo-styled', vp: DEMO },
+  { name: 'demo-styled-spr', vp: DEMO, spr: true },
 ];
 const SW_AT = 0x4800;
 

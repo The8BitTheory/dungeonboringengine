@@ -1,12 +1,13 @@
-# Wireframe demo view (docs/specs/W1-wireframe.md 3): hires 512 x 144, centered in the 640 x 200 bitmap
+# Wireframe demo view (docs/specs/W1-wireframe.md 3): double 144 x 176 logical pixels (288 x 176 native) in the left half of
+# the 640 x 200 bitmap (logical 320 x 200), 8 logical pixels / 12 lines left for the UI frame around it
 [viewport]
-mode     = "hires"
-width_px = 512
-height   = 144
-origin   = 1608          # line 20, byte 8: 20 * 80 + 8
+mode     = "double"
+width_px = 288
+height   = 176
+origin   = 962           # line 12, byte 2: 12 * 80 + 2
 stride   = 80
-fov      = 100
-wall_height = 0.75
+fov      = 65
+wall_height = 1.25
 depth    = 6
 
 [anim]

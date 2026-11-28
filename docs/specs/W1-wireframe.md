@@ -648,3 +648,27 @@ Open:
   code (left chains, unrolled loops).
 - More than 32 sprites in view are dropped (no limit in the model).
 - The item scan walks all cells of the pose rectangle (≈ 20 000 cycles per frame with items).
+
+## Demo view 144 × 176 double (2026-11-28, on top of 1c2d2aa)
+
+User decision: the view takes the left half of a logical 320 × 200 screen (double mode, 144 × 176 logical = 288 × 176
+native, origin line 12 byte 2 = 962, 8 logical pixels / 12 lines left for the UI frame), geometry fov 65, wall height
+1.25 (model previews: fov 100 / 0.75 leaves the walls a flat band in the upright view). The demo runs in FAST all the
+time. The sim65 / profiler configs `hires-styled`, `double-styled` (and `-spr`) keep the old demo view
+(`wire/test/view512.toml`, 512 × 144 hires, fov 100, wall 0.75) so the numbers above stay comparable; new configs
+`demo`, `demo-styled`, `demo-styled-spr` read `demo/wire/view.toml`; `vice_wire.js --variant demo` = demo view without styles.
+
+Baseline (lib 1c2d2aa, unchanged):
+
+| measurement | value |
+|---|---|
+| sim65 render, `demo` (all 1 280 cases of the subset) | 81 116 cycles (turn poses 91 151, step poses 74 427) |
+| sim65 render, `demo-styled` | 137 891 cycles |
+| sim65 render, `demo-styled-spr` (10 test objects per frame) | 379 294 cycles |
+| sim65 render, `hires` (reference, unchanged) | 148 180 cycles |
+| VICE `vice_wire.js --mode full --variant demo --plain`, 67 frames | 113.4 ms per VIEW (CIA), 948 accesses avg (14.2 ms) |
+| VICE `vice_demo.js --styles` | 655 ms per animated key (steps 592, turns 835) |
+| VICE `vice_demo.js --sprites --styles` | 706 ms per animated key (steps 650, turns 886) |
+
+So the transfer (≈ 113 − 44 ≈ 69 ms of an unstyled VIEW) now dominates: 176 rows instead of 144, while the render
+shrinks with the column count (144 instead of 512).
