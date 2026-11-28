@@ -4,7 +4,9 @@
 //
 // Usage: node wire/test/vice_demo.js [--keys WSAD...] [--styles] [--port N] [--timeout S] [--no-build]
 //                                    [--z64k [--shots DIR] [--at 0,1,3]]
-//   Default: DWG without [styles] (--styles: styled DWG of demo/wire/view.toml, W2).
+//   Default: DWG without [styles] (--styles: styled DWG of demo/wire/view.toml, W2) and without goblins (--sprites: W3, the 3 goblins
+//   (--nodraw: goblins move and block in the model but are not drawn: checks demo.bas and the object list against a lib without
+//   sprite drawing) of demo.bas with SW set at $4800: the model draws them (render(..., scene)), a blocked MOVE also steps them and redraws).
 //   VICE flow (as test/vice_demo.js of DBE): the harness stops at the Kernal GETIN ($FFE4); at the prompt of demo.bas (BASIC line
 //   2000, empty keyboard buffer) it reads the 32 KB of VRAM (`bank vdc`), pg_show, and compares with the model; then it writes the
 //   next key into the keyboard buffer ($034A, count $D0). Event driven; the end is the last prompt (quit). Port 6640-6644.
@@ -23,6 +25,7 @@ import { move } from '../../tools/js/core/move.js';
 import { encodePng } from '../../tools/js/core/io/png.js';
 import * as vs from '../../test/lib/vice.js';
 import * as db from '../../demo/wire/build.js';
+import { GoblinSim } from '../../test/vice_demo.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = dirname(dirname(HERE));
@@ -35,8 +38,32 @@ const TOUR = 'WWWWSSADADQWWEETWWWQDQWWAAWDDSEEWWWWTWWSSSDAQWAAEWDTWWWWWWSSSA';
 const args = process.argv.slice(2);
 const opt = (n, d = null) => { const i = args.indexOf(`--${n}`); return i < 0 ? d : args[i + 1]; };
 const flag = (n) => args.includes(`--${n}`);
-const KEYS = (opt('keys', TOUR)).toUpperCase();
+/** Sprite tour: shortest key path (W, Q, E) from the start to the first goblin route (13, 3) facing north, then turns and steps
+ *  among the goblins (their routes are in demo.bas 620-640), so that goblins are seen, pass by and block. */
+function spriteTour(map) {
+  const goal = (c, v) => c === 3 * map.width + 13 && v === 0;
+  const seen = new Map([[`${map.start},${map.direction}`, '']]);
+  let q = [[map.start, map.direction]];
+  while (q.length) {
+    const nq = [];
+    for (const [c, v] of q) {
+      const path = seen.get(`${c},${v}`);
+      if (goal(c, v)) return path + 'WWSSQEWWAADDEEQWTWWWSSWWQQWWEWSWWQWWWWEEWSSAD';
+      for (const k of 'WQE') {
+        const m = move(map, c, v, [], ACTION[k]);
+        if (m.x !== 0 || seen.has(`${m.pos},${m.dir}`)) continue;
+        seen.set(`${m.pos},${m.dir}`, path + k);
+        nq.push([m.pos, m.dir]);
+      }
+    }
+    q = nq;
+  }
+  throw new Error('no path to the goblin area');
+}
+
+let KEYS = (opt('keys', TOUR)).toUpperCase();
 const STYLES = flag('styles');
+const SPRITES = flag('sprites');                      // W3: goblins (default off until the assembly renderer draws sprites)
 const TMO = parseInt(opt('timeout', flag('z64k') ? '1200' : '600'), 10);
 const hex = (v, n = 4) => v.toString(16).padStart(n, '0');
 
@@ -52,9 +79,16 @@ function frame(vram, base) {
   rect(60, 16, 520, 152);
 }
 
+let SWSET = null;                                      // parsed goblin set (W3)
+const DEMO_BAS = join(ROOT, 'demo', 'wire', 'demo.bas');
+const toObjs = (bytes) => bytes.map((b) => ({ cell: b[0] | (b[1] << 8), set: b[2], dir: b[3], phase: b[4], flags: b[5], hidden: false, noblock: false }));
+
 class Model {
-  constructor(d, map, nostyles) {
+  constructor(d, map) {
     this.d = d; this.map = map;
+    this.gs = SPRITES ? new GoblinSim(DEMO_BAS, map.width) : null;   // routes of demo.bas, one step per key
+    this.objs = this.gs ? toObjs(this.gs.objects()) : [];
+    this.scene = SPRITES && !flag('nodraw') ? { objs: this.objs, sets: [SWSET, null, null, null, null, null, null, null], mapW: map.width, mapH: map.height } : null;
     this.tile = W.mapAccess(map);
     this.vram = new Uint8Array(65536);
     for (const b of PAGES) frame(this.vram, b);
@@ -80,7 +114,10 @@ class Model {
     return e.acc;
   }
 
-  render(x, y, v, pose) { return W.render(this.d, this.tile, { x, y, v, pose }).bitmap; }
+  render(x, y, v, pose) {
+    if (this.scene) this.scene.objs = this.objs;
+    return W.render(this.d, this.tile, { x, y, v, pose }, this.scene).bitmap;
+  }
   xy(c) { return { x: c % this.map.width, y: Math.floor(c / this.map.width) }; }
 
   /** demo.bas line 230: first view. */
@@ -90,9 +127,19 @@ class Model {
   key(k) {
     const act = ACTION[k];
     const old = { ...this.xy(this.pos), v: this.dir };
-    const mv = move(this.map, this.pos, this.dir, [], act);
-    if (mv.x !== 0) return { moved: false, frames: 0 };
-    this.pos = mv.pos; this.dir = mv.dir;
+    const mv = move(this.map, this.pos, this.dir, this.objs, act);   // MOVE sees the object list of the previous step
+    const moved = mv.x === 0;
+    if (moved) { this.pos = mv.pos; this.dir = mv.dir; }
+    if (this.gs) {                                      // demo.bas 2112: goblins step after every key (blocked or not), then POKE
+      this.gs.step(this.pos);
+      this.objs = toObjs(this.gs.objects());
+    }
+    if (!moved) {
+      if (!this.gs) return { moved: false, frames: 0 };   // line 2111: blocked, nothing is drawn
+      const q = this.xy(this.pos);
+      this.view(this.render(q.x, q.y, this.dir, 0));
+      return { moved: false, frames: 1 };
+    }
     const neu = { ...this.xy(this.pos), v: this.dir };
     const n = W.animFrames(this.d, act);
     for (let k1 = 1; k1 <= n; k1++) {
@@ -105,7 +152,7 @@ class Model {
 }
 
 function setup() {
-  const r = db.build({ nostyles: !STYLES, libs: !flag('no-build') });
+  const r = db.build({ nostyles: !STYLES, sprites: SPRITES, libs: !flag('no-build'), trapexit: true });
   return r;
 }
 
@@ -127,7 +174,7 @@ function labels(path) {
 }
 
 async function runVice(disk, boot, port, outdir) {
-  const lbl = labels(join(ROOT, 'build', 'wire', 'wlib.lbl'));
+  const lbl = labels(join(db.LIBDIR, 'wlib.lbl'));
   const res = { prompts: [], errors: [], keysSent: 0 };
   const vramf = join(outdir, 'vram.bin');
   const send = KEYS;
@@ -167,7 +214,7 @@ async function runVice(disk, boot, port, outdir) {
       res.keysSent++;
     }
   };
-  const a = ['-default', '-warp', '-sounddev', 'dummy', '-80col', '-VDC64KB', '-drive8type', '1581', '+drive8truedrive', '-trapdevice8',
+  const a = ['-default', '-warp', '-sounddev', 'dummy', '-debugcart', '-80col', '-VDC64KB', '-drive8type', '1581', '+drive8truedrive', '-trapdevice8',
     '-8', disk, '-autostartprgmode', '1', '-autostart', boot, '-limitcycles', '3000000000'];
   const [, rc] = await vs.runVice(a, port, TMO, script);
   res.rc = rc;
@@ -226,7 +273,7 @@ function rawToPng(raw, png) {
 }
 
 function z64kShot(keys, png, outdir, name) {
-  const r = db.build({ nostyles: !STYLES, keys, out: outdir, libs: false });
+  const r = db.build({ nostyles: !STYLES, sprites: SPRITES, keys, out: outdir, libs: false });
   const raw = png.replace(/\.png$/, '.raw');
   if (existsSync(raw)) rmSync(raw);
   const py = join(HERE, 'z64k_shot.py');
@@ -237,8 +284,10 @@ function z64kShot(keys, png, outdir, name) {
 // ------------------------------------------------------------------ main
 async function main() {
   const build = setup();
+  if (SPRITES) SWSET = W.parseSw(build.sw.content);
+  if (SPRITES && !opt('keys')) KEYS = spriteTour(build.map);
   const d = W.parseDwg(build.dwg.content);
-  console.log(`demo disk ${build.disk}: DWG ${build.dwg.info.total} bytes, ${build.cfg.widthPx} x ${build.cfg.height}${STYLES ? ' (with styles)' : ' (no styles)'}, ${KEYS.length} keys`);
+  console.log(`demo disk ${build.disk}: DWG ${build.dwg.info.total} bytes, ${build.cfg.widthPx} x ${build.cfg.height}${STYLES ? ' (with styles)' : ' (no styles)'}${SPRITES ? ', goblins' : ', no sprites'}, ${KEYS.length} keys`);
   if (flag('z64k')) {
     const shots = opt('shots', join(ROOT, 'build', 'demo', 'wire', 'shots'));
     mkdirSync(shots, { recursive: true });

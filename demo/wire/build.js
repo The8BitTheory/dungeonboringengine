@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Wireframe demo (docs/specs/W1-wireframe.md): builds build/demo/wire/ with the disk dbew-demo.d81.
 //   node demo/wire/build.js [--view FILE] [--nostyles] [--keys STRING]   (view default demo/wire/view.toml)
+//   --nosprites no goblins: demo.bas without the @S: lines (W3 sprite set, SPRITESET, object list); default: sprites on, goblin.sw
+//               ($4800, built from build/demo/art/goblin.png which this script generates with DBE's makeGoblinPng) on the disk
 //   --nostyles  DWG without the [styles] table (until W2 exists in the assembly renderer)
 //   --keys S    key hook build for tests: demo.bas takes the keys from S (W S A D Q E T, no X) instead of GETKEY and ends
 //               with the debug cartridge ($D7FF = 0) when they are used up (disk dbew-demo-keys.d81)
@@ -11,12 +13,15 @@ import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as W from '../../tools/js/core/wire.js';
+import * as SW from '../../tools/js/core/wspr.js';
+import { makeGoblinPng } from '../build.js';
 import * as M from '../../tools/js/core/map.js';
 import { tok, bootPrg, VDC, VERSION } from '../build.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
 export const OUT = join(ROOT, 'build', 'demo', 'wire');
+export const LIBDIR = process.env.DBEW_BUILD || join(ROOT, 'build', 'wire');   // dbew.lib / dbew.lo / wlib.lbl (env DBEW_BUILD: another build)
 
 function sh(cmd, args) {
   const r = spawnSync(cmd, args, { stdio: ['ignore', 'ignore', 'inherit'] });
@@ -24,7 +29,7 @@ function sh(cmd, args) {
 }
 
 /** Builds all files; returns {disk, files, cfg, dwg, map}. */
-export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = false, keys = null, disk: diskName = null, libs = true } = {}) {
+export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = false, keys = null, disk: diskName = null, libs = true, sprites = true, trapexit = false } = {}) {
   mkdirSync(out, { recursive: true });
   if (libs) {                                           // libs = false: use the existing build/dbe*.stub and build/wire/dbew.lib
     sh('sh', [join(ROOT, 'engine', 'build.sh')]);
@@ -36,23 +41,36 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
   if (cfg.load !== 0x6000) throw new Error(`demo.bas expects the DWG at $6000 (load = ${cfg.load})`);
   const m = M.loadsToml(readFileSync(join(ROOT, 'demo', 'demo.toml'), 'utf8'), 'demo.toml');
   const files = { 'demo.dmp': join(out, 'demo.dmp'), 'wire.dwg': join(out, 'wire.dwg') };
+  let sw = null;
+  if (sprites) {                                        // goblin set: png from the DBE demo build, SW v1 at $4800
+    const png = join(ROOT, 'build', 'demo', 'art', 'goblin.png');
+    mkdirSync(dirname(png), { recursive: true });
+    makeGoblinPng(png);
+    const tomlPath = join(HERE, 'goblin.toml');
+    sw = SW.buildSw(readFileSync(tomlPath, 'utf8'), (p) => { const f = join(dirname(tomlPath), p); return existsSync(f) ? new Uint8Array(readFileSync(f)) : null; });
+    files['goblin.sw'] = join(out, 'goblin.sw');
+    writeFileSync(files['goblin.sw'], sw.bytes);
+  }
   writeFileSync(files['demo.dmp'], M.toDmp(m, 0x4000));
   writeFileSync(files['wire.dwg'], dwg.bytes);
   const prog = join(out, 'demo.prg');
-  let bas = join(HERE, 'demo.bas');
-  if (keys !== null) {
-    bas = join(out, 'demo-keys.bas');
-    writeFileSync(bas, keyHook(readFileSync(join(HERE, 'demo.bas'), 'utf8'), keys));
+  let text = readFileSync(join(HERE, 'demo.bas'), 'utf8')
+    .split('\n').filter((l) => !(sprites ? l.startsWith('@N:') : l.startsWith('@S:'))).map((l) => l.replace(/^@[SN]:/, '')).join('\n');
+  if (keys !== null) text = keyHook(text, keys);
+  if (trapexit) {                                       // tests: an error ends the emulator through the debug cartridge: exit code = BASIC error number (9000) or 100 + a / ds (9100)
+    text = text.replace('9000 trap:slow:', '9000 trap:slow:bank 15:poke dec("d7ff"),er:').replace('9100 trap:slow:', '9100 trap:slow:bank 15:poke dec("d7ff"),100+a:');
   }
+  const bas = join(out, 'demo-prep.bas');
+  writeFileSync(bas, text);
   tok(bas, prog, '0x4001');
   const boot = bootPrg(out);
   const disk = join(out, diskName || (keys !== null ? 'dbew-demo-keys.d81' : 'dbew-demo.d81'));
   if (existsSync(disk)) rmSync(disk);
   sh('c1541', ['-format', 'dbew demo,01', 'd81', disk, '-write', boot, 'boot', '-write', join(VDC, 'vdcbasic3.bin'), 'vdcbasic3',
     '-write', join(ROOT, 'build', `dbe${VERSION}.stub`), `dbe${VERSION}.stub`,
-    '-write', join(ROOT, 'build', 'wire', 'dbew.lib'), 'dbew.lib', '-write', join(ROOT, 'build', 'wire', 'dbew.lo'), 'dbew.lo', '-write', prog, 'demo',
+    '-write', join(LIBDIR, 'dbew.lib'), 'dbew.lib', '-write', join(LIBDIR, 'dbew.lo'), 'dbew.lo', '-write', prog, 'demo',
     ...Object.entries(files).flatMap(([n, p]) => ['-write', p, n])]);
-  return { disk, files, cfg, dwg, map: m };
+  return { disk, files, cfg, dwg, map: m, sw, sprites };
 }
 
 /** Key hook: line 2000 reads the next key of the list (ks$), the end of the list ends VICE/Z64K through $D7FF. */
@@ -64,6 +82,6 @@ function keyHook(text, keys) {
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const a = process.argv.slice(2);
   const view = a.includes('--view') ? a[a.indexOf('--view') + 1] : undefined;
-  const r = build({ view, nostyles: a.includes('--nostyles'), keys: a.includes('--keys') ? a[a.indexOf('--keys') + 1] : null });
+  const r = build({ view, nostyles: a.includes('--nostyles'), sprites: !a.includes('--nosprites'), keys: a.includes('--keys') ? a[a.indexOf('--keys') + 1] : null });
   console.log(`${r.disk}: DWG ${r.dwg.info.total} bytes, ${r.cfg.widthPx} x ${r.cfg.height}`);
 }
