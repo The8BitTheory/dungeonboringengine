@@ -151,7 +151,10 @@ XFERX); the remaining mode differences in `render.s` are `.if LIBMODE` blocks, t
 `GEOMSET` rejects a DWG of the other mode with A = 7 (`E_MODE`).
 
 Bank 1: `$4000–$5FFF` DMP, `$6000–$7FFF` DWG, `$8000–$9F3F` frame buffer (VW · VH ≤ **8 000** = 160 × 200 logical
-double; 12 288 until W1c, 9 216 until "Render for the demo view"), `$9F40–$DFFF` lib code in one file (load address
+double; 12 288 until W1c, 9 216 until "Render for the demo view"; with openings (W4) VW · VH ≤ `$1600` and NC ≤ 256,
+because `$9600–$9F0F` then holds the W4 buffers: per column (256 each) cell number, first / end row of the opening,
+layer-2 W low / high and id at `$9600 … $9B00`, the kept faces (11 × 48 bytes) at `$9C00–$9E0F`, the blit masks VM2 /
+LVM (128 each) at `$9E10–$9F0F`; `GEOMSET` clears `$9600–$96FF`), `$9F40–$DFFF` lib code in one file (load address
 `$9F40`): `$9F40–$AFFF` segment XFERX (transfer `xfer.s`, the mode file, quarter-square multiply; runs with I/O on or
 off, bank 1 RAM below `$C000`), `$B000` entry (segment XFER, 7 bytes, until `$B3FF` free), from
 `$B400` the rest (may lie under I/O, the lib runs with `$FF00 = $7F`); `$E000–$E7FF` variables (incl. page extents
@@ -942,3 +945,109 @@ User decision: 144 rows instead of 176 (origin unchanged at line 12, 44 lines fr
 
 The forecast of ≈ 15 % did not hold: the removed rows were mostly empty (ceiling / floor beyond the walls), and empty
 rows already cost only ≈ 45 cycles in the transfer; the cost is in the non-empty rows and the render.
+
+## Openings (W4) (model, 2026-11-28, on top of 505dade)
+
+User decision: a window shows what lies behind it only through its opening, not over the whole wall face. Styles
+with an opening: window (style 3) and arch (style 4); the grating (style 2) stays fully see-through (bars as pattern
+lines). One level only. Normative: `render`, `openings`, `edges` (layer 2), `decorate`, `blit` in `wire.js`.
+
+`view.toml`: `[styles.<n>] opening = [u0, u1, v0, v1]` (face coordinates as the pattern lines, u0 < u1, v0 < v1).
+Demo: window `[0.2, 0.8, 0.3, 0.85]` (inside its frame lines), arch `[0.2, 0.8, 0.0, 0.8]`. The opening's outline is
+drawn by the style's pattern lines (already there for window and arch).
+
+DWG (compatible extension of the W2 style table): byte 1 of the style table = 1 when openings follow; then after the NSTY
+pattern offsets NSTY records of 6 bytes: u0, u1 (0 … 255; u0 = u1 = 0: no opening), c(v1) (word, top line of the
+opening), c(v0) (word, bottom line). Height classes as the pattern lines (`c = round(G · 2^20 · (eye − v))`). Limits
+with openings (CLI and `GEOMSET`, A = 6): VW · VH ≤ `$1600` (5 632) and NC ≤ 256, because the buffers lie at
+`$9600–$9F0F` (section 8). SW images at most 127 bytes wide (CLI, `SPRITESET` A = 1).
+
+Algorithm (additions to 5 and W2/W3):
+1. Face loop: a face whose style has an opening is **occluding** for the depth pass (whatever the tile flags say) and
+   is collected for W2 as an occluding face (pattern lines, no outline; visibility by plane id). The first
+   `MAXZF` = 48 faces of the depth pass (face order) are kept for W4 with their cell number: cells are numbered
+   1, 2, … in face-loop order when they have their first opening face; other faces have 0.
+2. Clip columns: for every kept opening face f (face order): xa = colOf(u0), xb = colOf(u1); columns x = max(xa, 0) …
+   min(xb, NC − 1) with idb[x] = id of f (faces with the same id never overlap) get cell[x] = cell of f and the rows
+   yt < y < yb, where yt / yb lie on the screen-space lines through (xa, rowOf(faceW(xa), c(v1))) and
+   (xb, rowOf(faceW(xb), c(v1))) (bottom: c(v0)): y(x) = ya + ⌊(2 (x − xa)(yb − ya) + n) / 2n⌋, n = xb − xa
+   (n = 0: ya) — the DDA of the pattern lines, so the clip boundary meets the frame pixels.
+3. Layer 2 (only if there are clip columns): w2 / id2 = nearest surface over the kept faces, same DDA and tie rule as
+   the depth pass, in the clip columns only, skipping the faces whose cell number equals cell[x] (the opening faces of
+   the same cell are see-through there: the hole through a window or arch block). Openings of other cells act as
+   occluding walls.
+4. Edge pass as before (layer 1; the opening face has its top / bottom edges and its vertical edges like a wall), then
+   the edge pass over (w2, id2): only clip columns, pairs only of two clip columns, pixels only inside the rows of
+   their column.
+5. W2 lines and W3 sprites: a pixel (x, y) is visible if it is visible in layer 1 as before, or if x is a clip column,
+   yt < y < yb and it is visible in layer 2: occluding faces id2[x] = id, opening faces and non-occluding faces
+   faceW(x) ≥ w2[x], sprites W ≥ w2[x].
+
+Consequences: window / arch faces merge with coplanar walls into one plane (no vertical edge between a window cell
+and its wall neighbours). The arch keeps its bottom edge across the doorway (threshold). Reveals (the side faces of the
+neighbouring wall cells) show only where they fall inside [u0, u1]; at the demo frame width 0.2 they mostly hide behind
+the frame.
+
+Model numbers (demo-styled, all 5 040 cases of the demo map): 1 970 frames (39 %) have clip columns, on average 30.0
+(max 144); at most 25 depth-pass faces per frame (34 in the 288 / 256 × 152 test configs, under `MAXZF`).
+Previews: scratchpad `w4/p1.png` … `p3.png` (before / after).
+
+### Result W4 (render side, 2026-11-28)
+
+Files: `wire/w4.s` (new: `w4pose`, `w4geo`, `zfpush`, `ropen`/`oface`/`odds`/`odda`, `rz2`, `redges2`, `plot2`/`vr2`,
+`cls2`, `spanb`, `vis2`, `lx_w4`; segments XFER, XFERX and LOWSEG), hooks in `render.s` (`face_in`: `zocc` =
+`cocc | opst[style]`, `dpush` stores it, `zfpush` before `zpass`; `cellfaces` resets the cell number; `wv_render` calls
+`ropen` after `rfaces` and `redges2` after `redges`; `lstart` also computes faceW for opening faces; `vline` and the
+y-major loop ask `vis2` when layer 1 fails; the x-major loop sends invisible pixels to `lx_w4` through a patched branch
+when the frame has clip columns), the blits in `mode_d.s` / `mode_h.s` (`colvis2`: VM2 per destination byte; per line
+`blvm` builds LVM = VM | the VM2 columns whose opening contains the row, the inner loops read LVM through patched
+operands), `wlib.s` (`GEOMSET`: limits with openings, `w4geo`; `SPRITESET`: image width ≤ 127 bytes, now in XFER).
+Variables in `wbss_r.s` (W4 block, ≈ 75 bytes), buffers `$9600–$9F0F` (section 8). Tie and order rules as in the model:
+the depth pass of layer 2 is strict (`w > w2`), faces in face order, the clip DDA per column with the remainder kept in
+24 bits (both lines in one loop).
+
+Tests: `sim_view.js` with openings in `demo/wire/view.toml` and `wire/test/viewref.toml` (test views now hires 256 × 152
+and double 288 × 152, see "Openings (W4)"): all 11 configurations byte-identical with `render()`, masks without missing
+bits; `--full` for demo-styled, demo-styled-spr, hires-styled-spr, double-styled-spr: 5 040 direct (+ 14 376 `VIEW`)
+frames each, all equal. New checks: `GEOMSET` with openings and VW · VH = 6 336 returns 6.
+
+Cycles (sim65, 1 280 cases; before = render code of 505dade with the test views of this round and the views without
+`opening` (old semantics), after = W4 code with openings):
+
+| config | before | after | change |
+|---|---|---|---|
+| demo | 72 615 | 73 178 | +0.8 % (hooks, no style table) |
+| demo-styled | 124 787 | 128 330 | +2.8 % |
+| demo-styled-spr | 261 175 | 269 645 | +3.2 % |
+| hires (256 × 152) | 100 388 | 101 217 | +0.8 % |
+| double (288 × 152) | 89 665 | 90 446 | +0.9 % |
+| hires-styled | 174 657 | 192 015 | +9.9 % |
+| double-styled | 158 566 | 168 624 | +6.3 % |
+| hires-spr | 480 596 | 485 038 | +0.9 % |
+| double-spr | 296 111 | 297 782 | +0.6 % |
+| hires-styled-spr | 555 654 | 587 704 | +5.8 % |
+| double-styled-spr | 365 802 | 384 165 | +5.0 % |
+
+So W4 is not cheaper overall: behind the demo windows there is mostly nothing (outside tile), so little drawing is
+saved, while the opening work is paid in 39 % of the frames. Split of the demo-styled difference (JS profiler, every 4th
+case, the same code with and without `opening`): drawing saved ≈ −8 000 (vertical runs, line loops); added ≈ +11 000:
+layer-2 edge pass ≈ 4 300 (`redges2`, `cls2`, `plot2`, `vr2`), clip DDA ≈ 3 000 (`odda`), layer-2 depth pass ≈ 1 900
+(`rz2`, incl. one `ddw` division per face in the clip range), `zfpush` ≈ 1 100 (every face of a styled frame), opening
+set-up (`colof`, `rowof`, `ddw`) ≈ 2 000. Max case (prof_view sample): 454 000 instead of 380 000.
+
+Steps kept: `opst` once per `GEOMSET` (−600 per styled frame); `OCEL` cleared only over the clip columns of the last
+frame (`GEOMSET` clears all; −1 400); both clip lines in one column loop, clamping inline (−570); direct pixel plot of
+the layer-2 tops / bottoms (`plot2` with `PX8` of the mode file instead of `pxcol` + `vrun`; −900).
+
+Not done (estimates): dW of the depth pass kept per face (`rz2`/`oface` without `ddw`; ≈ −600 per frame, needs 120 bytes
+and `MAXZF` 40); run-based layer-2 edge pass like `redges` (≈ −2 000); `zfpush` only of faces that can lie behind an
+opening (unknown before the face loop ends).
+
+VICE: `vice_wire.js --mode full --variant hires,double,small,demo` (variants without styles, W4 inactive): 67/67 equal
+each, `--plain` (demo 89.1 ms per VIEW, 89.0 at 505dade) and with the access counter builds (demo 90.5 ms).
+`vice_demo.js --sprites --styles` (openings active): all 72 prompts equal, 557 ms per animated key (steps 517, turns
+688; 553 / 508 / 695 at 505dade); `vice_demo.js --styles`: all 63 prompts equal, 515 ms.
+
+Code (final): double build XFERX `$9F40–$AF6D` (146 bytes free), XFER `$B000–$B39B` (100 free), CODE `$B400–$DF95`
+(106 free), LOW `$1300–$1BBC` (67 free); hires build XFERX to `$AF8B`, CODE to `$DF59`, LOW to `$1BBC`; the access
+counter builds link with 62 (double) / 30 (hires) bytes left in XFERX. Code space is now used up in all areas.

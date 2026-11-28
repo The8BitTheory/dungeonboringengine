@@ -62,6 +62,7 @@ export function buildSw(text, resolve) {
       const w = Math.max(1, Math.round(bw * sx)), h = Math.round(bh * sy);
       if (h < 2) continue;
       const wb = Math.ceil(w / ppb);
+      if (wb > 127) throw new SprWError(`image ${bw} x ${bh}, scale ${s}: ${wb} bytes wide > 127 (W4 line masks)`);
       const data = new Uint8Array(wb * h * 2);
       for (let v = 0; v < h; v++) {
         for (let u = 0; u < w; u++) {

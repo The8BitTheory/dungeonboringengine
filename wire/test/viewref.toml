@@ -1,9 +1,9 @@
-# Reference view of the sim65 / profiler configs (hires-styled, double-styled; since FB_MAX 8000): hires 320 x 176, fov 100, wall 0.75,
+# Reference view of the sim65 / profiler configs (hires-styled, double-styled; since W4: hires 256 x 152, before 320 x 176), fov 100, wall 0.75,
 # styles of the old demo view (512 x 144 until 2026-11-28, file view512.toml). The double configs use width 288 (views.js).
 [viewport]
 mode     = "hires"
-width_px = 320
-height   = 176
+width_px = 256
+height   = 152
 origin   = 960           # line 12, byte 0: 12 * 80
 stride   = 80
 fov      = 100
@@ -27,6 +27,8 @@ lines = [["v", 0.2, 0, 1], ["v", 0.4, 0, 1], ["v", 0.6, 0, 1], ["v", 0.8, 0, 1]]
 [styles.3]
 lines = [["v", 0.2, 0.3, 0.85], ["v", 0.8, 0.3, 0.85], ["h", 0.3, 0.2, 0.8], ["h", 0.85, 0.2, 0.8],
          ["v", 0.5, 0.3, 0.85], ["h", 0.575, 0.2, 0.8]]
+opening = [0.2, 0.8, 0.3, 0.85]        # W4
 
 [styles.4]
 lines = [["v", 0.2, 0, 0.8], ["v", 0.8, 0, 0.8], ["h", 0.8, 0.2, 0.8]]
+opening = [0.2, 0.8, 0.0, 0.8]

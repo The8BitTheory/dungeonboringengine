@@ -17,6 +17,8 @@ export const MODE_HIRES = 0, MODE_DOUBLE = 1;
 export const SIDE_NEAR = 0, SIDE_FAR = 1, SIDE_LEFT = 2, SIDE_RIGHT = 3;
 export const HDR = 40, POSEHDR = 24, NEARLEN = 12;
 export const NOEDGE = 255;
+export const MAXZF = 48;                               // W4: depth-pass faces that take part in openings / layer 2
+export const W4_FB = 0x1600, W4_NC = 256;              // W4: with openings VW * VH <= $1600, NC <= 256 (buffers $9600)
 const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];          // N E S W
 const NBI = [0, 0, -1, 1], NBJ = [-1, 1, 0, 0];        // neighbour cell beyond the face: near, far, left, right
 
@@ -59,6 +61,7 @@ export function parseWire(text) {
     dir: out.dir || '.',
     load: out.load === undefined ? 0x6000 : out.load,
     styles: d.styles === undefined ? null : parseStyles(d.styles),
+    openings: d.styles === undefined ? null : parseOpenings(d.styles),
   };
   if (cfg.vw > cfg.stride) throw new WireError(`width ${cfg.vw} bytes > stride ${cfg.stride}`);
   return cfg;
@@ -80,6 +83,22 @@ export function parseStyles(st) {
     });
     if (lines.length > 32) throw new WireError(`styles.${k}: at most 32 lines`);
     m.set(n, lines);
+  }
+  return m;
+}
+
+/**
+ * W4: [styles.<n>] opening = [u0, u1, v0, v1] (face coordinates as the pattern lines, u0 < u1, v0 < v1) -> Map n ->
+ * opening. A face of such a style is OCCLUDING for the depth pass; through the opening the view continues (one level).
+ */
+export function parseOpenings(st) {
+  const m = new globalThis.Map();
+  for (const [k, v] of Object.entries(st)) {
+    if (v.opening === undefined) continue;
+    const o = v.opening;
+    const ok = Array.isArray(o) && o.length === 4 && o.every((x) => typeof x === 'number' && x >= 0 && x <= 1) && o[0] < o[1] && o[2] < o[3];
+    if (!ok) throw new WireError(`styles.${k}.opening: [u0, u1, v0, v1] with 0 <= u0 < u1 <= 1, 0 <= v0 < v1 <= 1`);
+    m.set(Number(k), o);
   }
   return m;
 }
@@ -207,9 +226,10 @@ export function bakeDwg(cfg) {
     const g = cam.fy * cfg.wallHeight / cam.k * 1048576;               // y = horizon + G (eye - v) W, G scaled 2^20
     const cv = (v) => Math.round(g * (cfg.eye - v));
     const nsty = Math.max(0, ...cfg.styles.keys());
-    const head = [nsty, 0, ...le16(cv(1)), ...le16(cv(0))];
+    const nop = cfg.openings ? cfg.openings.size : 0;
+    const head = [nsty, nop ? 1 : 0, ...le16(cv(1)), ...le16(cv(0))];
     const pats = [];
-    let po = head.length + 2 * nsty;
+    let po = head.length + 2 * nsty + (nop ? 6 * nsty : 0);
     const offs = [];
     for (let n = 1; n <= nsty; n++) {
       const lines = cfg.styles.get(n);
@@ -224,7 +244,15 @@ export function bakeDwg(cfg) {
       pats.push(...b);
       po += b.length;
     }
-    sty = Uint8Array.from([...head, ...offs, ...pats]);
+    const ops = [];                                     // W4: per style u0, u1 (0 ... 255; 0, 0 = none), c(v1), c(v0)
+    if (nop) {
+      for (let n = 1; n <= nsty; n++) {
+        const o = cfg.openings.get(n);
+        if (!o) { ops.push(0, 0, 0, 0, 0, 0); continue; }
+        ops.push(Math.round(o[0] * 255), Math.round(o[1] * 255), ...le16(cv(o[3])), ...le16(cv(o[2])));
+      }
+    }
+    sty = Uint8Array.from([...head, ...offs, ...ops, ...pats]);
     oSty = total;
     total += sty.length;
   }
@@ -274,7 +302,12 @@ export function parseDwg(c) {
   d.styles = null;
   if (u16(26)) {
     const o = u16(26), n = c[o];
-    d.styles = { ctop: s16(c[o + 2], c[o + 3]), cbot: s16(c[o + 4], c[o + 5]), pat: [null] };
+    d.styles = { ctop: s16(c[o + 2], c[o + 3]), cbot: s16(c[o + 4], c[o + 5]), pat: [null], open: [null] };
+    for (let k = 1; k <= n; k++) {                    // W4: openings (byte 1 bit 0)
+      const q = o + 6 + 2 * n + 6 * (k - 1);
+      d.styles.open.push((c[o + 1] & 1) && c[q] < c[q + 1]
+        ? { u0: c[q], u1: c[q + 1], ct: s16(c[q + 2], c[q + 3]), cb: s16(c[q + 4], c[q + 5]) } : null);
+    }
     for (let k = 1; k <= n; k++) {
       const po = u16(o + 6 + 2 * (k - 1));
       const lines = [];
@@ -343,9 +376,13 @@ export function render(d, tile, pos, scene = null) {
   const v = pos.v, fx = DX[v], fy = DY[v], rx = DX[(v + 1) & 3], ry = DY[(v + 1) & 3];
   const sideFace = [(v + 2) & 3, v, (v + 3) & 3, (v + 1) & 3];
   const deco = [];                                    // W2: faces with outline and/or pattern lines
+  const zf = [];                                      // W4: faces of the depth pass (layer 2 and openings)
+  const OP = d.styles ? d.styles.open : null;
+  let cellN = 0;
   for (let j = p.bmin; j < p.bmax; j++) {
     for (let i = p.amin; i < p.amax; i++) {
       const t = tile(pos.x + i * rx + j * fx, pos.y + i * ry + j * fy);
+      let cellOp = -1;                                // W4: number of the cell (> 0) if it has opening faces
       if (!(t.walls[0] | t.walls[1] | t.walls[2] | t.walls[3])) continue;
       const occ = t.flags & 4;
       if (!occ && !d.styles) continue;                // without style table only OCCLUDING faces (W1)
@@ -369,27 +406,79 @@ export function render(d, tile, pos, scene = null) {
         if (e0[0] === e1[0] || e1[0] <= 0 || e0[0] >= nc) continue;
         const id = side <= SIDE_FAR ? 0x40 | ((side === SIDE_NEAR ? b0 : b0) & 0x3F) : 0x80 | (a0 & 0x3F);
         const style = t.walls[sideFace[side]];
-        if (d.styles && (!occ || (d.styles.pat[style] && d.styles.pat[style].length))) deco.push({ e0, e1, id, occ, style });
-        if (!occ) continue;
+        const op = OP && OP[style];                   // W4: a face with an opening is occluding (depth pass)
+        const zocc = occ || !!op;
+        if (d.styles && (!zocc || (d.styles.pat[style] && d.styles.pat[style].length))) deco.push({ e0, e1, id, occ: zocc, style, op: !!op });
+        if (!zocc) continue;
+        if (op && cellOp < 0) cellOp = ++cellN;
         st.faces++;
         zpass(e0, e1, id, nc, wbuf, idb, st);
+        if (zf.length < MAXZF) zf.push({ e0, e1, id, cell: op ? cellOp : 0, op });   // W4: first MAXZF faces only
       }
     }
   }
+  // W4: clip columns (nearest surface = an opening face, column inside its opening) and layer 2 behind them
+  const L = openings(d, zf.filter((g) => g.cell), zf, wbuf, idb);
   edges(d, wbuf, idb, bm, st);
+  if (L) edges(d, L.w2, L.id2, bm, st, L);
   const spr = scene ? sprites(d, p, pos, scene) : [];
   if (!spr.length) {
-    for (const f of deco) decorate(d, f, wbuf, idb, bm, st);
+    for (const f of deco) decorate(d, f, wbuf, idb, bm, st, L);
   } else {                                            // W3: back to front, faces before sprites on equal keys
     const items = [...deco.map((f, n) => ({ key: (f.e0[1] + f.e1[1]) >> 1, kind: 0, n, f })),
       ...spr.map((o, n) => ({ key: o.w, kind: 1, n, o }))];
     items.sort((a, b) => a.key - b.key || a.kind - b.kind || a.n - b.n);
     for (const it of items) {
-      if (it.kind === 0) decorate(d, it.f, wbuf, idb, bm, st);
-      else blit(d, it.o, wbuf, bm, st);
+      if (it.kind === 0) decorate(d, it.f, wbuf, idb, bm, st, L);
+      else blit(d, it.o, wbuf, bm, st, L);
     }
   }
-  return { bitmap: bm, wbuf, idb, stats: st };
+  return { bitmap: bm, wbuf, idb, stats: st, layer2: L };
+}
+
+/** Row of the screen-space line (xa, ya) - (xb, yb) at column x (DDA formula of line(), x-major form for any slope). */
+const ddaY = (xa, ya, xb, yb, x) => {
+  const n = xb - xa;
+  return n ? ya + Math.floor((2 * (x - xa) * (yb - ya) + n) / (2 * n)) : ya;
+};
+
+/**
+ * W4 (spec "Openings (W4)"). Per opening face f (face order): columns xa = colOf(u0) ... xb = colOf(u1) (inside the
+ * viewport) whose nearest surface is f (idb[x] = id of f; faces with the same id do not overlap) are clip columns with the
+ * rows yt < y < yb strictly between the top line c(v1) and the bottom line c(v0) of the opening (screen-space lines
+ * between the rows at xa and xb, as the pattern lines). Layer 2 of a clip column: the nearest surface among all faces
+ * of the depth pass except the opening faces of the same cell (they are see-through there, the hole through a window or
+ * arch block), same DDA and tie rule as the depth pass. Null without clip columns.
+ */
+function openings(d, opf, zf, wbuf, idb) {
+  if (!opf.length) return null;
+  const nc = d.nc;
+  const cell = new Uint8Array(nc), yt = new Int16Array(nc), yb = new Int16Array(nc);
+  let any = false;
+  for (const f of opf) {
+    const xa = colOf(f.e0, f.e1, f.op.u0), xb = colOf(f.e0, f.e1, f.op.u1);
+    const ta = rowOf(d, faceW(f.e0, f.e1, xa), f.op.ct), tb = rowOf(d, faceW(f.e0, f.e1, xb), f.op.ct);
+    const ba = rowOf(d, faceW(f.e0, f.e1, xa), f.op.cb), bb = rowOf(d, faceW(f.e0, f.e1, xb), f.op.cb);
+    for (let x = Math.max(xa, 0); x <= Math.min(xb, nc - 1); x++) {
+      if (idb[x] !== f.id) continue;
+      cell[x] = f.cell; yt[x] = ddaY(xa, ta, xb, tb, x); yb[x] = ddaY(xa, ba, xb, bb, x);
+      any = true;
+    }
+  }
+  if (!any) return null;
+  const w2 = new Uint16Array(nc), id2 = new Uint8Array(nc);
+  for (const g of zf) {
+    const [sx0, w0] = g.e0, [sx1, w1] = g.e1;
+    const dw = Math.trunc(((w1 - w0) * 256) / (sx1 - sx0));
+    const x0 = Math.max(sx0, 0), x1 = Math.min(sx1, nc);
+    let acc = w0 * 256 + (x0 - sx0) * dw;
+    for (let x = x0; x < x1; x++, acc += dw) {
+      if (!cell[x] || cell[x] === g.cell) continue;
+      const w = acc >> 8;
+      if (w > w2[x]) { w2[x] = w; id2[x] = g.id; }
+    }
+  }
+  return { cell, yt, yb, w2, id2, in: (x, y) => cell[x] !== 0 && y > yt[x] && y < yb[x] };
 }
 
 function zpass(e0, e1, id, nc, wbuf, idb, st) {
@@ -405,17 +494,21 @@ function zpass(e0, e1, id, nc, wbuf, idb, st) {
   st.cols += x1 - x0;
 }
 
-function edges(d, wbuf, idb, bm, st) {
+/** Edge pass over (wbuf, idb). W4 layer 2 (L given): only clip columns, pairs only of two clip columns, pixels only
+ *  inside the opening rows of their column. */
+function edges(d, wbuf, idb, bm, st, L = null) {
   const nc = d.nc, vh = d.vh, vw = d.vw, yt = d.yt, yb = d.yb;
-  const plot = d.mode === MODE_HIRES
+  const plot0 = d.mode === MODE_HIRES
     ? (x, y) => { bm[y * vw + (x >> 3)] |= 0x80 >> (x & 7); st.pix++; }
     : (x, y) => { bm[y * vw + (x >> 2)] |= 0xC0 >> (2 * (x & 3)); st.pix++; };
+  const plot = L ? (x, y) => { if (L.in(x, y)) plot0(x, y); } : plot0;
   const T = (x) => yt[wbuf[x] >> 7], B = (x) => yb[wbuf[x] >> 7];
   const span = (x, a, b) => {                       // rows strictly between a and b
     const lo = Math.min(a, b), hi = Math.max(a, b);
     for (let y = Math.max(lo + 1, 0); y < Math.min(hi, vh); y++) plot(x, y);
   };
   for (let x = 0; x < nc; x++) {
+    if (L && !L.cell[x]) continue;
     const id = idb[x];
     let t = 0, b = 0;
     if (id) {
@@ -423,7 +516,7 @@ function edges(d, wbuf, idb, bm, st) {
       if (t !== NOEDGE) plot(x, t);
       if (b !== NOEDGE) plot(x, b);
     }
-    if (x + 1 >= nc) continue;
+    if (x + 1 >= nc || (L && !L.cell[x + 1])) continue;
     const id2 = idb[x + 1];
     if (id && id === id2) {
       const t2 = T(x + 1), b2 = B(x + 1);
@@ -525,24 +618,27 @@ export function line(d, x0, y0, x1, y1, vis, plot) {
     const n = x1 - x0;
     for (let x = Math.max(x0, 0); x <= Math.min(x1, nc - 1); x++) {
       const y = n ? y0 + Math.floor((2 * (x - x0) * (y1 - y0) + n) / (2 * n)) : y0;
-      if (y >= 0 && y < vh && vis(x)) plot(x, y);
+      if (y >= 0 && y < vh && vis(x, y)) plot(x, y);
     }
   } else {
     if (y0 > y1) [x0, y0, x1, y1] = [x1, y1, x0, y0];
     const n = y1 - y0;
     for (let y = Math.max(y0, 0); y <= Math.min(y1, vh - 1); y++) {
       const x = x0 + Math.floor((2 * (y - y0) * (x1 - x0) + n) / (2 * n));
-      if (x >= 0 && x < nc && vis(x)) plot(x, y);
+      if (x >= 0 && x < nc && vis(x, y)) plot(x, y);
     }
   }
 }
 
-function decorate(d, f, wbuf, idb, bm, st) {
+function decorate(d, f, wbuf, idb, bm, st, L = null) {
   const { e0, e1 } = f;
   const plot = d.mode === MODE_HIRES
     ? (x, y) => { bm[y * d.vw + (x >> 3)] |= 0x80 >> (x & 7); st.pix++; }
     : (x, y) => { bm[y * d.vw + (x >> 2)] |= 0xC0 >> (2 * (x & 3)); st.pix++; };
-  const vis = f.occ ? (x) => idb[x] === f.id : (x) => faceW(e0, e1, x) >= wbuf[x];
+  const vis1 = f.occ ? (x) => idb[x] === f.id : (x) => faceW(e0, e1, x) >= wbuf[x];
+  // W4: behind an opening only inside its rows: layer 2 by id (occluding), faceW >= w2 (opening and non-occluding faces)
+  const vis2 = !L ? null : (f.occ && !f.op ? (x) => L.id2[x] === f.id : (x) => faceW(e0, e1, x) >= L.w2[x]);
+  const vis = L ? (x, y) => vis1(x) || (L.in(x, y) && vis2(x)) : (x) => vis1(x);
   const S = d.styles;
   const vline = (x, ca, cb) => { const w = faceW(e0, e1, x); line(d, x, rowOf(d, w, ca), x, rowOf(d, w, cb), vis, plot); };
   const hline = (xa, xb, c) => line(d, xa, rowOf(d, faceW(e0, e1, xa), c), xb, rowOf(d, faceW(e0, e1, xb), c), vis, plot);
@@ -632,7 +728,7 @@ function sprites(d, p, pos, scene) {
 }
 
 /** Draw one sprite: per image pixel with mask bit 1, inside the viewport, column with o.w >= wbuf[x]: set to data. */
-function blit(d, o, wbuf, bm, st) {
+function blit(d, o, wbuf, bm, st, L = null) {
   const im = o.img;
   const ppb = d.mode === MODE_HIRES ? 8 : 4;
   for (let v = 0; v < im.h; v++) {
@@ -640,7 +736,8 @@ function blit(d, o, wbuf, bm, st) {
     if (y < 0 || y >= d.vh) continue;
     for (let u = 0; u < im.w * ppb; u++) {
       const x = o.x0 + u;
-      if (x < 0 || x >= d.nc || o.w < wbuf[x]) continue;
+      if (x < 0 || x >= d.nc) continue;
+      if (o.w < wbuf[x] && !(L && L.in(x, y) && o.w >= L.w2[x])) continue;   // W4: behind an opening: its rows
       const q = v * im.w * 2 + Math.floor(u / ppb);          // SW v2: per line w mask bytes, then w data bytes
       const bit = d.mode === MODE_HIRES ? 0x80 >> (u & 7) : 0x80 >> (2 * (u & 3));
       if (!(im.data[q] & bit)) continue;

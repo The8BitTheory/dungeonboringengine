@@ -83,6 +83,48 @@ ncm:    .res 1
 ex:     .res 2
 eplo:   .res 1                  ; pixel index (low byte)
 cint:   .res 1                  ; bit 7: current cell not on the map border (nbtest)
+; W4 (openings, w4.s)
+w4on:   .res 1                  ; style table has openings
+w4f:    .res 1                  ; this frame has clip columns
+nzf:    .res 1                  ; kept faces
+cellN:  .res 1                  ; cells with opening faces so far
+ccell:  .res 1                  ; cell number of the current cell (0: none yet)
+zocc:   .res 1                  ; face: cocc | opst[style] ($80 = opening)
+opst:   .res 32                 ; $80 if style s has an opening
+opok:   .res 1                  ; opst built for this DWG (GEOMSET: 0)
+cmin:   .res 1                  ; clip columns cmin ... cmax
+cmax:   .res 1
+o_k:    .res 1
+o_cel:  .res 1
+o_u0:   .res 1                  ; opening record: u0, u1, c(v1), c(v0) (order as in the DWG)
+o_u1:   .res 1
+o_ct:   .res 2
+o_cb:   .res 2
+o_xa:   .res 2
+o_xb:   .res 2
+o_ta:   .res 2                  ; rows: top at xa, xb, bottom at xa, xb (order: odda indexes o_ta + 0 / 4)
+o_tb:   .res 2
+o_ba:   .res 2
+o_bb:   .res 2
+o_ya:   .res 2
+o_y:    .res 2
+o_x0:   .res 1
+o_x1:   .res 1
+o_pass: .res 1
+o_t:    .res 1
+o_b:    .res 1
+o_x:    .res 1
+o_xe:   .res 1
+o_id:   .res 1
+o_id1:  .res 1
+o_tc:   .res 1
+o_bc:   .res 1
+o_a:    .res 1
+o_bv:   .res 1
+ob_r:   .res 3                  ; bottom line DDA: remainder, 2d, row, sign of d
+ob_s:   .res 3
+ob_y:   .res 2
+ob_d:   .res 1
 ; W2 (decorations)
 w2on:   .res 1                  ; style table present
 rmk:    .res 1                  ; relevance mask of the cell loop ($84 W1, $80 W2)

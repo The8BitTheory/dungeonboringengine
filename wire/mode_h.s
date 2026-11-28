@@ -131,6 +131,7 @@ blit:   lda     SPDL,x          ; image entry: w bytes, h lines, fx, fy, data of
         sta     b_gl
         sta     b_gh
         sta     b_k
+        sta     b_w4
 blit_vm:
         clc                     ; b = B0 + k
         lda     b_B0
@@ -143,11 +144,32 @@ blit_vm:
         cmp     d_vw
         bcs     blit_v0
         jsr     colvis
-        jmp     :+
+        ldx     b_k
+        sta     SPRVM,x
+        ldx     w4f             ; W4: columns visible behind an opening (rows per line)
+        beq     blit_vt
+        sta     zmm
+        lda     s_tmp
+        jsr     colvis2
+        sta     zdd
+        ldx     b_k
+        lda     zmm
+        eor     #$FF
+        and     zdd
+        sta     VM2,x
+        beq     :+
+        sta     b_w4
+:       ora     zmm
+        jmp     blit_vt
 blit_v0:
         lda     #0
-:       ldx     b_k
+        ldx     b_k
         sta     SPRVM,x
+        ldx     w4f
+        beq     blit_vt
+        ldx     b_k
+        sta     VM2,x
+blit_vt:
         cmp     #0
         beq     :++
         lda     s_tmp           ; group bit of byte b
@@ -166,13 +188,24 @@ blit_v0:
 :       inc     b_k
         lda     b_k
         cmp     b_iw
-        bcc     blit_vm
-        beq     blit_vm
-        lda     b_gl            ; nothing visible: done
+        bcc     :+
+        bne     :++
+:       jmp     blit_vm
+:       lda     b_gl            ; nothing visible: done
         ora     b_gh
         bne     :+
         rts
-:       lda     #0
+:       lda     #<SPRVM         ; W4: line masks LVM if partly behind an opening
+        ldx     #>SPRVM
+        ldy     b_w4
+        beq     :+
+        lda     #<LVM
+        ldx     #>LVM
+:       sta     hvm1+1
+        sta     hvm2+1
+        stx     hvm1+2
+        stx     hvm2+2
+        lda     #0
         sta     b_v
 blit_ln:
         lda     b_v
@@ -212,7 +245,11 @@ blit_ln:
         sta     ZP0+1
         adc     #0
         sta     ZP1+1
-        lda     #0
+        stx     b_r             ; W4: line mask LVM (patched operands hvm1 / hvm2)
+        lda     b_w4
+        beq     :+
+        jsr     blvm
+:       lda     #0
         sta     zpm
         sta     zpd
         tax
@@ -228,7 +265,9 @@ blit_k: cpx     b_iw
 :       lda     #0
         sta     zcm
         sta     zcd
-:       lda     SPRVM,x         ; hidden / outside: only the previous bytes
+:
+hvm1 = *
+        lda     SPRVM,x         ; hidden / outside: only the previous bytes
         bne     :+
         lda     zcm
         sta     zpm
@@ -255,6 +294,7 @@ blc1:   lsr
 blc1e:  lda     zcm
         sta     zpm
         lda     zst
+hvm2 = *
         and     SPRVM,x
         beq     blit_n
         sta     zmm
@@ -307,3 +347,84 @@ blit_nl:
         inc     b_v
         jmp     blit_ln
 
+
+b_r     = W3V+77        ; W4: row of the current line
+b_w4    = W3V+83        ; W4: some byte has columns behind an opening (VM2)
+
+; W4: A = byte b (< 32) -> A = bits of its 8 columns that are clip columns with W >= w2; keeps Y
+.macro  CVIS2   o
+        .local  cvz, cvr
+        lda     OCEL+o,x
+        beq     cvz
+        lda     s_W
+        cmp     OW2L+o,x
+        lda     s_W+1
+        sbc     OW2H+o,x
+        jmp     cvr
+cvz:    clc
+cvr:    rol     s_acc
+.endmacro
+colvis2:
+        asl
+        asl
+        asl
+        tax
+        lda     #0
+        sta     s_acc
+        CVIS2   0
+        CVIS2   1
+        CVIS2   2
+        CVIS2   3
+        CVIS2   4
+        CVIS2   5
+        CVIS2   6
+        CVIS2   7
+        lda     s_acc
+        rts
+
+; W4: line mask LVM[k] = SPRVM[k] | bits of VM2[k] whose column has OYT <= row < OYB (row b_r), k = 0 ... w
+.macro  BLVMC   col, msk
+        .local  skip
+        lda     zdd
+        and     #msk
+        beq     skip
+        lda     b_r
+        cmp     OYT+col,x
+        bcc     skip
+        cmp     OYB+col,x
+        bcs     skip
+        lda     zmm
+        ora     #msk
+        sta     zmm
+skip:
+.endmacro
+blvm:   ldy     #0
+blvm_l: lda     VM2,y
+        bne     blvm_c
+        lda     SPRVM,y
+        sta     LVM,y
+blvm_n: cpy     b_iw
+        iny
+        bcc     blvm_l
+        rts
+blvm_c: sta     zdd
+        tya                     ; column 8 (B0 + k)
+        clc
+        adc     b_B0
+        asl
+        asl
+        asl
+        tax
+        lda     SPRVM,y
+        sta     zmm
+        BLVMC   0, $80
+        BLVMC   1, $40
+        BLVMC   2, $20
+        BLVMC   3, $10
+        BLVMC   4, $08
+        BLVMC   5, $04
+        BLVMC   6, $02
+        BLVMC   7, $01
+        lda     zmm
+        sta     LVM,y
+        jmp     blvm_n

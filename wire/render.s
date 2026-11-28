@@ -186,7 +186,9 @@ wv_render:
 .ifdef SIM_NOEDGES
         rts
 .else
+        jsr     ropen           ; W4: clip columns of the openings, layer 2
         jsr     redges
+        jsr     redges2         ; W4: edge pass of layer 2 (clip columns)
         jsr     rspr            ; W3: sprite list (objects, items)
         jmp     rdraw
 .endif
@@ -903,6 +905,8 @@ setxy_e:
 ; X = tile: the sides of cell (i, j) in the order near, far, left, right
 cellfaces:
         stx     zrec
+        lda     #0              ; W4: cell number not assigned yet
+        sta     ccell
         lda     tsm,x           ; W2: OCCLUDING of the cell
         and     #$04
         sta     cocc
@@ -1037,7 +1041,7 @@ face_a:     lda     e1+2
         ora     e1+3
         bne     face_ord
 face_near:  jsr     nearfind
-        bcs     face_skip
+        jcs     face_skip
 face_ord:   sec                     ; sx0 > sx1 (signed): swap
         lda     e1
         sbc     e0
@@ -1073,18 +1077,27 @@ face_ns:    lda     e0              ; sx0 = sx1
         sbc     d_nc+1
         bcs     face_skip
 face_in:
+        lda     w4on            ; W4: a face whose style has an opening is occluding ($84)
+        beq     :+
+        ldx     fsty
+        lda     opst,x
+:       ora     cocc
+        sta     zocc
         lda     w2on            ; W2: collect faces with outline / pattern (before zpass clips e1)
         beq     face_z
-        lda     cocc
+        lda     zocc
         beq     face_d          ; non-occluding: outline, no depth pass
         lda     fsty
         jsr     haspat
         beq     face_z
 face_d: jsr     dpush
-        lda     cocc
+        lda     zocc
         bne     face_z
         rts
-face_z: jmp     zpass
+face_z: lda     w4on            ; W4: keep the face (layer 2, openings)
+        beq     :+
+        jsr     zfpush
+:       jmp     zpass
 face_skip:  rts
 
 ; near table entry (i, j, fside) -> e0, e1 (C = 0); none: C = 1
@@ -2160,9 +2173,12 @@ w2pose: ldx     #5              ; W3: row start of the cell loop (rfaces advance
         sta     cbot+1
         lda     #1
         sta     w2on
+        jsr     w4pose          ; W4: openings of the style table (opst), state of the frame
         lda     #$80
         bne     w2pose_m
 w2pose_no:
+        lda     #0
+        sta     w4on
         lda     #$84
 w2pose_m:
         sta     rmk
@@ -2226,7 +2242,7 @@ dpush:  ldx     ndeco
         sta     dw1h,x
         lda     fid
         sta     did,x
-        lda     cocc
+        lda     zocc
         sta     docc,x
         lda     fsty
         sta     dsty,x
@@ -2899,7 +2915,7 @@ vline:  lda     vx
         bpl     :-
 vline_c:
         lda     ly1+1           ; hi < 0 or lo >= VH: nothing
-        bmi     vline_e
+        jmi     vline_e
         lda     ly0+1
         bmi     :+
         bne     vline_e
@@ -2926,7 +2942,24 @@ vline_c:
         sbc     d_nc+1
         bcs     vline_e
         jsr     vis
+        bcs     vline_v
+        jsr     vis2            ; W4: behind an opening only its rows
         bcc     vline_e
+        lda     OYT,x
+        cmp     ly0
+        bcc     :+
+        sta     ly0
+:       ldy     OYB,x           ; ly1 = min(ly1, end - 1)
+        dey
+        cpy     ly1
+        bcs     :+
+        sty     ly1
+:       lda     ly1
+        cmp     ly0
+        bcc     vline_e
+        lda     OYB,x
+        beq     vline_e
+vline_v:
         jsr     pxcol
         sec
         lda     ly1
@@ -2988,9 +3021,10 @@ savlac0:
         rts
 
 ; lac at the start column ax: the end point lx0 (llac0) or computed
-lstart: lda     focc
-        bne     lstart_e
-        lda     ax
+lstart: lda     focc            ; occluding ($04): visibility by id only; opening ($84, W4 layer 2) and
+        beq     :+              ; non-occluding faces need faceW
+        bpl     lstart_e
+:       lda     ax
         cmp     lx0
         bne     :++
         lda     ax+1
@@ -3127,6 +3161,8 @@ line:
         sta     ay+1
 :       jsr     lstart
         jsr     lxsetup
+        jmp     lx_l
+lx_t4:  jmp     lx_w4           ; W4: invisible pixel in a frame with clip columns (patched branch target)
 lx_l:
 lxv1 = *
         lda     zlac1           ; visible? (patched: w >= wbuf[x] / occluding: idb[x] = fid); Y = column offset
@@ -3138,7 +3174,7 @@ lxv4 = *
         sbc     (ZP1),y
 lxv5 = *
         bcc     lx_s
-        lda     zpend           ; pixel into the pending byte (row zly, byte zxb)
+lx_v:   lda     zpend           ; pixel into the pending byte (row zly, byte zxb)
         ora     zmsk
         sta     zpend
 lx_s:   dec     zlcnt           ; next column
@@ -3285,6 +3321,11 @@ lxtpl:  .byte   $A5, zlac1, $D1, ZP0, $A5, zlac2, $F1, ZP1, $90  ; lda zlac1 / c
 
 ; x-major loop setup: pointers at column ax (Y = 0), pixel column, patched constants, zero page state
 lxsetup:
+        lda     #<(lx_s-lxv5-2) ; W4: invisible pixels of a frame with clip columns go to lx_w4
+        ldx     w4f
+        beq     :+
+        lda     #<(lx_t4-lxv5-2)
+:       sta     lxv5+1
         ldx     #8              ; visibility test: template (occluding: idb[x] = fid / w >= wbuf[x])
         ldy     #8
         lda     focc
@@ -3467,8 +3508,15 @@ ly_l:   lda     ax+1            ; 0 <= x < NC and visible: plot
         sbc     d_nc+1
         bcs     ly_s
         jsr     vis
+        bcs     ly_p
+        jsr     vis2            ; W4: behind an opening only its rows
         bcc     ly_s
-        jsr     plot
+        lda     ay
+        cmp     OYT,x
+        bcc     ly_s
+        cmp     OYB,x
+        bcs     ly_s
+ly_p:   jsr     plot
 ly_s:   dec     lcnt
         beq     ly_e
         inc     ay
@@ -5019,6 +5067,7 @@ qset:   sta     qb
 ; quarter-square tables f(2k) = k^2, f(2k + 1) = k^2 + k (called by GEOMSET)
 
         .segment XFERXSEG       ; bank 1 RAM $9F40-$AFFF (lib file; runs with I/O on or off)
+        .include "w4.s"         ; W4: openings
 .ifdef HIRES
         .include "mode_h.s"
 .else

@@ -57,6 +57,7 @@ b_r     = W3V+77        ; first row
 b_nl    = W3V+78        ; lines left
 b_bf    = W3V+79        ; first / last visible byte (group bits)
 b_bl    = W3V+80
+b_w4    = W3V+83        ; W4: some byte has columns behind an opening (VM2)
 
 ; shift tables (SPRITESET with a set): R[b] = b >> 2, 4, 6 at BLR, L[b] = b << 6, 4, 2 at BLL
 blsinit:
@@ -130,9 +131,17 @@ blit:   lda     SPDL,x          ; image entry: w bytes, h lines, fx, fy, data of
         inx
 :       stx     b_n
         lda     #0              ; VM[k] = 0, then the bytes b = B0 + k inside [0, VW): k = ks ... (count bz_b+1)
+        sta     b_w4
 :       sta     SPRVM-1,x
         dex
         bne     :-
+        ldy     w4f             ; W4: VM2 = 0 (n <= 128: SW images at most 127 bytes wide; only with openings,
+        beq     :++             ; else the frame buffer may reach $9E10)
+        ldx     b_n
+:       sta     VM2-1,x
+        dex
+        bne     :-
+:
         lda     #$FF
         sta     b_bf
         lda     b_B0+1
@@ -171,6 +180,21 @@ blit_vm:
         lda     bz_b
         jsr     colvis          ; keeps Y
         sta     SPRVM,y
+        ldx     w4f             ; W4: columns visible behind an opening (rows per line)
+        beq     blit_v1
+        sta     bz_mm
+        lda     bz_b
+        jsr     colvis2
+        sta     bz_lm
+        lda     bz_mm
+        eor     #$FF
+        and     bz_lm
+        sta     VM2,y
+        beq     :+
+        sta     b_w4
+:       ora     bz_mm
+blit_v1:
+        cmp     #0
         beq     blit_v0
         ldx     bz_b            ; visible: first / last byte
         stx     b_bl
@@ -207,20 +231,20 @@ blit_vn:
         lda     b_y+1
         bpl     blit_yp
         cmp     #$FF            ; y0 < 0: v0 = -y0 (< h), first row 0
-        bne     blit_r
+        jne     blit_r
         sec
         lda     #0
         sbc     b_y
         cmp     b_ih
-        bcs     blit_r
+        jcs     blit_r
         tax
         lda     #0
         beq     blit_yc
 blit_yp:
-        bne     blit_r          ; y0 >= 256
+        jne     blit_r          ; y0 >= 256
         lda     b_y
         cmp     d_vh
-        bcs     blit_r
+        jcs     blit_r
 blit_yc:
         sta     b_r
         stx     b_v             ; lines = min(h - v0, VH - r0)
@@ -252,6 +276,18 @@ blit_sk:
 :       dex
         bne     blit_sk
 blit_sel:
+        lda     #<SPRVM         ; W4: inner loops read LVM (line masks) if the sprite is partly behind an opening
+        ldx     #>SPRVM
+        ldy     b_w4
+        beq     :+
+        lda     #<LVM
+        ldx     #>LVM
+:       sta     blvm1+1
+        sta     blvm2+1
+        sta     blvm3+1
+        stx     blvm1+2
+        stx     blvm2+2
+        stx     blvm3+2
         lda     b_sh            ; inner loop: sh = 0 or the shift tables of sh
         bne     :+
         lda     #<blit0
@@ -294,6 +330,9 @@ blit_ln:
         lda     bz_m+1
         adc     #0
         sta     bz_d+1
+        lda     b_w4            ; W4: line mask LVM (the inner loops read it, patched)
+        beq     blit_j
+        jsr     blvm
 blit_j: jmp     blit0           ; patched: blit0 / blits (they return with jmp blit_nx)
 blit_nx:
         clc                     ; next line: mask line = data line + w
@@ -312,6 +351,7 @@ blit_nx:
 blit0:  ldy     #0
 blit0_k:
         lda     (bz_m),y
+blvm1 = *
         and     SPRVM,y
         beq     blit0_n
         sta     bz_mm
@@ -336,6 +376,7 @@ blits_k:
 blr1 = *
         lda     BLR,x
         ora     bz_lm
+blvm2 = *
         and     SPRVM,y
         beq     blits_h
         sta     bz_mm
@@ -372,6 +413,7 @@ bll4 = *
         bne     blits_k
 blits_t:
         lda     bz_lm           ; byte k = w: only the L parts
+blvm3 = *
         and     SPRVM,y
         beq     :+
         sta     bz_mm
@@ -411,3 +453,72 @@ colvis_h:
         ldx     bz_t
         lda     dbl4,x
         rts
+
+; W4: A = byte b (< 64) -> A = bits of its 4 columns that are clip columns with W >= w2 (dbl4 pairs); keeps Y
+.macro  CVIS2   o
+        .local  cvz, cvr
+        lda     OCEL+o,x
+        beq     cvz
+        lda     bz_W
+        cmp     OW2L+o,x
+        lda     bz_W+1
+        sbc     OW2H+o,x
+        jmp     cvr
+cvz:    clc
+cvr:    rol     bz_t
+.endmacro
+colvis2:
+        asl
+        asl
+        tax
+        lda     #0
+        sta     bz_t
+        CVIS2   0
+        CVIS2   1
+        CVIS2   2
+        CVIS2   3
+        ldx     bz_t
+        lda     dbl4,x
+        rts
+
+; W4: line mask LVM[k] = SPRVM[k] | pairs of VM2[k] whose column has OYT <= row < OYB (row b_r)
+.macro  BLVMC   col, msk
+        .local  skip
+        lda     bz_lm
+        and     #msk
+        beq     skip
+        lda     b_r
+        cmp     OYT+col,x
+        bcc     skip
+        cmp     OYB+col,x
+        bcs     skip
+        lda     bz_mm
+        ora     #msk
+        sta     bz_mm
+skip:
+.endmacro
+blvm:   ldy     #0
+blvm_l: lda     VM2,y
+        bne     blvm_c
+        lda     SPRVM,y
+        sta     LVM,y
+blvm_n: iny
+        cpy     b_n
+        bne     blvm_l
+        rts
+blvm_c: sta     bz_lm
+        tya                     ; column 4 (B0 + k)
+        clc
+        adc     b_B0
+        asl
+        asl
+        tax
+        lda     SPRVM,y
+        sta     bz_mm
+        BLVMC   0, $C0
+        BLVMC   1, $30
+        BLVMC   2, $0C
+        BLVMC   3, $03
+        lda     bz_mm
+        sta     LVM,y
+        jmp     blvm_n

@@ -347,5 +347,14 @@ for (const mode of [0, 1]) {
   if (a !== 7) { fails++; console.log(`FAIL ${mode ? 'double' : 'hires'} build: GEOMSET of a ${mode ? 'hires' : 'double'} DWG A = ${a} (want 7)`); }
   else console.log(`${mode ? 'double' : 'hires'} build: GEOMSET of a ${mode ? 'hires' : 'double'} DWG -> A = 7 (E_MODE) ok`);
 }
+// W4: GEOMSET of a DWG with openings whose frame buffer exceeds $1600 bytes: A = 6 (E_RANGE)
+{
+  const big = viewOf('demo-styled').replace(/^height\s*=\s*\d+/m, 'height = 176');
+  const dw = W.bakeDwg(W.parseWire(big)).content;
+  const sc = new Scene().seg(DMP_AT, dmp).seg(DWG_AT, dw).call(0).call(1, 0, 0, [DMP_AT, 0, 0, 0]).call(12, 0, 0, [DWG_AT, 0xFFFF, 0, 0]);
+  const a = (await run(prgOf(1), sc, 0)).items[2].a;
+  if (a !== 6) { fails++; console.log(`FAIL W4: GEOMSET with openings and VW * VH = 6336: A = ${a} (want 6)`); }
+  else console.log('W4: GEOMSET with openings and VW * VH > $1600 -> A = 6 ok');
+}
 console.log(fails ? `FAILED: ${fails}` : 'all ok');
 process.exit(fails ? 1 : 0);

@@ -39,3 +39,17 @@ PMEND   = pmde                  ; column mask by its right pixel index & 7 (odd 
 n:      jmp     erun_s
 g:
 .endmacro
+
+; PX8 (W4, x < 256): X = column -> X = byte x >> 2, zt = mask of its pair
+.macro  PX8
+        txa
+        and     #3
+        asl
+        tay
+        lda     pmd,y
+        sta     zt
+        txa
+        lsr
+        lsr
+        tax
+.endmacro

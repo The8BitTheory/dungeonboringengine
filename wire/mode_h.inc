@@ -11,3 +11,17 @@ PMEND   = pmh
 ; ERUNFAST (erun): double build only
 .macro  ERUNFAST
 .endmacro
+
+; PX8 (W4, x < 256): X = column -> X = byte x >> 3, zt = mask
+.macro  PX8
+        txa
+        and     #7
+        tay
+        lda     pmh,y
+        sta     zt
+        txa
+        lsr
+        lsr
+        lsr
+        tax
+.endmacro

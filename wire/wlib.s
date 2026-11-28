@@ -293,7 +293,38 @@ w_geomset:
         jne     range
         lda     acc
         jne     range
-@sz:    lda     #<FB            ; row table and clear frame buffer
+@sz:    ldy     #26             ; W4: with openings VW * VH <= $1600 and NC <= 256 (buffers $9600-$9F0F)
+        lda     (ZP0),y
+        clc
+        adc     ZP0
+        sta     ZP1
+        iny
+        lda     (ZP0),y
+        tax
+        adc     ZP0+1
+        sta     ZP1+1
+        txa
+        dey
+        ora     (ZP0),y
+        beq     @w4
+        ldy     #1
+        lda     (ZP1),y
+        and     #1
+        beq     @w4
+        lda     d_nc+1
+        beq     :+
+        cmp     #1
+        jne     range
+        lda     d_nc
+        jne     range
+:       lda     acc+1
+        cmp     #$16
+        bcc     :+
+        jne     range
+        lda     acc
+        jne     range
+:       jsr     w4geo           ; OCEL = 0, no clip columns, opst rebuilt
+@w4:    lda     #<FB            ; row table and clear frame buffer
         sta     ZP1
         lda     #>FB
         sta     ZP1+1
@@ -335,6 +366,7 @@ w_geomset:
         sta     geom_ok
         jmp     ok
 
+        .segment XFERSEG        ; (code space: CODE is full)
 ; ---------------------------------------------------------------- 9 SPRITESET (W3)
 ; X = set 0 ... 7, P0 = SW v2 address (0 = delete). A = 6 set number, 5 without GEOMSET, 1 magic/version/mode.
 w_spriteset:
@@ -358,7 +390,31 @@ w_spriteset:
         lda     (ZP0),y
         cmp     #LIBMODE
         jne     e_format
-        ldx     argx
+        ldy     #14             ; W4: every image at most 127 bytes wide (line masks)
+        lda     (ZP0),y
+        clc
+        adc     ZP0
+        sta     ZP1
+        iny
+        lda     (ZP0),y
+        adc     ZP0+1
+        sta     ZP1+1
+        ldy     #7
+        lda     (ZP0),y         ; NI
+        beq     @sw
+        tax
+        ldy     #0
+:       lda     (ZP1),y
+        jmi     e_format
+        tya
+        clc
+        adc     #6
+        tay
+        bcc     :+
+        inc     ZP1+1
+:       dex
+        bne     :--
+@sw:    ldx     argx
         lda     P0
         sta     swl,x
         lda     P0+1
@@ -368,6 +424,7 @@ w_spriteset:
 .endif
         jmp     ok
 
+        .segment LIBSEG
 ; ---------------------------------------------------------------- 15 SCREENSET
 w_screenset:
         lda     P0
