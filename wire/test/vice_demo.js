@@ -12,7 +12,7 @@
 //   next key into the keyboard buffer ($034A, count $D0). Event driven; the end is the last prompt (quit). Port 6640-6644.
 //   Model: MOVE = tools/js/core/move.js; frames = wire.js render() with animPose (k = 1 ... n, then k = 0); a blocked MOVE
 //   (X <> 0) draws nothing (demo.bas line 2110); both pages as in the transfer (page extents); the frame around the view
-//   (VDR 14,10,292,180 and 12,8,296,184 on both pages) is the outline model `frame()`.
+//   (VDR 14,10,292,148 and 12,8,296,152 on both pages) is the outline model `frame()`.
 //   --z64k   no monitor: key hook disks (build.js --keys), one Z64K run per checkpoint (keys up to it), the VDC frame at the end
 //            is dumped by wire/test/Z64KShot.java (reflection) and written as PNG to DIR (default build/demo/wire/shots).
 // Time per key: monitor stopwatch from the key to the next prompt (clocks = us at 1 MHz; the demo runs the moves with FAST).
@@ -75,8 +75,8 @@ function frame(vram, base) {
       if (yy === y || yy === y + h - 1 || xx === x || xx === x + w - 1) vram[base + yy * 80 + (xx >> 3)] |= 0x80 >> (xx & 7);
     }
   };
-  rect(14, 10, 292, 180);
-  rect(12, 8, 296, 184);
+  rect(14, 10, 292, 148);
+  rect(12, 8, 296, 152);
 }
 
 let SWSET = null;                                      // parsed goblin set (W3)

@@ -1,9 +1,9 @@
-# Wireframe demo view (docs/specs/W1-wireframe.md 3): double 144 x 176 logical pixels (288 x 176 native) in the left half of
-# the 640 x 200 bitmap (logical 320 x 200), 8 logical pixels / 12 lines left for the UI frame around it
+# Wireframe demo view (docs/specs/W1-wireframe.md 3): double 144 x 144 logical pixels (288 x 144 native) in the left half of
+# the 640 x 200 bitmap (logical 320 x 200), 8 logical pixels / 12 lines left for the UI frame around it, 44 lines free below
 [viewport]
 mode     = "double"
 width_px = 288
-height   = 176
+height   = 144
 origin   = 962           # line 12, byte 2: 12 * 80 + 2
 stride   = 80
 fov      = 65

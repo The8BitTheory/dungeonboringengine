@@ -928,3 +928,17 @@ builds now link with `wire/wlib.cfg` itself (both modes); `--mode full` without 
   sub-positions and i · 256 c (≈ −800 per sprite in turn poses), not built.
 - `vrun` (≈ 40 cycles per row, ≈ 4 900 in demo) keeps the per-row group bit; a run list for the transfer instead of
   per-row bits would change the transfer interface, not built.
+
+## Demo view 144 × 144 (2026-11-28, on top of 30720d6)
+
+User decision: 144 rows instead of 176 (origin unchanged at line 12, 44 lines free below for the UI). Same geometry
+(fov 65, wall 1.25; the walls keep their size, only the top and bottom rows are cut). Measurements:
+
+| measurement | 176 rows (30720d6) | 144 rows |
+|---|---|---|
+| sim65 render `demo` / `demo-styled` / `demo-styled-spr` | 74 423 / 127 128 / 266 469 | 72 615 / 124 787 / 261 175 |
+| VICE VIEW `--variant demo --plain` | 95–99 ms | 89.0 ms (CIA), 789 accesses |
+| VICE `vice_demo.js --sprites --styles` per animated key | 566 ms | 553 ms (steps 508, turns 695) |
+
+The forecast of ≈ 15 % did not hold: the removed rows were mostly empty (ceiling / floor beyond the walls), and empty
+rows already cost only ≈ 45 cycles in the transfer; the cost is in the non-empty rows and the render.

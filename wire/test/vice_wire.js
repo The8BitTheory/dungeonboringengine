@@ -83,7 +83,7 @@ const VIEWS = {
   // since FB_MAX = 8000 (before: 512 x 144, origin 1608): hires 320 x 176, double 288 x 176, both fov 100, wall 0.75; no [styles] (W2) in the test DWGs
   hires: () => W.parseWire({ viewport: { mode: 'hires', width_px: 320, height: 176, origin: 960, stride: 80, depth: 6 } }),
   double: () => W.parseWire({ viewport: { mode: 'double', width_px: 288, height: 176, origin: 960, stride: 80, depth: 6 } }),
-  demo: () => W.parseWire({ viewport: { mode: 'double', width_px: 288, height: 176, origin: 962, stride: 80, depth: 6, fov: 65, wall_height: 1.25 } }),   // demo/wire/view.toml without [styles]
+  demo: () => W.parseWire({ viewport: { mode: 'double', width_px: 288, height: 144, origin: 962, stride: 80, depth: 6, fov: 65, wall_height: 1.25 } }),   // demo/wire/view.toml without [styles]
   small: () => W.parseWire({ viewport: { mode: 'hires', width_px: 320, height: 100, origin: 4020, stride: 80, depth: 5 } }),
 };
 

@@ -10,10 +10,10 @@
 30 sys 3328:rreg a,x,y:if a<>0 or x<>1 then 9100
 40 bload"demo.dmp",b1,u8:bload"wire.dwg",b1,u8:if ds<>0 then 9100
 @S:41 bload"goblin.sw",b1,u8:if ds<>0 then 9100
-# 640 x 200 bitmap without attributes, 64 KB VRAM, both pages cleared, frame around the view (native x 16-303, y 12-187)
+# 640 x 200 bitmap without attributes, 64 KB VRAM, both pages cleared, frame around the view (native x 16-303, y 12-155)
 100 rgo 28,16:vmf 0,0,65535:vmw 65535,0
 110 rga 25,191:rgo 25,128:disp 0:rgw 26,dec("f0")
-120 for pg=0 to 1:vdm 0,pg*16384,80:vdr 14,10,292,180,1:vdr 12,8,296,184,1:next
+120 for pg=0 to 1:vdm 0,pg*16384,80:vdr 14,10,292,148,1:vdr 12,8,296,152,1:next
 # MAPINIT (no working copy), GEOMSET (origin from the DWG), SCREENSET (pages 0 / 16384, page 0 shown)
 200 f=1:x=0:y=0:p0=16384:p1=0:gosub 9500:if a<>0 then 9100
 205 w=x:pc=peek(3072)+256*peek(3073)
