@@ -18,6 +18,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as W from '../../tools/js/core/wire.js';
 import * as M from '../../tools/js/core/map.js';
+import * as SPR from '../../tools/js/core/wspr.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
@@ -35,7 +36,14 @@ const CONFIGS = [
   { name: 'double', vp: { viewport: { mode: 'double', width_px: 512 } } },
   { name: 'hires-styled', vp: STYLED },                               // demo view.toml (W2 outlines and patterns)
   { name: 'double-styled', vp: STYLED.replace(/^mode\s*=\s*"hires"/m, 'mode = "double"') },
+  // W3: demo goblin set (SW at $4800), 10 objects per frame (all sub-positions, directions, one invisible, one with
+  // an unloaded set), items in every fifth cell of a map copy (content layer, ITEMSET)
+  { name: 'hires-spr', vp: {}, spr: true },
+  { name: 'double-spr', vp: { viewport: { mode: 'double', width_px: 512 } }, spr: true },
+  { name: 'hires-styled-spr', vp: STYLED, spr: true },
+  { name: 'double-styled-spr', vp: STYLED.replace(/^mode\s*=\s*"hires"/m, 'mode = "double"'), spr: true },
 ];
+const SW_AT = 0x4800;
 
 // ------------------------------------------------------------------ build, run
 function build(name, defs = []) {
@@ -156,6 +164,39 @@ function firstDiff(got, exp, vw) {
 const m = M.loadsToml(readFileSync(join(ROOT, 'demo', 'demo.toml'), 'utf8'), 'demo.toml');
 const tile = W.mapAccess(m);
 const dmp = M.toDmp(m, DMP_AT).subarray(2);
+// W3: map copy with items (content bits 0-5) in every fifth cell, item 1/2 -> set 0, item 3 without set
+const mi = m.clone();
+for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) {
+  if ((x * 7 + y * 3) % 5 === 0) mi.content[y * m.width + x] = (mi.content[y * m.width + x] & 0xC0) | (1 + ((x + y) % 3));
+}
+const dmpi = M.toDmp(mi, DMP_AT).subarray(2);
+const ITEMSET = [0, 1, 1, 0];
+const ITEMPH = 1;
+/** Goblin SW for the mode of cfg (the set is built for its own view; parity only needs identical bytes). */
+function goblinSw(cfg) {
+  const f = join(ROOT, 'demo', 'wire', 'goblin.toml');
+  if (!existsSync(join(ROOT, 'build', 'demo', 'art', 'goblin.png'))) throw new Error('build/demo/art/goblin.png missing: node demo/build.js');
+  const view = readFileSync(join(ROOT, 'demo', 'wire', 'view.toml'), 'utf8');
+  const vtxt = cfg.mode === W.MODE_DOUBLE ? view.replace(/^mode\s*=\s*"hires"/m, 'mode = "double"') : view;
+  const r = SPR.buildSw(readFileSync(f, 'utf8'), (q) => (q === 'view.toml' ? new TextEncoder().encode(vtxt)
+    : (existsSync(join(dirname(f), q)) ? new Uint8Array(readFileSync(join(dirname(f), q))) : null)));
+  return r.content;
+}
+const OBJREL = [[0, 1], [0, 2], [1, 1], [-1, 1], [0, 3], [2, 2], [-2, 3], [1, 4], [0, 0], [3, 1]];
+const DXY = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+/** Objects of a frame: OBJREL cells relative to the view (i right, j forward), inside the map. */
+function objsFor(c) {
+  const [fx, fy] = DXY[c.v], [rx, ry] = DXY[(c.v + 1) & 3];
+  const out = [];
+  OBJREL.forEach(([i, j], k) => {
+    const x = c.x + i * rx + j * fx, y = c.y + i * ry + j * fy;
+    if (x < 0 || y < 0 || x >= m.width || y >= m.height) return;
+    out.push({ cell: y * m.width + x, set: k === 7 ? 1 : 0, dir: [0, 1, 2, 3, 0xFF][k % 5], phase: k,
+      flags: (k % 5) | (k === 6 ? 0x40 : 0) | (k === 3 ? 0x80 : 0) });
+  });
+  return out;
+}
+const objBytes = (objs) => [objs.length, ...objs.flatMap((o) => [o.cell & 255, o.cell >> 8, o.set, o.dir, o.phase, o.flags])];
 const walk = [];
 for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) if (!(tile(x, y).flags & 1)) walk.push([x, y]);
 const cells = FULL ? walk : walk.filter((_, i) => i % 4 === 0);
@@ -172,9 +213,20 @@ for (const C of CONFIGS) {
   const dwg = W.bakeDwg(cfg);
   const d = W.parseDwg(dwg.content);
   const fbLen = d.vw * d.vh;
-  const setup = new Scene().seg(DMP_AT, dmp).seg(DWG_AT, dwg.content)
+  const setup = new Scene().seg(DMP_AT, C.spr ? dmpi : dmp).seg(DWG_AT, dwg.content)
     .call(0).call(1, 0, 0, [DMP_AT, 0, 0, 0]).call(12, 0, 0, [DWG_AT, 0xFFFF, 0, 0]).call(15, 0, 0, [0, 0x4000, 0, 0]);
-  const nSetup = 4;
+  let nSetup = 4;
+  let scene = null;
+  if (C.spr) {                                        // W3: SPRITESET 0, ITEMSET 1, 2
+    const sw = goblinSw(cfg);
+    setup.seg(SW_AT, sw).call(9, 0, 0, [SW_AT, 0, 0, 0]).call(10, 1, 1).call(10, 2, 1).seg(0x0C08, [ITEMPH]);
+    nSetup += 3;
+    const sets = [W.parseSw(sw), null, null, null, null, null, null, null];
+    const tilei = W.mapAccess(mi);
+    scene = (c) => ({ objs: objsFor(c), content: (x, y) => mi.content[y * m.width + x], itemSet: ITEMSET.concat(new Array(60).fill(0)),
+      itemPhase: ITEMPH, sets, mapW: m.width, mapH: m.height, tile: tilei });
+  }
+  const refRender = (c) => (scene ? W.render(d, scene(c).tile, c, scene(c)) : W.render(d, tile, c));
   const checkSetup = (items) => {
     for (let k = 0; k < nSetup; k++) if (items[k].a !== 0) throw new Error(`${C.name}: setup call F=${items[k].f} A=${items[k].a}`);
   };
@@ -188,7 +240,10 @@ for (const C of CONFIGS) {
     const part = cases.slice(k, k + CH);
     jobs.push(async () => {
       const sc = setup.clone();
-      for (const c of part) sc.render(5, c, fbLen, d.vh);
+      for (const c of part) {
+        if (scene) sc.seg(0x0C50, objBytes(objsFor(c)));
+        sc.render(5, c, fbLen, d.vh);
+      }
       const r = await run(prg, sc, fbLen + 2 * d.vh);
       checkSetup(r.items);
       return part.map((c, n) => [c, r.items[nSetup + n].data]);
@@ -201,7 +256,7 @@ for (const C of CONFIGS) {
       const got = all.subarray(0, fbLen);
       maskCheck(got, all.subarray(fbLen, fbLen + d.vh), all.subarray(fbLen + d.vh), d.vw, d.vh, mst,
         `${C.name} x=${c.x} y=${c.y} v=${c.v} pose=${c.pose}`);
-      const exp = W.render(d, tile, c).bitmap;
+      const exp = refRender(c).bitmap;
       const e = firstDiff(got, exp, d.vw);
       if (e) { if (nbad++ < 10) console.log(`FAIL ${C.name} x=${c.x} y=${c.y} v=${c.v} pose=${c.pose}: ${e}`); } else nok++;
     }
@@ -212,8 +267,8 @@ for (const C of CONFIGS) {
     + `(${(100 * mst.nz / Math.max(1, mst.set)).toFixed(1)} % tight)`);
   fails += nbad + mst.miss + mst.extra;
 
-  // 2. VIEW path: SETPOS, VIEW 0; MOVE act, VIEW 1 ... P3 against animPose
-  const vjobs = viewCells.map(([x, y]) => async () => {
+  // 2. VIEW path: SETPOS, VIEW 0; MOVE act, VIEW 1 ... P3 against animPose (configurations without sprites)
+  const vjobs = (C.spr ? [] : viewCells).map(([x, y]) => async () => {
     const sc = setup.clone();
     const plan = [];
     for (let v = 0; v < 4; v++) {
@@ -261,7 +316,10 @@ for (const C of CONFIGS) {
   if (!NOCYC) {
     const avgOf = async (p, list) => {
       const a = setup.clone(), b = setup.clone();
-      for (const c of list) { a.render(6, c); b.render(7, c); }
+      for (const c of list) {
+        if (scene) { a.seg(0x0C50, objBytes(objsFor(c))); b.seg(0x0C50, objBytes(objsFor(c))); }
+        a.render(6, c); b.render(7, c);
+      }
       const [ra, rb] = await Promise.all([run(p, a, fbLen), run(p, b, fbLen)]);
       return (ra.cycles - rb.cycles) / list.length;
     };
@@ -270,8 +328,8 @@ for (const C of CONFIGS) {
     const step = await avgOf(prg, cases.filter((c) => c.pose >= d.turn));
     let line = `${C.name}: cycles per render avg ${avg.toFixed(0)} (turn poses ${turn.toFixed(0)}, step poses ${step.toFixed(0)}) over ${cases.length} cases`;
     if (MAX) {
-      const base = (await run(prg, setup.clone().render(7, cases[0]), fbLen)).cycles;
-      const per = await pool(cases.map((c) => async () => (await run(prg, setup.clone().render(6, c), fbLen)).cycles - base));
+      const base = (await run(prg, (scene ? setup.clone().seg(0x0C50, objBytes(objsFor(cases[0]))) : setup.clone()).render(7, cases[0]), fbLen)).cycles;
+      const per = await pool(cases.map((c) => async () => (await run(prg, (scene ? setup.clone().seg(0x0C50, objBytes(objsFor(c))) : setup.clone()).render(6, c), fbLen)).cycles - base));
       let mx = 0, mi = 0;
       per.forEach((v, k) => { if (v > mx) { mx = v; mi = k; } });
       const c = cases[mi];

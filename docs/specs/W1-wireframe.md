@@ -567,3 +567,84 @@ Pixels: mask bit 1, inside the viewport, column with W ≥ wbuf[x] → pixel = d
 Order after the edge pass: without sprites the W2 faces as before. With sprites: W2 faces (key (W0 + W1) >> 1) and
 sprites (key W) back to front (ascending key; faces before sprites on equal keys; otherwise list order). Painter's
 order between sprites and non-occluding faces (as DBE P6i), exact per column against occluding walls.
+
+## Result W3 (render side, 2026-11-28, on top of 45a1ca4)
+
+Implementation:
+- `wlib.s`: function 9 `w_spriteset` (X = set 0 … 7, else A = 6; P0 = 0 deletes; without `GEOMSET` A = 5; magic
+  "SW", version 1 and mode = DWG mode, else A = 1). The set addresses `swl/swh` are in WBSS (INIT clears them).
+- `render.s` section W3:
+  - `rspr` (after the edge pass): nothing without a loaded set. Objects of `OBJL` (at most 16, invisible bit 6
+    skipped, cell inside the map; cell → (x, y) by a 16/8 division, then i, j in the pose frame and the test
+    against the pose rectangle). Then items of the content layer in face-loop order (only if `itemn` > 0; cells
+    inside the map; `itemtab`, phase `ITEMPH`, centre, direction $FF).
+  - Per sprite `one`:
+    - X/Z: in poses with s = 0 X = dx, Z = dz directly, otherwise 4 signed products by quarter squares, >> 14.
+    - W = K·256 / Z (65535 when the quotient would not fit) and the scale.
+    - The angle and phase index (8-bit loops), the image entry.
+    - sx = NC/2 + ⌊X·fx64 / 64Z⌋ (floor for negative X; sprites with |sx − NC/2| ≥ 7 936 cannot reach the
+      viewport and are dropped, the image stays the same).
+    - The foot row via `rowof`, then x0/y0.
+  - The list holds at most 32 sprites (demo map: at most 26) and lies in $F900–$FBFF together with the visibility
+    bytes, the draw order and the W3 scalars.
+  - `rdraw`: without sprites `rdeco` unchanged; otherwise a stable insertion sort of the W2 faces (first) and
+    sprites by key, then `rdeco_l` for single faces (new range `dk … dlim`) or `blit`.
+  - `blit`: byte-wise. Per sprite a visibility byte per destination byte (columns with W ≥ wbuf[x]; bytes outside
+    the row 0). Per line and destination byte the source mask and data are shifted by sh = x0·bpc & 7 through a
+    `lsr/ror` chain entered via a patched jump. Then FB = (FB & ~m) | (d & m). Row group bits: per line all
+    groups of the visible bytes of the sprite (superset).
+
+Test (`sim_view.js`, 4 new configurations `hires-spr`, `double-spr`, `hires-styled-spr`, `double-styled-spr`): goblin
+set from `demo/wire/goblin.toml` built with `wspr.buildSw` (for double mode with a double view) at $4800. Map copy
+with items in every fifth cell (ITEMSET 1, 2 → set 0, item 3 without a set, ITEMPH 1). Per frame 10 objects
+relative to the view: all sub-positions, directions 0–3 and $FF, phases 0–9, one invisible, one with the unloaded
+set 1. Some are inside walls, behind gratings / windows (styled) and partly off-screen. 5 040 frames per
+configuration, all byte-identical with `render()`, 0 missing mask bits (masks ≈ 88 % tight). The four
+configurations without sprites stay byte-identical.
+
+Cycles per frame (sim65, all 5 040 cases, final code, avg / max):
+
+| Configuration | without sprites | with the test sprites | difference per frame |
+|---|---|---|---|
+| hires | 149 395 / 272 687 | 495 890 / 933 508 | +346 495 |
+| double | 120 213 / 238 921 | 448 811 / 859 194 | +328 598 |
+| hires-styled | 250 438 / 725 598 | 598 035 / 1 297 512 | +347 597 |
+| double-styled | 205 933 / 580 642 | 535 633 / 1 166 756 | +329 700 |
+
+With 15.4 sprites per frame that is ≈ 22 500 cycles per sprite (hires), ≈ 21 300 (double). The frames without
+sprites cost +4 700 (hires, 144 707 → 149 395) because of the W3 hooks and the size cuts of step 5.
+
+In the model the sprite scenes have
+15.4 drawn sprites per frame (max 26) of on average 280 destination byte-lines. Measured per frame (difference
+with / without the sprite set, JS 6502 profiler): 12 000 … 36 000 per sprite. The blit costs about 90–100 cycles per
+visible destination byte, so near goblins (13 bytes × 49 lines) dominate. Building one sprite costs ≈ 4 000–8 000
+(two divisions, the products in rotated poses, the index).
+
+Steps (hires-spr default subset, 1 280 cases):
+
+| Step | hires-spr | Forecast | Actual |
+|---|---|---|---|
+| 1 first version (after the fixes below) | ≈ 496 000 | – | – |
+| 2 poses with s = 0 without products (X = dx, Z = dz) | 496 026 | – | (measured together with 1) |
+| 3 blit tests the visibility byte before the shift chains; division in the zero page; visibility loop unrolled | 490 020 | −10 000 | −6 006 |
+| 4 32/16 division (16-bit remainder) for W and sx; left shift chains for sh > 4 | 472 170 | −15 000 | −17 850 |
+| 5 code size (CODE overflowed by 555 bytes): `SEGN`/`SEGADV` as subroutines, `colvis` loop again, left chains removed, `zpass` patches via `psites` | **489 600** | +10 000 | +17 430 (hires without sprites +3 605) |
+
+Bugs on the way (all found by the parity test or the JS profiler):
+- `smulp` jumped into its negation loop with uninitialised X/Y (anonymous label `:+` instead of `:++`) and
+  overwrote WBSS.
+- hz256 was only read with a style table (y0 off by the horizon).
+- W3 scalars at the start of WTAB moved `wl` off its page boundary (+1 000 cycles in unstyled frames; now
+  equates at $FB80).
+- `psites` used ZP1 = tile record of the face loop when called from `zpass`; it now uses ZPB+8 … ZPB+11.
+
+Memory (real build): CODE $B400–$DFFC (3 bytes free), LOW $1300–$1BCD (50 bytes free), XFER $B000–$B380, WBSS to
+$E782, WTAB to $F40F, tables $F500–$F8FF (quarter squares) and $F900–$FBFF (W3). W3 code: 3 069 bytes before the
+size cuts; to fit, steps 4/5 traded ≈ 17 000 cycles per sprite frame for 558 bytes. There is no code space left for
+further speed work.
+
+Open:
+- Per-sprite cost (≈ 22 000 average in the test scenes): a faster blit would need pre-shifted images (RAM) or more
+  code (left chains, unrolled loops).
+- More than 32 sprites in view are dropped (no limit in the model).
+- The item scan walks all cells of the pose rectangle (≈ 20 000 cycles per frame with items).

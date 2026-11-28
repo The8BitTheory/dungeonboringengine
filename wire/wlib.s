@@ -80,7 +80,7 @@ notimpl:
 functab:
         .word   f_init-1,     f_mapinit-1,  f_setpos-1,   w_move-1      ; 0 INIT, 1 MAPINIT, 2 SETPOS, 3 MOVE
         .word   f_view-1,     f_cell-1,     f_setcell-1,  notimpl-1     ; 4 VIEW, 5 CELL, 6 SETCELL, 7 -
-        .word   notimpl-1,    notimpl-1,    f_itemset-1,  notimpl-1     ; 8 -, 9 (SPRITESET, W3), 10 ITEMSET, 11 -
+        .word   notimpl-1,    w_spriteset-1, f_itemset-1, notimpl-1     ; 8 -, 9 SPRITESET (W3), 10 ITEMSET, 11 -
         .word   w_geomset-1,  notimpl-1,    notimpl-1,    w_screenset-1 ; 12 GEOMSET, 13 -, 14 -, 15 SCREENSET
         .word   f_setitem-1                                             ; 16 SETITEM
 NFUNC = (* - functab) / 2
@@ -320,6 +320,36 @@ w_geomset:
         sta     geom_ok
         jmp     ok
 
+; ---------------------------------------------------------------- 9 SPRITESET (W3)
+; X = set 0 ... 7, P0 = SW v1 address (0 = delete). A = 6 set number, 5 without GEOMSET, 1 magic/version/mode.
+w_spriteset:
+        lda     argx
+        cmp     #8
+        jcs     range
+        lda     P0
+        ora     P0+1
+        bne     :+
+        ldx     argx            ; delete
+        sta     swl,x
+        sta     swh,x
+        jmp     ok
+:       lda     geom_ok
+        jeq     e_state
+        jsr     p0_zp0
+        ldx     #mg_sw-eqtab
+        jsr     chkeq
+        jcs     e_format
+        ldy     #3              ; mode = mode of the DWG
+        lda     (ZP0),y
+        cmp     d_mode
+        jne     e_format
+        ldx     argx
+        lda     P0
+        sta     swl,x
+        lda     P0+1
+        sta     swh,x
+        jmp     ok
+
 ; ---------------------------------------------------------------- 15 SCREENSET
 w_screenset:
         lda     P0
@@ -436,6 +466,7 @@ animpose:
 eqtab:
 mg_dmp: .byte   0,'D', 1,'M', 2,1, $FF
 mg_dwg: .byte   0,'D', 1,'W', 2,1, $FF
+mg_sw:  .byte   0,'S', 1,'W', 2,1, $FF
 code_end:
 
 ; ---------------------------------------------------------------- tables without I/O ($D000-$DFFF)

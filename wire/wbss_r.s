@@ -4,7 +4,10 @@ rgm_l:  .res MAXVH              ; per frame buffer row: bit g = bytes 8 g ... 8 
 rgm_h:  .res MAXVH              ; 8-15); render sets them, the transfer clears them (zero when wv_render starts)
 gm_l:   .res 1                  ; group mask of the current horizontal span
 gm_h:   .res 1
-ph:     .res 16                 ; pose header: amin amax bmin bmax jn jf il ir nnear na oc(2) on(2) 0(2)
+ph:     .res 24                 ; pose header: amin amax bmin bmax jn jf il ir nnear na oc(2) on(2) 0(2)
+                                ; W3: cos * 16384 (2), sin * 16384 (2), ox * 256, oz * 256, 0(2)
+swl:    .res 8                  ; W3: SW address per sprite set (SPRITESET, 0 = none)
+swh:    .res 8
 zcr:    .res 2                  ; corner pointer of the row start (i = amin, j)
 nrt:    .res 2                  ; near table
 o01:    .res 1                  ; corner offsets (i, j+1) = 4 na, (i+1, j+1) = 4 na + 4
@@ -105,7 +108,9 @@ dw1h:   .res 24
 did:    .res 24
 docc:   .res 24
 dsty:   .res 24
-dk:     .res 1                  ; current deco entry, its occluding flag and style; cell: OCCLUDING, side style
+dk:     .res 1
+dlim:   .res 1                  ; end of the deco range drawn by rdeco_l
+xr0:    .res 6                  ; W3: xr, yr, pr at the row start (bmin) of the cell loop                  ; current deco entry, its occluding flag and style; cell: OCCLUDING, side style
 focc:   .res 1
 cocc:   .res 1
 fsty:   .res 1
@@ -121,10 +126,6 @@ lac:    .res 3                  ; acc of faceW at ax
 ma:     .res 3                  ; umul: ma * mb -> mp
 mb:     .res 2
 mp:     .res 5
-un:     .res 5                  ; udiv: un / ud -> uq, ur
-ud:     .res 3
-uq:     .res 2
-ur:     .res 3
 lx0:    .res 2                  ; line end points (order: lswap swaps lx0/ly0 with lx1/ly1)
 ly0:    .res 2
 lx1:    .res 2

@@ -13,7 +13,8 @@
 ; columns with the same id and depth class / top and bottom are drawn as horizontal byte spans, the pair actions of
 ; edges() at the run ends), rdeco (W2: outlines and pattern lines of the collected faces, only with a DWG style
 ; table; most of it in LOWSEG = bank 0 $1300-$1BFF, quarter-square tables $F500-$F8FF built by GEOMSET/qsinit).
-; SIM_* switches: measurement builds of wire/test/sim_view.js (--phases, --defs; SIM_NODECO, SIM_NOLINE: W2). Column loops run in
+; W3: rspr (sprite list of objects and items), rdraw (painter merge with the W2 faces), blit (sprite table RAM
+; $F900-$FBFF). SIM_* switches: measurement builds of wire/test/sim_view.js (--phases, --defs; SIM_NODECO, SIM_NOLINE). Column loops run in
 ; segments of at most 256 columns: the table operands are patched to base = table + x_start + n - 256 and Y runs
 ; from 256 - n up to 0 (iny / bne). Measurements and rejected attempts: docs/specs/W1-wireframe.md, Result W1b.
 
@@ -54,6 +55,10 @@ QP1     = ZPB+0         ; W2 arithmetic: quarter-square pointers QSLO + b / QSHI
 QP2     = ZPB+2
 qb      = ZPB+6
 qt0     = ZPB+7
+un      = ZPB+8         ; udiv: un (5) / ud (3) -> uq (2), ur (3); ud, uq overlap QP1 / qb, qt0 (set after the
+ud      = ZPB+0         ; quarter-square products are done)
+uq      = ZPB+6
+ur      = ZPB+13
 QSLO    = $F500         ; f(n) = n^2 / 4 (floor), n = 0 ... 511, low / high bytes (qsinit, bank 1 RAM)
 QSHI    = $F700
 
@@ -80,46 +85,49 @@ ccl     = zdh           ; edge pass: class of the run (bits 0-7; bit 8 in ccl8)
         sta     site+2
 .endmacro
 
+zpsl    = ZPB+8
+zpss    = ZPB+10
 ; psites: inline list after the jsr, groups: .word table, .byte n, .word site 1 ... n; end .word 0.
-; Every site operand = table + (sgh:sgl), as SITE. Keeps X and Y (cold paths: rclear, redges); uses ZP0, ZP1.
+; Every site operand = table + (sgh:sgl), as SITE. Keeps X and Y; uses ZPB+8 ... ZPB+11 (free at the segment starts of
+; rclear, zpass and redges; ZP1 is the tile record during the face loop).
 psites: stx     psx
         sty     psy
         pla
-        sta     ZP0
+        sta     zpsl
         pla
-        sta     ZP0+1
+        sta     zpsl+1
         ldy     #1
 psites_g:
-        lda     (ZP0),y         ; table (0: end)
+        lda     (zpsl),y         ; table (0: end)
         iny
-        ora     (ZP0),y
+        ora     (zpsl),y
         beq     psites_e
         dey
         clc
-        lda     (ZP0),y
+        lda     (zpsl),y
         adc     sgl
         sta     psl
         iny
-        lda     (ZP0),y
+        lda     (zpsl),y
         adc     sgh
         sta     psh
         iny
-        lda     (ZP0),y         ; n
+        lda     (zpsl),y         ; n
         tax
 psites_s:
         iny
-        lda     (ZP0),y
-        sta     ZP1
+        lda     (zpsl),y
+        sta     zpss
         iny
-        lda     (ZP0),y
-        sta     ZP1+1
+        lda     (zpsl),y
+        sta     zpss+1
         sty     psz
         ldy     #1
         lda     psl
-        sta     (ZP1),y
+        sta     (zpss),y
         iny
         lda     psh
-        sta     (ZP1),y
+        sta     (zpss),y
         ldy     psz
         dex
         bne     psites_s
@@ -128,9 +136,9 @@ psites_s:
 psites_e:
         tya                     ; return behind the list
         clc
-        adc     ZP0
+        adc     zpsl
         tax
-        lda     ZP0+1
+        lda     zpsl+1
         adc     #0
         pha
         txa
@@ -141,6 +149,15 @@ psites_e:
 
 ; SEGN: segment of n = min(cnt, 256) columns from sx: sgh:sgl = sx + n - 256, Y = 256 - n, sn = n (0 = 256)
 .macro  SEGN
+        jsr     segn
+.endmacro
+
+; SEGADV: sx += n, cnt -= n
+.macro  SEGADV
+        jsr     segadv
+.endmacro
+
+segn:
         lda     cnt+1
         bne     :+
         lda     cnt
@@ -164,10 +181,8 @@ psites_e:
         sta     sgh
         ldy     #0
 :
-.endmacro
-
-; SEGADV: sx += n, cnt -= n
-.macro  SEGADV
+        rts
+segadv:
         lda     sn
         beq     :++
         clc
@@ -185,7 +200,7 @@ psites_e:
 :       inc     sx+1
         dec     cnt+1
 :
-.endmacro
+        rts
 
 wv_render:
         jsr     rclear
@@ -197,7 +212,8 @@ wv_render:
         rts
 .else
         jsr     redges
-        jmp     rdeco
+        jsr     rspr            ; W3: sprite list (objects, items)
+        jmp     rdraw
 .endif
 
 ; ---------------------------------------------------------------- 5.1 clear W buffer and id buffer
@@ -254,7 +270,7 @@ rpose:  lda     rb_pose         ; pose block = dwg + directory[pose]
         lda     (zc),y
         adc     dwg+1
         sta     zrec+1
-        ldy     #15
+        ldy     #23
 rpose_c:     lda     (zrec),y
         sta     ph,y
         dey
@@ -1263,11 +1279,14 @@ zpass_x1:    lda     za2             ; W high byte at x0 (block bound update)
 zpass_seg:   SEGN
         lda     zflat
         jne     zpass_flat
-        SITE    zh1, wh
-        SITE    zh2, wh
-        SITE    zl1, wl
-        SITE    zl2, wl
-        SITE    zi1, idb
+        jsr     psites
+        .word   wh
+        .byte   2
+        .word   zh1, zh2, wl
+        .byte   2
+        .word   zl1, zl2, idb
+        .byte   1
+        .word   zi1, 0
         lda     za2             ; w = acc >> 8 > wbuf[x]? (A = acc bits 16-23 at the loop head)
 zpass_zl:
 zh1 = *
@@ -1348,11 +1367,15 @@ blk16:  lsr
         ror     zt
         lda     zt
         rts
-zpass_flat:  SITE    zfh1, wh        ; constant w: wbuf[x] < w?
-        SITE    zfl1, wl
-        SITE    zfl2, wl
-        SITE    zfh2, wh
-        SITE    zfi1, idb
+zpass_flat:                     ; constant w: wbuf[x] < w?
+        jsr     psites
+        .word   wh
+        .byte   2
+        .word   zfh1, zfh2, wl
+        .byte   2
+        .word   zfl1, zfl2, idb
+        .byte   1
+        .word   zfi1, 0
 zpass_fl:
 zfh1 = *
         lda     $FFFF,y
@@ -2045,13 +2068,24 @@ evw = *
 MAXDECO = 24
 
 ; style table, hz256, relevance mask of the cell loop (W1: OCCLUDING + wall, W2: any wall)
-w2pose: lda     #0
+w2pose: ldx     #5              ; W3: row start of the cell loop (rfaces advances xr, yr, pr)
+:       lda     xr,x
+        sta     xr0,x
+        dex
+        bpl     :-
+        lda     #0
         sta     ndeco
         sta     w2on
         lda     dwg
         sta     ZP0
         lda     dwg+1
         sta     ZP0+1
+        ldy     #28             ; hz256 (W2 rowOf, W3 foot row)
+        lda     (ZP0),y
+        sta     hzl
+        iny
+        lda     (ZP0),y
+        sta     hzh
         ldy     #26
         lda     (ZP0),y
         sta     zt
@@ -2069,12 +2103,6 @@ w2pose: lda     #0
         adc     dwg+1
         sta     stab+1
         sta     ZP1+1
-        ldy     #28
-        lda     (ZP0),y
-        sta     hzl
-        iny
-        lda     (ZP0),y
-        sta     hzh
         ldy     #0
         lda     (ZP1),y
         sta     nsty
@@ -2178,9 +2206,11 @@ rdeco:
         rts
 :       lda     #0
         sta     dk
-rdeco_l:
+        lda     ndeco
+        sta     dlim
+rdeco_l:                        ; entries dk ... dlim - 1 (W3: single entries from rdraw)
         ldx     dk
-        cpx     ndeco
+        cpx     dlim
         bcc     :+
         rts
 :       lda     dsx0l,x
@@ -3575,15 +3605,12 @@ lacsub: sec
 dsetup: lda     ln              ; lD = 2n
         asl
         sta     lD
-        sta     ud
         lda     ln+1
         rol
         sta     lD+1
-        sta     ud+1
         lda     #0
         rol
         sta     lD+2
-        sta     ud+2
         lda     ldd             ; lst = 2d (sign-extended)
         asl
         sta     lst
@@ -3648,7 +3675,7 @@ dsetup: lda     ln              ; lD = 2n
         sta     un+3
         lda     #0
         sta     un+4
-        jsr     udiv
+        jsr     udivd
         jmp     dsetup_r
 dsetup_n:
         sec                     ; N = n - 2P: sign?
@@ -3667,7 +3694,7 @@ dsetup_n:
         bmi     :+
         lda     #0
         sta     un+4
-        jsr     udiv
+        jsr     udivd
         jmp     dsetup_r
 :       ldx     #0              ; N < 0: |N| / D = q', r'; q = -q' (r' = 0) or -q' - 1, r = D - r'
         ldy     #4
@@ -3680,7 +3707,7 @@ dsetup_n:
         bne     :-
         lda     #0
         sta     un+4
-        jsr     udiv
+        jsr     udivd
         lda     ur
         ora     ur+1
         ora     ur+2
@@ -3719,6 +3746,15 @@ dsetup_r:
         rts
 
         .segment LOWSEG
+; udiv with ud = lD (dsetup; ud lies in the zero page of the multiply)
+udivd:  lda     lD
+        sta     ud
+        lda     lD+1
+        sta     ud+1
+        lda     lD+2
+        sta     ud+2
+        jmp     udiv
+
 ; lr += lst; d >= 0: lr >= lD -> lr -= lD, C = 1; d < 0: lr < 0 -> lr += lD, C = 1; else C = 0
 lrstep: clc
         lda     lr
@@ -3866,3 +3902,1317 @@ plot:   jsr     pxcol
         sta     rgm_h,x
         rts
         .segment LIBSEG
+
+; ================================================================ W3: monochrome sprites (spec "W3"; normative:
+; sprites(), blit(), parseSw() and the painter merge in render() of wire.js)
+; rspr: sprite list of the objects (OBJN/OBJL) and items (content layer, ITEMSET) in the pose rectangle; rdraw:
+; without sprites rdeco as before, otherwise the W2 faces (key (W0 + W1) >> 1) and the sprites (key W) back to
+; front (stable insertion sort: faces before sprites on equal keys); blit: byte-wise with a visibility mask per
+; destination byte (W >= wbuf[x]) and a shift chain entered at 7 - sh.
+MAXSPR  = 32
+SPRL    = $F900             ; sprite list (structure of arrays, MAXSPR each): W, x0, y0, image entry, SW base
+SPWL    = SPRL
+SPWH    = SPRL+MAXSPR
+SPXL    = SPRL+2*MAXSPR
+SPXH    = SPRL+3*MAXSPR
+SPYL    = SPRL+4*MAXSPR
+SPYH    = SPRL+5*MAXSPR
+SPDL    = SPRL+6*MAXSPR
+SPDH    = SPRL+7*MAXSPR
+SPBL    = SPRL+8*MAXSPR
+SPBH    = SPRL+9*MAXSPR
+SPRVM   = SPRL+10*MAXSPR    ; blit: visibility mask per destination byte (256)
+SPRORD  = SPRVM+256         ; draw order (deco k / $80 + sprite)
+
+zcm     = ZPB+0             ; blit: current mask / data byte, previous ones, shift temp, mask, data
+zcd     = ZPB+1
+zpm     = ZPB+2
+zpd     = ZPB+3
+zst     = ZPB+6
+zmm     = ZPB+7
+zdd     = ZPB+8
+
+; scalars of W3 in table RAM after the draw order ($FB80 ...; not in WTAB so that wl stays page-aligned)
+W3V     = SPRORD+64
+nspr    = W3V+0
+sfx64   = W3V+1              ; DWG: fx * 64, floor class, near * 256
+scfl    = W3V+3
+snear   = W3V+5
+sobj    = W3V+6              ; objects left, OBJL offset
+soff    = W3V+7
+s_i     = W3V+8              ; one(): i, j, set, direction, phase, sub-position
+s_j     = W3V+10
+s_set   = W3V+12
+s_dir   = W3V+13
+s_ph    = W3V+14
+s_q     = W3V+15
+s_sw    = W3V+16              ; SW base
+s_dx    = W3V+18
+s_dz    = W3V+20
+s_X     = W3V+22
+s_Z     = W3V+24
+s_W     = W3V+26
+s_acc   = W3V+28
+s_sa    = W3V+32              ; smul: sa * sb -> mp (signed 32)
+s_sb    = W3V+34
+s_sg    = W3V+36
+s_tmp   = W3V+37
+s_x     = W3V+39              ; item scan: map x, y, content pointer of the cell; row start
+s_y     = W3V+41
+s_p     = W3V+43
+s_xr    = W3V+45
+s_yr    = W3V+47
+s_pr    = W3V+49
+s_ci    = W3V+51
+s_cj    = W3V+52
+s_ib    = W3V+53
+s_jb    = W3V+54
+s_dc    = W3V+55              ; map_cont - map_cells
+b_iw    = W3V+57              ; blit: image width (bytes), height, line counter, sh, first byte B0, rows
+b_ih    = W3V+58
+b_v     = W3V+59
+b_sh    = W3V+60
+b_B0    = W3V+61
+b_y     = W3V+63
+b_gl    = W3V+65
+b_gh    = W3V+66
+b_dl    = W3V+67              ; data of the current line
+b_k     = W3V+69
+o_n     = W3V+70              ; rdraw: entries, sort index
+o_i     = W3V+71
+o_e     = W3V+72
+o_kl    = W3V+73
+o_kh    = W3V+74
+sns     = W3V+75              ; number of scales of the set
+; (76 bytes, up to $FBFF)
+
+        .segment LIBSEG
+; ---------------------------------------------------------------- sprite list
+rspr:   lda     #0
+        sta     nspr
+        ldx     #7              ; no set loaded: nothing
+:       ora     swh,x
+        dex
+        bpl     :-
+        tax
+        bne     :+
+        rts
+:       lda     dwg             ; DWG constants
+        sta     ZP0
+        lda     dwg+1
+        sta     ZP0+1
+        ldy     #30
+        lda     (ZP0),y
+        sta     sfx64
+        iny
+        lda     (ZP0),y
+        sta     sfx64+1
+        iny
+        lda     (ZP0),y
+        sta     scfl
+        iny
+        lda     (ZP0),y
+        sta     scfl+1
+        iny
+        lda     (ZP0),y
+        sta     snear
+        lda     OBJN            ; objects (at most 16)
+        cmp     #MAXOBJ+1
+        bcc     :+
+        lda     #MAXOBJ
+:       sta     sobj
+        lda     #0
+        sta     soff
+rspr_o: lda     sobj
+        beq     rspr_it
+        dec     sobj
+        ldx     soff
+        lda     OBJL+5,x        ; invisible
+        and     #$40
+        bne     rspr_on
+        lda     OBJL,x          ; cell inside the map?
+        cmp     map_wh
+        lda     OBJL+1,x
+        sbc     map_wh+1
+        bcs     rspr_on
+        lda     OBJL+2,x
+        sta     s_set
+        lda     OBJL+3,x
+        sta     s_dir
+        lda     OBJL+4,x
+        sta     s_ph
+        lda     OBJL+5,x
+        and     #7
+        sta     s_q
+        lda     OBJL,x          ; cell -> x = cell mod W, y = cell div W
+        sta     s_x
+        lda     OBJL+1,x
+        sta     s_x+1
+        jsr     divw
+        jsr     relij           ; -> s_i, s_j; C = 1 outside the pose rectangle
+        bcs     rspr_on
+        jsr     one
+rspr_on:
+        clc
+        lda     soff
+        adc     #OBJLEN
+        sta     soff
+        jmp     rspr_o
+rspr_it:
+        lda     itemn           ; items of the content layer: cells in face-loop order
+        bne     :+
+        rts
+:       sec
+        lda     map_cont
+        sbc     map_cells
+        sta     s_dc
+        lda     map_cont+1
+        sbc     map_cells+1
+        sta     s_dc+1
+        ldx     #5
+:       lda     xr0,x
+        sta     s_xr,x
+        dex
+        bpl     :-
+        lda     ph+2
+        sta     s_jb
+        sec
+        lda     ph+3
+        sbc     ph+2
+        sta     s_cj
+rspr_r: lda     s_xr
+        sta     s_x
+        lda     s_xr+1
+        sta     s_x+1
+        lda     s_yr
+        sta     s_y
+        lda     s_yr+1
+        sta     s_y+1
+        clc                     ; content pointer = cell pointer + (map_cont - map_cells)
+        lda     s_pr
+        adc     s_dc
+        sta     s_p
+        lda     s_pr+1
+        adc     s_dc+1
+        sta     s_p+1
+        lda     ph+0
+        sta     s_ib
+        sec
+        lda     ph+1
+        sbc     ph+0
+        sta     s_ci
+rspr_c: lda     s_x+1           ; inside the map?
+        bne     rspr_cn
+        lda     s_x
+        cmp     map_w
+        bcs     rspr_cn
+        lda     s_y+1
+        bne     rspr_cn
+        lda     s_y
+        cmp     map_h
+        bcs     rspr_cn
+        lda     s_p
+        sta     ZP0
+        lda     s_p+1
+        sta     ZP0+1
+        ldy     #0
+        lda     (ZP0),y
+        and     #$3F
+        beq     rspr_cn
+        tax
+        lda     itemtab,x
+        beq     rspr_cn
+        sec
+        sbc     #1
+        sta     s_set
+        lda     #$FF
+        sta     s_dir
+        lda     ITEMPH
+        sta     s_ph
+        lda     #4
+        sta     s_q
+        lda     s_ib            ; i, j (signed)
+        sta     s_i
+        jsr     sxt
+        sta     s_i+1
+        lda     s_jb
+        sta     s_j
+        jsr     sxt
+        sta     s_j+1
+        jsr     one
+rspr_cn:
+        clc                     ; next cell: x += dxi, y += dyi, pointer += dpi
+        lda     s_x
+        adc     dxi
+        sta     s_x
+        lda     s_x+1
+        adc     dxi+1
+        sta     s_x+1
+        clc
+        lda     s_y
+        adc     dyi
+        sta     s_y
+        lda     s_y+1
+        adc     dyi+1
+        sta     s_y+1
+        clc
+        lda     s_p
+        adc     dpi
+        sta     s_p
+        lda     s_p+1
+        adc     dpi+1
+        sta     s_p+1
+        inc     s_ib
+        dec     s_ci
+        jne     rspr_c
+        clc                     ; next row
+        lda     s_xr
+        adc     dxj
+        sta     s_xr
+        lda     s_xr+1
+        adc     dxj+1
+        sta     s_xr+1
+        clc
+        lda     s_yr
+        adc     dyj
+        sta     s_yr
+        lda     s_yr+1
+        adc     dyj+1
+        sta     s_yr+1
+        clc
+        lda     s_pr
+        adc     dpj
+        sta     s_pr
+        lda     s_pr+1
+        adc     dpj+1
+        sta     s_pr+1
+        inc     s_jb
+        dec     s_cj
+        jne     rspr_r
+        rts
+
+; A = signed byte -> A = high byte of the sign extension
+sxt:    and     #$80
+        beq     :+
+        lda     #$FF
+:       rts
+
+; s_x (cell, 16 bit) -> s_x = cell mod W, s_y = cell div W (16 steps, W < 256)
+divw:   lda     #0
+        ldx     #16
+divw_l: asl     s_x
+        rol     s_x+1
+        rol
+        bcs     :+              ; remainder >= 256 > W
+        cmp     map_w
+        bcc     :++
+:       sbc     map_w
+        inc     s_x
+:       dex
+        bne     divw_l
+        ldx     s_x             ; quotient in s_x, remainder in A
+        stx     s_y
+        ldx     s_x+1
+        stx     s_y+1
+        sta     s_x
+        lda     #0
+        sta     s_x+1
+        rts
+
+; map (s_x, s_y) -> pose frame i = dx rx + dy ry, j = dx fx + dy fy (dx = x - rb_x, dy = y - rb_y);
+; C = 1 if outside [amin, amax) x [bmin, bmax)
+relij:  sec
+        lda     s_x
+        sbc     rb_x
+        sta     s_dx
+        lda     s_x+1
+        sbc     #0
+        sta     s_dx+1
+        sec
+        lda     s_y
+        sbc     rb_y
+        sta     s_dz
+        lda     s_y+1
+        sbc     #0
+        sta     s_dz+1
+        lda     #0              ; i = dx rx + dy ry, j = dx fx + dy fy
+        sta     s_i
+        sta     s_i+1
+        sta     s_j
+        sta     s_j+1
+        lda     rx
+        ldx     #0
+        ldy     #0
+        jsr     madd
+        lda     ry
+        ldx     #2
+        ldy     #0
+        jsr     madd
+        lda     fx
+        ldx     #0
+        ldy     #2
+        jsr     madd
+        lda     fy
+        ldx     #2
+        ldy     #2
+        jsr     madd
+        lda     ph+0            ; amin <= i < amax
+        ldx     #s_i-s_i
+        jsr     scmp8
+        bmi     relij_o
+        lda     ph+1
+        jsr     scmp8
+        bpl     relij_o
+        lda     ph+2            ; bmin <= j < bmax
+        ldx     #s_j-s_i
+        jsr     scmp8
+        bmi     relij_o
+        lda     ph+3
+        jsr     scmp8
+        bpl     relij_o
+        clc
+        rts
+relij_o:
+        sec
+        rts
+
+; N = 1 if (s_i + X) < A (signed byte), 16-bit signed compare
+scmp8:  sta     s_tmp
+        jsr     sxt
+        sta     s_tmp+1
+        lda     s_i,x
+        cmp     s_tmp
+        lda     s_i+1,x
+        sbc     s_tmp+1
+        bvc     :+
+        eor     #$80
+:       rts
+
+; (s_i + Y) += (s_dx + X) * A, A = 0 / 1 / $FF
+madd:   cmp     #0
+        beq     madd_e
+        cmp     #1
+        beq     :+
+        sec
+        lda     s_i,y
+        sbc     s_dx,x
+        sta     s_i,y
+        lda     s_i+1,y
+        sbc     s_dx+1,x
+        sta     s_i+1,y
+        rts
+:       clc
+        lda     s_i,y
+        adc     s_dx,x
+        sta     s_i,y
+        lda     s_i+1,y
+        adc     s_dx+1,x
+        sta     s_i+1,y
+madd_e: rts
+
+; one sprite at (s_i, s_j) of set s_set, direction s_dir, phase s_ph, sub-position s_q -> list entry
+one:    ldx     s_set
+        cpx     #8
+        bcc     :+
+        rts
+:       lda     swl,x
+        sta     s_sw
+        lda     swh,x
+        sta     s_sw+1
+        ora     s_sw
+        bne     :+
+        rts
+:       lda     s_q             ; drawing position p = SUBPOS_VIEW[v][q]
+        cmp     #5
+        bcc     :+
+        rts
+:       lda     rb_v
+        and     #3
+        sta     s_tmp
+        asl
+        asl
+        adc     s_tmp           ; 5 v (C = 0)
+        adc     s_q
+        tax
+        ldy     sposv,x         ; p
+        clc                     ; dx = 256 i + ox - ox256
+        lda     subox,y
+        sta     s_dx
+        jsr     sxt
+        sta     s_tmp
+        sec
+        lda     s_dx
+        sbc     ph+20
+        sta     s_dx
+        lda     s_tmp
+        sbc     #0
+        clc
+        adc     s_i
+        sta     s_dx+1
+        lda     suboz,y         ; dz = 256 j + oz - oz256
+        sta     s_dz
+        jsr     sxt
+        sta     s_tmp
+        sec
+        lda     s_dz
+        sbc     ph+21
+        sta     s_dz
+        lda     s_tmp
+        sbc     #0
+        clc
+        adc     s_j
+        sta     s_dz+1
+        ; X = (dx c - dz s) >> 14, Z = (dx s + dz c) >> 14; poses with s = 0 (c = 16384): X = dx, Z = dz
+        lda     ph+18
+        ora     ph+19
+        ora     ph+16
+        bne     one_rot
+        lda     ph+17
+        cmp     #$40
+        bne     one_rot
+        ldx     #3
+:       lda     s_dx,x
+        sta     s_X,x
+        dex
+        bpl     :-
+        jmp     one_z
+one_rot:
+        ldx     #s_dx-s_dx      ; dx * c
+        ldy     #16
+        jsr     smulp
+        jsr     sacc0
+        ldx     #s_dz-s_dx      ; - dz * s
+        ldy     #18
+        jsr     smulp
+        jsr     sacc_s
+        ldx     #s_X-s_dx
+        jsr     sshr14
+        ldx     #s_dx-s_dx      ; dx * s
+        ldy     #18
+        jsr     smulp
+        jsr     sacc0
+        ldx     #s_dz-s_dx      ; + dz * c
+        ldy     #16
+        jsr     smulp
+        jsr     sacc_a
+        ldx     #s_Z-s_dx
+        jsr     sshr14
+one_z:  lda     s_Z+1           ; Z < near256: nothing
+        jmi     one_e
+        bne     :+
+        lda     s_Z
+        cmp     snear
+        jcc     one_e
+:       ; W = min(65535, K * 256 / Z)
+        lda     dwg
+        sta     ZP0
+        lda     dwg+1
+        sta     ZP0+1
+        ldy     #25
+        lda     (ZP0),y         ; K hi
+        ldx     s_Z+1
+        bne     :+
+        cmp     s_Z             ; Z < 256 and K hi >= Z: W >= 65536
+        bcc     :+
+        lda     #$FF
+        sta     s_W
+        sta     s_W+1
+        bne     one_s
+:       sta     un+2
+        dey
+        lda     (ZP0),y
+        sta     un+1
+        lda     #0
+        sta     un
+        sta     un+3
+        sta     un+4
+        sta     ud+2
+        lda     s_Z
+        sta     ud
+        lda     s_Z+1
+        sta     ud+1
+        jsr     udivs
+        lda     uq
+        sta     s_W
+        lda     uq+1
+        sta     s_W+1
+one_s:  lda     s_sw            ; scale: first s with W >= thr[s]
+        sta     ZP0
+        lda     s_sw+1
+        sta     ZP0+1
+        ldy     #6
+        lda     (ZP0),y
+        sta     sns
+        ldx     #0
+        ldy     #16
+:       cpx     sns
+        bcs     one_e
+        lda     s_W
+        cmp     (ZP0),y
+        iny
+        lda     s_W+1
+        sbc     (ZP0),y
+        iny
+        bcs     :+
+        inx
+        jmp     :-
+one_e:  rts
+:       stx     s_tmp           ; s
+        ; image = index[((phase mod NP) * NA + amap[a]) * NS + s]
+        lda     s_dir
+        cmp     #$FF
+        bne     :+
+        lda     #0
+        beq     :++
+:       lda     #2
+        clc
+        adc     rb_v
+        sec
+        sbc     s_dir
+        and     #3
+:       clc
+        adc     #8
+        tay
+        lda     (ZP0),y         ; ai = angle_map[a]
+        sta     s_acc
+        ldy     #5              ; phase mod NP
+        lda     (ZP0),y
+        sta     s_acc+1
+        lda     s_ph
+        ldx     s_acc+1
+        beq     one_e
+:       cmp     s_acc+1
+        bcc     :+
+        sbc     s_acc+1
+        jmp     :-
+:       sta     s_acc+2         ; phase * NA + ai (16 bit), then * NS + s
+        ldy     #4
+        lda     (ZP0),y
+        tax
+        lda     s_acc
+        sta     s_acc+3
+        lda     #0
+        sta     ma+1
+:       dex
+        bmi     :+
+        clc
+        lda     s_acc+3
+        adc     s_acc+2
+        sta     s_acc+3
+        bcc     :-
+        inc     ma+1
+        bne     :-
+:       ldy     #6
+        lda     (ZP0),y
+        tax
+        lda     s_tmp           ; s
+        sta     s_acc
+        lda     #0
+        sta     s_acc+1
+:       dex
+        bmi     :+
+        clc
+        lda     s_acc
+        adc     s_acc+3
+        sta     s_acc
+        lda     s_acc+1
+        adc     ma+1
+        sta     s_acc+1
+        jmp     :-
+:       ldy     #12             ; index table + idx
+        clc
+        lda     (ZP0),y
+        adc     s_acc
+        sta     s_acc
+        iny
+        lda     (ZP0),y
+        adc     s_acc+1
+        sta     s_acc+1
+        clc
+        lda     s_acc
+        adc     s_sw
+        sta     ZP1
+        lda     s_acc+1
+        adc     s_sw+1
+        sta     ZP1+1
+        ldy     #0
+        lda     (ZP1),y
+        cmp     #$FE
+        jeq     one_e
+        sta     s_acc           ; image entry = SW + dir + 6 * image
+        lda     #0
+        sta     s_acc+1
+        asl     s_acc
+        rol     s_acc+1
+        lda     s_acc
+        ldx     s_acc+1
+        asl     s_acc
+        rol     s_acc+1
+        clc
+        adc     s_acc
+        sta     s_acc
+        txa
+        adc     s_acc+1
+        sta     s_acc+1
+        ldy     #14
+        clc
+        lda     (ZP0),y
+        adc     s_acc
+        sta     s_acc
+        iny
+        lda     (ZP0),y
+        adc     s_acc+1
+        sta     s_acc+1
+        clc
+        lda     s_acc
+        adc     s_sw
+        sta     s_acc+2         ; entry address (s_acc+2/3)
+        lda     s_acc+1
+        adc     s_sw+1
+        sta     s_acc+3
+        ; sx = NC/2 + floor(X fx64 / (64 Z))
+        lda     s_X+1
+        sta     s_sg
+        bpl     :+
+        sec
+        lda     #0
+        sbc     s_X
+        sta     ma
+        lda     #0
+        sbc     s_X+1
+        sta     ma+1
+        jmp     :++
+:       lda     s_X
+        sta     ma
+        lda     s_X+1
+        sta     ma+1
+:       lda     sfx64
+        sta     mb
+        lda     sfx64+1
+        sta     mb+1
+        jsr     qmul16
+        ldx     #3
+:       lda     mp,x
+        sta     un,x
+        dex
+        bpl     :-
+        lda     #0
+        sta     un+4
+        sta     ud+2
+        lda     s_Z             ; 64 Z
+        sta     ud
+        lda     s_Z+1
+        ldx     #6
+:       asl     ud
+        rol
+        rol     ud+2
+        dex
+        bne     :-
+        sta     ud+1
+        lda     un+2            ; quotient >= 65536: far outside
+        cmp     ud
+        lda     un+3
+        sbc     ud+1
+        lda     un+4
+        sbc     ud+2
+        jcs     one_e
+        jsr     udivs
+        lda     uq+1            ; |q| >= 8000: outside the viewport
+        cmp     #>8000
+        jcs     one_e
+        lda     s_sg
+        bpl     :++
+        sec                     ; X < 0: q = -q - (r <> 0)
+        lda     #0
+        sbc     uq
+        sta     uq
+        lda     #0
+        sbc     uq+1
+        sta     uq+1
+        lda     ur
+        ora     ur+1
+        ora     ur+2
+        beq     :++
+        lda     uq
+        bne     :+
+        dec     uq+1
+:       dec     uq
+:       lda     d_nc+1          ; sx = NC / 2 + q
+        lsr
+        sta     s_tmp
+        lda     d_nc
+        ror
+        clc
+        adc     uq
+        sta     s_X
+        lda     s_tmp
+        adc     uq+1
+        sta     s_X+1
+        lda     s_W             ; foot row y = rowOf(W, c_floor)
+        sta     lac+1
+        lda     s_W+1
+        sta     lac+2
+        lda     scfl
+        sta     rc
+        lda     scfl+1
+        sta     rc+1
+        jsr     rowof
+        ldx     nspr            ; list entry
+        cpx     #MAXSPR
+        jcs     one_e
+        lda     s_acc+2
+        sta     ZP1
+        sta     SPDL,x
+        lda     s_acc+3
+        sta     ZP1+1
+        sta     SPDH,x
+        ldy     #2              ; x0 = sx - fx, y0 = y - fy
+        sec
+        lda     s_X
+        sbc     (ZP1),y
+        sta     SPXL,x
+        lda     s_X+1
+        sbc     #0
+        sta     SPXH,x
+        iny
+        sec
+        lda     rwy
+        sbc     (ZP1),y
+        sta     SPYL,x
+        lda     rwy+1
+        sbc     #0
+        sta     SPYH,x
+        lda     s_W
+        sta     SPWL,x
+        lda     s_W+1
+        sta     SPWH,x
+        lda     s_sw
+        sta     SPBL,x
+        lda     s_sw+1
+        sta     SPBH,x
+        inc     nspr
+        rts
+
+
+; mp (signed 32) = (s_dx + X) * ph[Y] (signed words)
+smulp:  lda     s_dx+1,x
+        eor     ph+1,y
+        sta     s_sg
+        lda     s_dx+1,x
+        bpl     :+
+        sec
+        lda     #0
+        sbc     s_dx,x
+        sta     ma
+        lda     #0
+        sbc     s_dx+1,x
+        sta     ma+1
+        jmp     :++
+:       lda     s_dx,x
+        sta     ma
+        lda     s_dx+1,x
+        sta     ma+1
+:       lda     ph+1,y
+        bpl     :+
+        sec
+        lda     #0
+        sbc     ph,y
+        sta     mb
+        lda     #0
+        sbc     ph+1,y
+        sta     mb+1
+        jmp     :++
+:       lda     ph,y
+        sta     mb
+        lda     ph+1,y
+        sta     mb+1
+:       jsr     qmul16
+        lda     s_sg
+        bpl     :++
+        sec
+        ldx     #0
+        ldy     #4
+:       lda     #0
+        sbc     mp,x
+        sta     mp,x
+        inx
+        dey
+        bne     :-
+:       rts
+
+sacc0:  ldx     #3              ; s_acc = mp
+:       lda     mp,x
+        sta     s_acc,x
+        dex
+        bpl     :-
+        rts
+sacc_a: clc                     ; s_acc += mp
+        ldx     #0
+        ldy     #4
+:       lda     s_acc,x
+        adc     mp,x
+        sta     s_acc,x
+        inx
+        dey
+        bne     :-
+        rts
+sacc_s: sec                     ; s_acc -= mp
+        ldx     #0
+        ldy     #4
+:       lda     s_acc,x
+        sbc     mp,x
+        sta     s_acc,x
+        inx
+        dey
+        bne     :-
+        rts
+; (s_dx + X) = s_acc >> 14 (arithmetic): (s_acc << 2) bytes 2 ... 3
+sshr14: asl     s_acc
+        rol     s_acc+1
+        rol     s_acc+2
+        rol     s_acc+3
+        asl     s_acc
+        rol     s_acc+1
+        rol     s_acc+2
+        rol     s_acc+3
+        lda     s_acc+2
+        sta     s_dx,x
+        lda     s_acc+3
+        sta     s_dx+1,x
+        rts
+
+; SUBPOS_VIEW[v][q] (v * 5 + q), then SUBOFS by p (x, z in 1/256 cell)
+sposv:  .byte   0, 1, 3, 4, 2,  3, 0, 4, 1, 2,  4, 3, 1, 0, 2,  1, 4, 0, 3, 2
+subox:  .byte   <-64, 64, 0, <-64, 64
+suboz:  .byte   64, 64, 0, <-64, <-64
+
+; udivs: udiv, with a 16-bit remainder if ud < 32768 (W3)
+udivs:  lda     ud+2
+        bne     :+
+        lda     ud+1
+        bpl     udiv16
+:       jmp     udiv
+udiv16: lda     un+2
+        sta     ur
+        lda     un+3
+        sta     ur+1
+        lda     #0
+        sta     ur+2
+        lda     un
+        sta     uq
+        lda     un+1
+        sta     uq+1
+        ldx     #16
+udiv16_l:
+        asl     uq
+        rol     uq+1
+        rol     ur
+        rol     ur+1            ; remainder < 2 ud < 65536
+        lda     ur
+        cmp     ud
+        lda     ur+1
+        sbc     ud+1
+        bcc     :+
+        sta     ur+1
+        lda     ur
+        sbc     ud
+        sta     ur
+        inc     uq
+:       dex
+        bne     udiv16_l
+        rts
+
+; ---------------------------------------------------------------- draw: W2 faces and sprites
+rdraw:  lda     nspr
+        bne     :+
+        jmp     rdeco
+:       ldx     #0              ; order: deco 0 ... n - 1, then sprites ($80 + k)
+        ldy     #0
+:       cpy     ndeco
+        bcs     :+
+        tya
+        sta     SPRORD,x
+        inx
+        iny
+        bne     :-
+:       ldy     #0
+:       tya
+        ora     #$80
+        sta     SPRORD,x
+        inx
+        iny
+        cpy     nspr
+        bne     :-
+        stx     o_n
+        lda     #1              ; stable insertion sort by key
+        sta     o_i
+rdraw_s:
+        lda     o_i
+        cmp     o_n
+        bcs     rdraw_d
+        tax
+        lda     SPRORD,x
+        sta     o_e
+        jsr     okey
+        sta     o_kl
+        sty     o_kh
+        lda     o_i
+        sta     b_k
+rdraw_m:
+        ldx     b_k             ; while key(ord[k - 1]) > key(e): ord[k] = ord[k - 1]
+        beq     rdraw_p
+        lda     SPRORD-1,x
+        jsr     okey
+        cpy     o_kh
+        bne     :+
+        cmp     o_kl
+:       beq     rdraw_p
+        bcc     rdraw_p
+        ldx     b_k
+        lda     SPRORD-1,x
+        sta     SPRORD,x
+        dec     b_k
+        jmp     rdraw_m
+rdraw_p:
+        ldx     b_k
+        lda     o_e
+        sta     SPRORD,x
+        inc     o_i
+        jmp     rdraw_s
+rdraw_d:
+        lda     #0
+        sta     o_i
+rdraw_l:
+        ldx     o_i
+        cpx     o_n
+        bcs     rdraw_e
+        lda     SPRORD,x
+        bmi     :+
+        sta     dk              ; W2 face
+        tax
+        inx
+        stx     dlim
+        jsr     rdeco_l
+        jmp     :++
+:       and     #$7F
+        tax
+        jsr     blit
+:       inc     o_i
+        jmp     rdraw_l
+rdraw_e:
+        rts
+
+; A = order entry -> A/Y = key (face: (W0 + W1) >> 1, sprite: W)
+okey:   tax
+        bmi     :+
+        clc
+        lda     dw0l,x
+        adc     dw1l,x
+        tay
+        lda     dw0h,x
+        adc     dw1h,x
+        ror
+        sta     s_tmp
+        tya
+        ror
+        ldy     s_tmp
+        rts
+:       and     #$7F
+        tax
+        lda     SPWL,x
+        ldy     SPWH,x
+        rts
+
+; ---------------------------------------------------------------- blit sprite X
+blit:   lda     SPDL,x          ; image entry: w bytes, h lines, fx, fy, data offset
+        sta     ZP1
+        lda     SPDH,x
+        sta     ZP1+1
+        ldy     #0
+        lda     (ZP1),y
+        sta     b_iw
+        iny
+        lda     (ZP1),y
+        sta     b_ih
+        ldy     #4
+        clc
+        lda     (ZP1),y
+        adc     SPBL,x
+        sta     b_dl
+        iny
+        lda     (ZP1),y
+        adc     SPBH,x
+        sta     b_dl+1
+        lda     SPWL,x
+        sta     s_W
+        lda     SPWH,x
+        sta     s_W+1
+        lda     SPYL,x
+        sta     b_y
+        lda     SPYH,x
+        sta     b_y+1
+        lda     SPXL,x          ; bit offset x0 * bpc -> B0 = >> 3, sh = & 7
+        sta     b_B0
+        lda     SPXH,x
+        sta     b_B0+1
+        lda     d_mode
+        beq     :+
+        asl     b_B0
+        rol     b_B0+1
+:       lda     b_B0
+        and     #7
+        sta     b_sh
+        ldx     #3
+:       lda     b_B0+1
+        cmp     #$80
+        ror     b_B0+1
+        ror     b_B0
+        dex
+        bne     :-
+        sec                     ; shift chains: entry 3 (7 - sh)
+        lda     #7
+        sbc     b_sh
+        sta     s_tmp
+        asl
+        adc     s_tmp
+        sta     s_tmp
+        clc
+        adc     #<blc1
+        sta     blj1+1
+        lda     #>blc1
+        adc     #0
+        sta     blj1+2
+        clc
+        lda     s_tmp
+        adc     #<blc2
+        sta     blj2+1
+        lda     #>blc2
+        adc     #0
+        sta     blj2+2
+        ; visibility mask per destination byte k = 0 ... w, group bits
+        lda     #0
+        sta     b_gl
+        sta     b_gh
+        sta     b_k
+blit_vm:
+        clc                     ; b = B0 + k
+        lda     b_B0
+        adc     b_k
+        sta     s_tmp
+        lda     b_B0+1
+        adc     #0
+        bne     blit_v0         ; < 0 or >= 256
+        lda     s_tmp
+        cmp     d_vw
+        bcs     blit_v0
+        jsr     colvis
+        jmp     :+
+blit_v0:
+        lda     #0
+:       ldx     b_k
+        sta     SPRVM,x
+        cmp     #0
+        beq     :++
+        lda     s_tmp           ; group bit of byte b
+        lsr
+        lsr
+        lsr
+        tay
+        lda     gbit,y
+        cpy     #8
+        bcs     :+
+        ora     b_gl
+        sta     b_gl
+        bcc     :++
+:       ora     b_gh
+        sta     b_gh
+:       inc     b_k
+        lda     b_k
+        cmp     b_iw
+        bcc     blit_vm
+        beq     blit_vm
+        lda     b_gl            ; nothing visible: done
+        ora     b_gh
+        bne     :+
+        rts
+:       lda     #0
+        sta     b_v
+blit_ln:
+        lda     b_v
+        cmp     b_ih
+        bcc     :+
+        rts
+:       clc                     ; row y = y0 + v
+        lda     b_y
+        adc     b_v
+        tax
+        lda     b_y+1
+        adc     #0
+        jne     blit_nl
+        cpx     d_vh
+        jcs     blit_nl
+        lda     rgm_l,x
+        ora     b_gl
+        sta     rgm_l,x
+        lda     rgm_h,x
+        ora     b_gh
+        sta     rgm_h,x
+        clc                     ; destination = row + B0 (patched abs,x)
+        lda     rowl,x
+        adc     b_B0
+        sta     bld1+1
+        sta     bld2+1
+        lda     rowh,x
+        adc     b_B0+1
+        sta     bld1+2
+        sta     bld2+2
+        lda     b_dl            ; source line
+        sta     ZP0
+        lda     b_dl+1
+        sta     ZP0+1
+        lda     #0
+        sta     zpm
+        sta     zpd
+        tax
+        tay
+blit_k: cpx     b_iw
+        bcs     :+
+        lda     (ZP0),y
+        sta     zcm
+        iny
+        lda     (ZP0),y
+        sta     zcd
+        iny
+        jmp     :++
+:       lda     #0
+        sta     zcm
+        sta     zcd
+:       lda     SPRVM,x         ; hidden / outside: only the previous bytes
+        bne     :+
+        lda     zcm
+        sta     zpm
+        jmp     blit_n
+:       lda     zcm             ; m = ((prev:cur) >> sh) & VM
+        sta     zst
+        lda     zpm
+blj1 = *
+        jmp     blc1
+blc1:   lsr
+        ror     zst
+        lsr
+        ror     zst
+        lsr
+        ror     zst
+        lsr
+        ror     zst
+        lsr
+        ror     zst
+        lsr
+        ror     zst
+        lsr
+        ror     zst
+blc1e:  lda     zcm
+        sta     zpm
+        lda     zst
+        and     SPRVM,x
+        beq     blit_n
+        sta     zmm
+        lda     zcd             ; d = ((prev:cur) >> sh) & m
+        sta     zst
+        lda     zpd
+blj2 = *
+        jmp     blc2
+blc2:   lsr
+        ror     zst
+        lsr
+        ror     zst
+        lsr
+        ror     zst
+        lsr
+        ror     zst
+        lsr
+        ror     zst
+        lsr
+        ror     zst
+        lsr
+        ror     zst
+blc2e:  lda     zst
+        and     zmm
+        sta     zdd
+        lda     zmm
+        eor     #$FF
+bld1 = *
+        and     $FFFF,x
+        ora     zdd
+bld2 = *
+        sta     $FFFF,x
+blit_n: lda     zcd
+        sta     zpd
+        inx
+        cpx     b_iw
+        bcc     :+
+        bne     blit_nl
+:       jmp     blit_k
+blit_nl:
+        ldx     #2              ; next line: data += 2 w
+:       clc
+        lda     b_dl
+        adc     b_iw
+        sta     b_dl
+        bcc     :+
+        inc     b_dl+1
+:       dex
+        bne     :--
+        inc     b_v
+        jmp     blit_ln
+
+; A = byte b (s_tmp) of the row: bits of its columns with W >= wbuf[x]
+colvis: lda     s_tmp
+        sta     s_acc
+        lda     #0
+        sta     s_acc+1
+        ldx     #3              ; x = b * 8 (hires) / b * 4 (double)
+        lda     d_mode
+        beq     :+
+        dex
+:       asl     s_acc
+        rol     s_acc+1
+        dex
+        bne     :-
+        clc
+        lda     #<wl
+        adc     s_acc
+        sta     ZP0
+        lda     #>wl
+        adc     s_acc+1
+        sta     ZP0+1
+        clc
+        lda     #<wh
+        adc     s_acc
+        sta     ZP1
+        lda     #>wh
+        adc     s_acc+1
+        sta     ZP1+1
+        ldx     #8
+        lda     d_mode
+        beq     :+
+        ldx     #4
+:       ldy     #0
+        lda     #0
+        sta     s_acc
+:       lda     s_W
+        cmp     (ZP0),y
+        lda     s_W+1
+        sbc     (ZP1),y
+        rol     s_acc
+        iny
+        dex
+        bne     :-
+        lda     s_acc
+        ldx     d_mode
+        beq     :+
+        tax
+        lda     dbl4,x
+:       rts
+
+dbl4:   .byte   $00, $03, $0C, $0F, $30, $33, $3C, $3F, $C0, $C3, $CC, $CF, $F0, $F3, $FC, $FF
