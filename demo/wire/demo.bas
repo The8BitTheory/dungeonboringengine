@@ -24,7 +24,10 @@
 @S:221 f=9:x=0:y=0:p0=18432:p1=0:gosub 9500:if a<>0 and a<>255 then 9100
 @S:222 ng=3:dim rl(2),rt(2,15),gi(2)
 @S:223 for g=0 to ng-1:read rl(g):for i=0 to rl(g)-1:read x,y:rt(g,i)=y*w+x:next:next
-@S:224 fc=0:gosub 3100
+# route cells as low / high bytes once (rv, rh), the constant fields of the object list (set 0, direction $FF, sub-position 4)
+# once; per step only cell and phase change
+@S:224 dim rv(2,15),rh(2,15):for g=0 to ng-1:for i=0 to rl(g)-1:t=rt(g,i):rh(g,i)=int(t/256):rv(g,i)=t-256*rh(g,i):next
+@S:225 b=3153+6*g:poke b+2,0:poke b+3,255:poke b+5,4:next:poke 3152,ng:fc=0:gosub 3100
 230 sys 3331,4,0,0:rreg a,x,y:if a<>0 then 9100
 # Routes (closed paths of the goblins, one step per key)
 620 data 10, 13,2, 13,3, 13,4, 13,5, 13,6, 13,7, 13,6, 13,5, 13,4, 13,3
@@ -32,15 +35,8 @@
 640 data 10, 12,1, 13,1, 14,1, 15,1, 16,1, 17,1, 16,1, 15,1, 14,1, 13,1
 # Main loop: one key = one move, intermediate frames K = 1 ... P3, then the final view (K = 0)
 2000 poke 208,0:getkey k$
-2010 ac=-1
-2020 if k$="W" then ac=0
-2030 if k$="S" then ac=1
-2040 if k$="A" then ac=2
-2050 if k$="D" then ac=3
-2060 if k$="Q" then ac=4
-2070 if k$="E" then ac=5
-2080 if k$="T" then ac=6
-2090 if k$="X" then 8990
+2010 if k$="X" then 8990
+2020 ac=instr("WSADQET",k$)-1
 2100 if ac<0 then 2000
 2110 sys 3331,3,ac,0:rreg a,x,y
 @N:2111 if x<>0 then 2000
@@ -54,9 +50,7 @@
 @S:3010 for g=0 to ng-1:n=gi(g)+1:if n>=rl(g) then n=0
 @S:3020 if rt(g,n)<>pc then gi(g)=n
 @S:3030 next:return
-@S:3100 for g=0 to ng-1:b=3153+6*g:t=rt(g,gi(g)):h=int(t/256)
-@S:3110 poke b,t-256*h:poke b+1,h:poke b+2,0:poke b+3,255:poke b+4,(fc+g) and 3:poke b+5,4
-@S:3120 next:poke 3152,ng:return
+@S:3100 b=3153:for g=0 to ng-1:i=gi(g):poke b,rv(g,i):poke b+1,rh(g,i):poke b+4,(fc+g) and 3:b=b+6:next:return
 8990 slow:rst 3:print chr$(147);:end
 9000 trap:slow:print"?error";er;"in line";el:end
 9100 trap:slow:print"load or setup error, ds=";ds;" a=";a:end
