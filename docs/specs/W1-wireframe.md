@@ -584,7 +584,7 @@ delete); A = 1 format, 6 set number. Normative model: `sprites`, `blit`, `parseS
 
 DWG additions (compatible; offsets were already read from the header): header 40 bytes — 30–31 fx · 64 (word),
 32–33 floor height class c_floor (signed, rowOf of v = 0), 34 near · 256; pose block 24 bytes — 16–17 cos θ · 16384,
-18–19 sin θ · 16384 (signed), 20 ox · 256, 21 oz · 256.
+18–19 sin θ · 16384 (signed), 20 / 22 ox · 256, 21 / 23 oz · 256 (low / high byte, signed; camera position incl. `camera_back`).
 
 SW v1 (v2 since "Render for the demo view": per line w mask bytes, then w data bytes instead of (mask, data) pairs): see the header of `wspr.js` (header 16 bytes + NS thresholds, index table (phase · NA + ai) · NS + s, image
 directory 6 bytes per image, data as (mask, data) byte pairs per line; hires bit 7 leftmost, double 2 bits per pixel).
@@ -1606,3 +1606,29 @@ Free bytes (normal build; counter builds `-DXCOUNT` in parentheses where differe
 | LOW ($1300–$1BFF) | 49 | 49 |
 | WBSS ($E000–$E7FF) | 25 (23) | 5 (3) |
 | LDR ($8000–$9F3F, dbew.ini) | 6 301 → 6 229 (`thgeo`) | 6 348 → 6 276 |
+
+## Camera behind the cell centre, depth 4 (2026-11-29, on top of 01d6b72)
+
+User decision: standing directly in front of a wall should show more of it (top / bottom edges and, at a wall end, the side
+edge); depth 4 instead of 6 for speed (level design adapts).
+
+- `[viewport] camera_back` (cells, 0 … 0.45, default 0): the camera sits this far behind the cell centre along the view
+  direction. `poseList`: (ox, oz) of every pose = step / strafe offset − camera_back · (sin θ, cos θ), i.e. turn poses
+  orbit the cell centre (the end poses of a turn match the cardinal poses). View transform, culling (`cull` from ox, oz)
+  and the near table are unchanged (they already take the pose origin). `cellRelevant`: minZ ≤ depth + 0.5 + camera_back,
+  so `depth` still counts cells from the cell centre.
+- Pose block bytes 20 / 22 = ox · 256, 21 / 23 = oz · 256 (low / high byte, signed 16; bytes 22–23 were 0). Lib: the object
+  path (`render.s`, dx = 256 i + ox − ox256, dz likewise) subtracts the high bytes `ph+22` / `ph+23` instead of 0.
+- Demo: `camera_back = 0.35`, `depth = 4`. The wall ahead lies at Z 0.85: full width visible (≈ 1.08 cells, both corners)
+  and its top / bottom edges on rows 2 / 141 (with 0.3 they fell just outside the 144 rows). The colour and thick-edge
+  classes stay the same per cell distance (wall d cells ahead: Z = d − 0.15). Goblin scales shifted by 0.35:
+  [1.35, 1.85, 2.6, 3.6, 5.1]. Farthest wall: Z 4.85, ≈ 6.2 tiles wide (depth 6 without camera_back: Z 6.5, ≈ 8.3).
+
+Measurements (sim65 avg cycles per render, demo-styled-col-spr, 768 cases): depth 6 267 985, depth 5 251 848, depth 4
+234 703 (both without camera_back, measured before the decision), depth 4 + camera_back 0.35 **240 763** (−10 %). All 17
+sim65 configs equal, `--full --no-cycles` demo-styled-col-spr equal; vice_wire 67/67 (hires, double, small); vice_demo
+`--blitz --sprites --styles` 72/72: mean **259 ms** per animated key (was 266), steps 256 ms, turns 270 ms (was 239: turn
+frames now show the near walls of the own cell, more transfer), slowest keys 508 / 468 / 458 ms (was 590 / 558 / 554).
+Z64K (prompts 0, 11, 22, 29): wall ahead with its edges, corner with thick edge, arch with goblin far / near. Open: the
+Z64K shot after 22 keys (13,7 N) shows bottom rows that differ from the model (floor line higher, short ticks) although
+VICE compares that prompt equal; the same was visible in the shot of 40d09e7, so not new.

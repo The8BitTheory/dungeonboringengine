@@ -8,7 +8,8 @@ origin   = 1282          # line 16 (attribute cell row 2), byte 2: 16 * 80 + 2
 stride   = 80
 fov      = 65
 wall_height = 1.25
-depth    = 6
+depth    = 4
+camera_back = 0.35     # camera 0.35 cells behind the cell centre: the wall ahead at Z 0.85 fills the view with its edges
 thick_edges = 2.5      # vertical wall edges 2 columns wide where the nearer surface is closer than 2.5 cells
 
 [anim]

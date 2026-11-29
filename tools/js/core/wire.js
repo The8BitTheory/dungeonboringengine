@@ -57,7 +57,8 @@ export function parseWire(text) {
     aspect: num(vp, 'pixel_aspect', mode === MODE_HIRES ? 0.4167 : 0.8333, 0.1, 4),
     near: num(vp, 'near', 0.25, 0.05, 0.45),
     depth: num(vp, 'depth', 6, 1, 12),
-    thick: num(vp, 'thick_edges', 0, 0, 12),            // vertical edges 2 columns wide where Z < thick_edges (0 = off)
+    thick: num(vp, 'thick_edges', 0, 0, 12),
+    back: num(vp, 'camera_back', 0, 0, 0.45),           // camera this far behind the cell centre (along the view direction)            // vertical edges 2 columns wide where Z < thick_edges (0 = off)
     turn: num(an, 'turn_steps', 4, 1, 8),
     steps: num(an, 'step_steps', 4, 1, 8),
     adapt: num(an, 'adapt_sprites', 0, 0, 255),
@@ -126,10 +127,15 @@ export function parseOpenings(st) {
 
 /** The poses in DWG order: turn k = 0 .. T-1 (k = 0 cardinal), forward f = 1 .. S-1, strafe right f = 1 .. S-1. */
 export function poseList(cfg) {
-  const p = [];
-  for (let k = 0; k < cfg.turn; k++) p.push({ kind: 'turn', k, theta: (k * Math.PI / 2) / cfg.turn, ox: 0, oz: 0 });
-  for (let f = 1; f < cfg.steps; f++) p.push({ kind: 'fwd', k: f, theta: 0, ox: 0, oz: f / cfg.steps });
-  for (let f = 1; f < cfg.steps; f++) p.push({ kind: 'strafe', k: f, theta: 0, ox: f / cfg.steps, oz: 0 });
+  const p = [], b = cfg.back || 0;
+  // (ox, oz) = camera position in the frame of the base direction: the step / strafe offset minus camera_back along the
+  // view direction (sin theta, cos theta); turn poses orbit the cell centre at radius camera_back
+  for (let k = 0; k < cfg.turn; k++) {
+    const theta = (k * Math.PI / 2) / cfg.turn;
+    p.push({ kind: 'turn', k, theta, ox: -b * Math.sin(theta), oz: -b * Math.cos(theta) });
+  }
+  for (let f = 1; f < cfg.steps; f++) p.push({ kind: 'fwd', k: f, theta: 0, ox: 0, oz: f / cfg.steps - b });
+  for (let f = 1; f < cfg.steps; f++) p.push({ kind: 'strafe', k: f, theta: 0, ox: f / cfg.steps, oz: -b });
   return p;
 }
 
@@ -176,7 +182,7 @@ function cellRelevant(cfg, pose, i, j) {
       if (Z >= cfg.near && Math.abs(X) <= Z * t + 0.01) hit = true;
     }
   }
-  return hit && minZ <= cfg.depth + 0.5;
+  return hit && minZ <= cfg.depth + 0.5 + (cfg.back || 0);   // depth counts cells from the cell centre
 }
 
 /** DWG v1 (docs/specs/W1-wireframe.md 4). Returns {bytes (with 2-byte load address), content, info}. */
@@ -236,7 +242,8 @@ export function bakeDwg(cfg) {
     blk.set([amin & 255, amax & 255, bmin & 255, bmax & 255, ...cull.map((c) => c & 255), near.length, na,
       ...le16(POSEHDR), ...le16(POSEHDR + corners.length), 0, 0,
       ...le16(Math.round(Math.cos(pose.theta) * 16384) & 0xFFFF), ...le16(Math.round(Math.sin(pose.theta) * 16384) & 0xFFFF),
-      Math.round(pose.ox * 256), Math.round(pose.oz * 256), 0, 0]);
+      ...[Math.round(pose.ox * 256), Math.round(pose.oz * 256)].map((v) => v & 255),
+      ...[Math.round(pose.ox * 256), Math.round(pose.oz * 256)].map((v) => (v >> 8) & 255)]);   // 20/22 ox, 21/23 oz (signed 16)
     blk.set(corners, POSEHDR);
     near.forEach((e, n) => blk.set(e, POSEHDR + corners.length + n * NEARLEN));
     blocks.push(blk);
@@ -433,7 +440,7 @@ export function parseDwg(c) {
     const p = {
       amin: s8(c[o]), amax: s8(c[o + 1]), bmin: s8(c[o + 2]), bmax: s8(c[o + 3]),
       cull: [s8(c[o + 4]), s8(c[o + 5]), s8(c[o + 6]), s8(c[o + 7])], nnear: c[o + 8], na: c[o + 9],
-      c14: s16(c[o + 16], c[o + 17]), s14: s16(c[o + 18], c[o + 19]), ox256: c[o + 20], oz256: c[o + 21],
+      c14: s16(c[o + 16], c[o + 17]), s14: s16(c[o + 18], c[o + 19]), ox256: s16(c[o + 20], c[o + 22]), oz256: s16(c[o + 21], c[o + 23]),
     };
     const oc = o + u16(o + 10), on = o + u16(o + 12);
     p.corner = (a, b) => {

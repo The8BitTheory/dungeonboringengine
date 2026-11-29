@@ -4415,7 +4415,7 @@ one:    ldx     s_set
         sbc     ph+20
         sta     s_dx
         lda     s_tmp
-        sbc     #0
+        sbc     ph+22           ; ox high byte (camera_back: signed 16)
         clc
         adc     s_i
         sta     s_dx+1
@@ -4428,7 +4428,7 @@ one:    ldx     s_set
         sbc     ph+21
         sta     s_dz
         lda     s_tmp
-        sbc     #0
+        sbc     ph+23           ; oz high byte
         clc
         adc     s_j
         sta     s_dz+1
