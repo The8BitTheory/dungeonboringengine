@@ -59,6 +59,7 @@ export function parseWire(text) {
     depth: num(vp, 'depth', 6, 1, 12),
     turn: num(an, 'turn_steps', 4, 1, 8),
     steps: num(an, 'step_steps', 4, 1, 8),
+    adapt: num(an, 'adapt_sprites', 0, 0, 255),
     name: out.name || 'wire',
     dir: out.dir || '.',
     load: out.load === undefined ? 0x6000 : out.load,
@@ -67,6 +68,7 @@ export function parseWire(text) {
     color: d.color === undefined ? null : parseColor(d.color),
   };
   if (cfg.vw > cfg.stride) throw new WireError(`width ${cfg.vw} bytes > stride ${cfg.stride}`);
+  if (cfg.adapt && cfg.steps < 3) throw new WireError(`adapt_sprites = ${cfg.adapt} needs step_steps >= 3`);
   return cfg;
 }
 
@@ -285,7 +287,7 @@ export function bakeDwg(cfg) {
   }
   const c = new Uint8Array(total);
   c.set([0x44, 0x57, 1, cfg.mode, cfg.vw, cfg.height, ...le16(cfg.nc), ...le16(cfg.stride), ...le16(cfg.origin),
-    cfg.turn, cfg.steps, npose, 0, ...le16(oYT), ...le16(oYB), ...le16(oDir), ...le16(total), ...le16(cam.k),
+    cfg.turn, cfg.steps, npose, cfg.adapt, ...le16(oYT), ...le16(oYB), ...le16(oDir), ...le16(total), ...le16(cam.k),
     ...le16(oSty), ...le16(hz256 & 0xFFFF),
     ...le16(Math.round(cam.fx * 64)), ...le16(Math.round(cam.fy * cfg.wallHeight / cam.k * 1048576 * cfg.eye)),
     Math.round(cfg.near * 256), 0, ...le16(oCol)]);
@@ -387,7 +389,7 @@ export function parseDwg(c) {
   const u16 = (o) => c[o] | (c[o + 1] << 8);
   const d = {
     mode: c[3], vw: c[4], vh: c[5], nc: u16(6), stride: u16(8), origin: u16(10), turn: c[12], steps: c[13],
-    npose: c[14], k: u16(24),
+    npose: c[14], adapt: c[15], k: u16(24),
   };
   d.yt = c.subarray(u16(16), u16(16) + 512);
   d.hz256 = s16(c[28], c[29]);
@@ -464,14 +466,15 @@ export function poseIndex(d, kind, k) {
 
 /**
  * WVIEW model. tile(x, y) from mapAccess; pos = {x, y, v (base direction), pose (index)}.
- * Returns bitmap (vw * vh bytes, row by row), wbuf, idb, stats.
+ * Returns bitmap (vw * vh bytes, row by row), wbuf, idb, stats (stats.blits: sprites with a visible destination byte,
+ * the count of the adaptive step frames, animFrames).
  */
 export function render(d, tile, pos, scene = null) {
   const p = d.poses[pos.pose];
   const nc = d.nc, vh = d.vh, vw = d.vw;
   const wbuf = new Uint16Array(nc), idb = new Uint8Array(nc);
   const bm = new Uint8Array(vw * vh);
-  const st = { faces: 0, cols: 0, pix: 0 };
+  const st = { faces: 0, cols: 0, pix: 0, blits: 0 };
   const v = pos.v, fx = DX[v], fy = DY[v], rx = DX[(v + 1) & 3], ry = DY[(v + 1) & 3];
   const sideFace = [(v + 2) & 3, v, (v + 3) & 3, (v + 1) & 3];
   const deco = [];                                    // W2: faces with outline and/or pattern lines
@@ -669,14 +672,19 @@ export function encodeVdc(bm, vw, vh, stride, prev = null, base = 0) {
  * Animation frames of a move (docs/specs/W1-wireframe.md 6). act = MOVE action 0-6, old/neu = {x, y, v} before and
  * after the move, k = 1 .. frames(act) - 1. Returns {x, y, v, pose} for render().
  */
-export function animFrames(d, act) {
-  if (act <= 3) return d.steps - 1;
+export function animFrames(d, act, nspr = 0) {
+  if (act <= 3) return d.steps - 1 - (adaptive(d, nspr) ? 1 : 0);
   if (act <= 5) return d.turn - 1;
   return 2 * d.turn - 1;
 }
 
-export function animPose(d, act, old, neu, k) {
+/** Adaptive step frames: nspr = stats.blits of the last final view (VIEW k = 0) >= adapt_sprites (DWG byte 15, 0 = off). */
+export const adaptive = (d, nspr) => d.adapt > 0 && nspr >= d.adapt;
+
+/** nspr as for animFrames: a reduced step (S - 2 frames) skips the first intermediate pose (k -> k + 1). */
+export function animPose(d, act, old, neu, k, nspr = 0) {
   const T = d.turn, S = d.steps;
+  if (act <= 3 && adaptive(d, nspr)) k++;
   switch (act) {
     case 0: return { x: old.x, y: old.y, v: old.v, pose: poseIndex(d, 'fwd', k) };
     case 1: return { x: neu.x, y: neu.y, v: old.v, pose: poseIndex(d, 'fwd', S - k) };
@@ -828,11 +836,29 @@ function sprites(d, p, pos, scene) {
   return out;
 }
 
+/**
+ * Adaptive step frames (docs/specs/W1-wireframe.md "Adaptive step frames"): does the blit of sprite o reach its line loop?
+ * True if one of its destination bytes inside [0, VW) has a visible column (W >= wbuf[x], or W4 clip column with
+ * W >= w2[x]); rows and image mask bits are not looked at. Bytes: B0 = x0 >> 3 / x0 >> 2 (floor); hires w + 1 bytes,
+ * double w bytes (+ 1 if x0 & 3).
+ */
+function blitVisible(d, o, wbuf, L) {
+  const hi = d.mode === MODE_HIRES, ppb = hi ? 8 : 4;
+  const b0 = Math.floor(o.x0 / ppb), n = o.img.w + (hi || (o.x0 & 3) ? 1 : 0);
+  for (let b = Math.max(b0, 0); b < Math.min(b0 + n, d.vw); b++) {
+    for (let x = b * ppb; x < (b + 1) * ppb; x++) {
+      if (o.w >= wbuf[x] || (L && L.cell[x] && o.w >= L.w2[x])) return true;
+    }
+  }
+  return false;
+}
+
 /** Draw one sprite: per image pixel with mask bit 1, inside the viewport, column with o.w >= wbuf[x]: set to data.
  *  W5 (marks given): every written pixel marks its attribute cell with the sprite's ramp index (the smaller one wins). */
 function blit(d, o, wbuf, bm, st, L = null, marks = null) {
   const im = o.img;
   const ppb = d.mode === MODE_HIRES ? 8 : 4;
+  if (blitVisible(d, o, wbuf, L)) st.blits++;
   const si = marks ? colorIndex(d.color, o.w) : 0;
   for (let v = 0; v < im.h; v++) {
     const y = o.y0 + v;

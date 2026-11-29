@@ -32,7 +32,9 @@ pxcol:  lda     ax
         sta     zmsk
         rts
 
+        .segment LIBSEG         ; (code space: XFERX is full; colvis runs in the render, I/O off)
 dbl4:   .byte   $00, $03, $0C, $0F, $30, $33, $3C, $3F, $C0, $C3, $CC, $CF, $F0, $F3, $FC, $FF
+        .segment XFERXSEG
 
 ; ---------------------------------------------------------------- sprites (double build)
 ; blit: SW v2 lines (w mask bytes, w data bytes); mask, data and frame buffer share the index Y = destination byte k.
@@ -211,7 +213,8 @@ blit_vn:
         ldx     b_bf            ; nothing visible: done
         bpl     :+
         rts
-:       txa                     ; group bits of the bytes b_bf ... b_bl (superset per line)
+:       inc     nbl             ; adaptive step frames: sprites with a visible byte
+        txa                     ; group bits of the bytes b_bf ... b_bl (superset per line)
         lsr
         lsr
         lsr

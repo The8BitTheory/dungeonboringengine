@@ -202,7 +202,8 @@ hbf1:   lda     s_tmp           ; group bit of byte b
         ora     b_gh
         bne     :+
         rts
-:       lda     #<SPRVM         ; W4: line masks LVM if partly behind an opening
+:       inc     nbl             ; adaptive step frames: sprites with a visible byte
+        lda     #<SPRVM         ; W4: line masks LVM if partly behind an opening
         ldx     #>SPRVM
         ldy     b_w4
         beq     :+

@@ -100,7 +100,7 @@ lbi_m:  stx     t0
         .export dwg, d_mode, d_vw, d_vh, d_nc, d_stride, d_origin, d_turn, d_steps, d_npose, d_yt, d_yb, d_pdir
         .export rb_x, rb_y, rb_v, rb_pose, wl, wh, idb, rowl, rowh, geom_ok, scr_ok
         .export pg0, pg1, pg_show, ext_ok, ext_lo, ext_hi, ap0, ap1, clt, cl_on, clwk, colc, elo, ehi
-        .export wv_render, wx_xfer, f_view, an_act, an_n
+        .export wv_render, wx_xfer, f_view, an_act, an_n, nbl, d_adapt
 
         .segment "WBSS"
 bss_start:
@@ -150,24 +150,20 @@ range:  lda     #E_RANGE
         bne     ret0
 
 ; ---------------------------------------------------------------- 0 INIT
-f_init: lda     #<bss_start
-        sta     ZP0
-        lda     #>bss_start
+        .assert <bss_start = 0, error, "WBSS must start on a page"
+f_init: lda     #>bss_start     ; clear the WBSS pages (bss_start ... end of the page of bss_end - 1)
         sta     ZP0+1
-        ldy     #0
-@clr:   tya
-        sta     (ZP0),y
-        inc     ZP0
-        bne     :+
-        inc     ZP0+1
-:       lda     ZP0
-        cmp     #<bss_end
-        bne     @clr
-        lda     ZP0+1
-        cmp     #>bss_end
-        bne     @clr
         lda     #0
-        ldx     #9
+        sta     ZP0
+        tay
+        ldx     #>(bss_end-1)-(>bss_start)+1
+@clr:   sta     (ZP0),y
+        iny
+        bne     @clr
+        inc     ZP0+1
+        dex
+        bne     @clr
+        ldx     #9              ; A = 0
 @parm:  sta     PARM+$08,x
         dex
         bpl     @parm
@@ -209,15 +205,18 @@ w_move: lda     px
         cpx     #0
         bne     @r
         pha
-        lda     an_act          ; 0-3 step: S - 1, 4/5: T - 1, 6: 2T - 1
+        lda     an_act          ; 0-3 step: S - 1 (adaptive: S - 2), 4/5: T - 1, 6: 2T - 1
         cmp     #4
-        bcs     @t
-        lda     d_steps
-        bcc     @n              ; C = 0
-@t:     cmp     #6
+        bcc     @s
+        cmp     #6
         lda     d_turn
         bcc     @n
         asl
+        bcc     @n              ; C = 0 (T <= 8)
+@s:     lda     d_adapt         ; expensive last view: nbl (sprites blitted, VIEW) > N - 1 -> C = 0
+        cmp     nbl
+        lda     d_steps
+        sbc     #0
 @n:     sec
         sbc     #1
         sta     an_n
@@ -226,31 +225,33 @@ w_move: lda     px
 @r:     rts
 
 ; ---------------------------------------------------------------- 12 GEOMSET (DWG)
+gmode:  jmp     e_mode          ; near targets: short branches in GEOMSET
+gfmt:   jmp     e_format
 w_geomset:
         lda     #0
         sta     geom_ok
         jsr     p0_zp0
         ldx     #mg_dwg-eqtab
         jsr     chkeq
-        jcs     e_format
+        jcs     gfmt
         ldy     #3              ; mode, VW, VH
         lda     (ZP0),y
         cmp     #2
-        jcs     e_format
+        jcs     gfmt
         cmp     #LIBMODE        ; build-time mode (double / hires lib)
-        jne     e_mode
+        jne     gmode
         sta     d_mode
         iny
         lda     (ZP0),y
-        jeq     e_format
+        jeq     gfmt
         cmp     #129            ; VW <= 128: 16 row groups of 8 bytes (rgm_l/rgm_h)
-        jcs     e_format
+        jcs     gfmt
         sta     d_vw
         iny
         lda     (ZP0),y
-        jeq     e_format
+        jeq     gfmt
         cmp     #MAXVH+1
-        jcs     e_format
+        jcs     gfmt
         sta     d_vh
         ldy     #6              ; NC, stride, origin (words)
         ldx     #0
@@ -263,26 +264,31 @@ w_geomset:
         lda     d_nc+1          ; NC <= 640
         cmp     #>MAXNC
         bcc     @nc
-        jne     e_format
+        jne     gfmt
         lda     d_nc
         cmp     #<MAXNC+1
-        jcs     e_format
+        jcs     gfmt
 @nc:    lda     d_stride+1
-        jne     e_format
+        jne     gfmt
         lda     d_stride
         cmp     d_vw
-        jcc     e_format
+        jcc     gfmt
         ldy     #12             ; T, S, poses
         lda     (ZP0),y
-        jeq     e_format
+        jeq     gfmt
         sta     d_turn
         iny
         lda     (ZP0),y
-        jeq     e_format
+        jeq     gfmt
         sta     d_steps
         iny
         lda     (ZP0),y
         sta     d_npose
+        iny                     ; adaptive step frames: d_adapt = N - 1 ($FF: off)
+        lda     (ZP0),y
+        tax
+        dex
+        stx     d_adapt
         lda     d_steps         ; poses = T + 2 (S - 1)
         sec
         sbc     #1
@@ -290,7 +296,7 @@ w_geomset:
         clc
         adc     d_turn
         cmp     d_npose
-        jne     e_format
+        jne     gfmt
         ldx     #0              ; YT, YB, pose directory: absolute addresses
         ldy     #16
 @a:     clc
@@ -394,11 +400,10 @@ w_geomset:
         lda     #0
         sta     ext_ok
         sta     an_n
-        ldx     #MAXVH-1        ; row group masks = 0 (invariant like the frame buffer)
-:       sta     rgm_l,x
-        sta     rgm_h,x
+        ldx     #MAXVH          ; row group masks = 0 (invariant like the frame buffer)
+:       sta     rgm_l-1,x
+        sta     rgm_h-1,x
         dex
-        cpx     #$FF
         bne     :-
         jsr     clgeo           ; W5: colour table, chi, blit sites (ZP0 = DWG)
         jsr     qsinit          ; W2 quarter-square tables ($F500-$F8FF)
@@ -495,6 +500,7 @@ f_view: lda     geom_ok
         sta     rb_v
         lda     #0
         sta     rb_pose
+        sta     nbl             ; sprites blitted by this VIEW (MOVE: adaptive step frames)
         lda     argx
         beq     @go
         cmp     an_n
@@ -516,20 +522,24 @@ animpose:
         cmp     #4
         bcs     @turn
         tax
-        lda     argx            ; f = k (0 forward, 3 strafe right: base = old cell)
+        lda     argx            ; k' = k + S - 1 - an_n (adaptive step: an_n = S - 2, k' = k + 1)
+        clc
+        adc     d_steps
+        clc
+        sbc     an_n
+        sta     t0              ; f = k' (0 forward, 3 strafe right: base = old cell)
         cpx     #1
         beq     @rev
         cpx     #2
         beq     @rev
-        sta     t0
         lda     an_ox
         sta     rb_x
         lda     an_oy
         sta     rb_y
         jmp     @pose
-@rev:   lda     d_steps         ; 1 back, 2 strafe left: base = new cell (rb_x/y), f = S - k
+@rev:   lda     d_steps         ; 1 back, 2 strafe left: base = new cell (rb_x/y), f = S - k'
         sec
-        sbc     argx
+        sbc     t0
         sta     t0
 @pose:  lda     t0              ; forward f: pose T + f - 1; strafe f: T + S - 1 + f - 1
         clc
@@ -646,6 +656,7 @@ d_origin: .res 2
 d_turn: .res 1
 d_steps:.res 1
 d_npose:.res 1
+d_adapt:.res 1                  ; DWG byte 15 (adapt_sprites N) - 1: $FF = adaptive step frames off
 d_yt:   .res 2
 d_yb:   .res 2
 d_pdir: .res 2
@@ -665,6 +676,7 @@ an_n:   .res 1
 an_ox:  .res 1
 an_oy:  .res 1
 an_ov:  .res 1
+nbl:    .res 1                  ; sprites whose blit reached the line loop in the last VIEW (blit, mode_d.s / mode_h.s)
 ; render input
 rb_x:   .res 1
 rb_y:   .res 1

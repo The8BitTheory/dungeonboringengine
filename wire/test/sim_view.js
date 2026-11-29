@@ -246,7 +246,8 @@ for (const C of CONFIGS) {
   const COL = d.color;
   const workAt = COL ? DWG_AT + COL.work : 0, nWork = COL ? d.vw * COL.ah : 0;
   const colDump = (sc) => (COL ? sc.dump(lb.colc, d.vw).dump(lb.elo, 50).dump(workAt, nWork).clear(workAt, nWork) : sc);
-  const NCD = COL ? 3 : 0;                            // items per render
+  const NCD = (COL ? 3 : 0) + (scene ? 1 : 0);        // items per render (W5 colour state; nbl with sprites)
+  const nblDump = (sc) => (scene ? sc.dump(lb.nbl, 1).clear(lb.nbl, 1) : sc);
   const ast = { out: 0, bad: 0, ok: 0 };
   const attrCheck = (items, exp, what) => {
     const a = resolveAttr(d, items[0].data, items[1].data, items[2].data, ast);
@@ -268,14 +269,14 @@ for (const C of CONFIGS) {
       const sc = setup.clone();
       for (const c of part) {
         if (scene) sc.seg(0x0C50, objBytes(objsFor(c)));
-        colDump(sc.render(5, c, fbLen, d.vh));
+        nblDump(colDump(sc.render(5, c, fbLen, d.vh)));
       }
       const r = await run(prg, sc, fbLen + 2 * d.vh);
       checkSetup(r.items);
       return part.map((c, n) => [c, r.items[nSetup + n * (1 + NCD)].data, r.items.slice(nSetup + n * (1 + NCD) + 1, nSetup + (n + 1) * (1 + NCD))]);
     });
   }
-  let nok = 0, nbad = 0;
+  let nok = 0, nbad = 0, nbOk = 0, nbBad = 0, nbSum = 0;
   const mst = { miss: 0, set: 0, nz: 0, extra: 0 };
   for (const res of await pool(jobs)) {
     for (const [c, all, cd] of res) {
@@ -284,12 +285,22 @@ for (const C of CONFIGS) {
         `${C.name} x=${c.x} y=${c.y} v=${c.v} pose=${c.pose}`);
       const ref = refRender(c);
       if (COL) attrCheck(cd, ref.attr, `x=${c.x} y=${c.y} v=${c.v} pose=${c.pose}`);
+      if (scene) {                                    // adaptive step frames: blits that reached the line loop
+        const nb = cd[cd.length - 1].data[0];
+        nbSum += nb;
+        if (nb === ref.stats.blits) nbOk++;
+        else if (nbBad++ < 10) console.log(`FAIL nbl ${C.name} x=${c.x} y=${c.y} v=${c.v} pose=${c.pose}: sim ${nb} <> ref ${ref.stats.blits}`);
+      }
       const exp = ref.bitmap;
       const e = firstDiff(got, exp, d.vw);
       if (e) { if (nbad++ < 10) console.log(`FAIL ${C.name} x=${c.x} y=${c.y} v=${c.v} pose=${c.pose}: ${e}`); } else nok++;
     }
   }
   console.log(`${C.name}: direct ${nok}/${cases.length} ok`);
+  if (scene) {
+    console.log(`${C.name}: sprite count (nbl) ${nbOk}/${cases.length} ok, mean ${(nbSum / cases.length).toFixed(2)} per frame`);
+    fails += nbBad;
+  }
   if (COL) {
     console.log(`${C.name}: attributes ${ast.ok}/${cases.length} ok, ${ast.out} marks outside the mark ranges`);
     fails += ast.bad + ast.out;
@@ -299,24 +310,26 @@ for (const C of CONFIGS) {
     + `(${(100 * mst.nz / Math.max(1, mst.set)).toFixed(1)} % tight)`);
   fails += nbad + mst.miss + mst.extra;
 
-  // 2. VIEW path: SETPOS, VIEW 0; MOVE act, VIEW 1 ... P3 against animPose (configurations without sprites)
+  // 2. VIEW path: SETPOS, VIEW 0; MOVE act, VIEW 1 ... P3 against animPose (configurations without sprites). Adaptive step
+  //    frames: before MOVE nbl is set to a count below / at the DWG threshold (alternating), frames and poses as the model
   const vjobs = (C.spr ? [] : viewCells).map(([x, y]) => async () => {
     const sc = setup.clone();
     const plan = [];
     for (let v = 0; v < 4; v++) {
       for (let act = 0; act < 7; act++) {
         colDump(sc.call(2, v, 0, [y * m.width + x, 0, 0, 0]).call(4, 0, 1).dump(FB, fbLen).clear(FB, fbLen).dump(lb.rgm_l, 400).clear(lb.rgm_l, 400));
-        sc.call(3, act).dump(lb.px, 2).dump(lb.vdir, 1);
-        const nf = W.animFrames(d, act);
+        const cnt = (v + act) & 1 ? (d.adapt || 3) : Math.max(0, d.adapt - 1);
+        sc.seg(lb.nbl, [cnt]).call(3, act).dump(lb.px, 2).dump(lb.vdir, 1);
+        const nf = W.animFrames(d, act, cnt);
         for (let k = 1; k <= nf; k++) colDump(sc.call(4, k, 1).dump(FB, fbLen).clear(FB, fbLen).dump(lb.rgm_l, 400).clear(lb.rgm_l, 400));
-        plan.push({ v, act, nf });
+        plan.push({ v, act, nf, cnt });
       }
     }
     const r = await run(prg, sc, fbLen);
     checkSetup(r.items);
     let i = nSetup, ok = 0, bad = 0;
     const vst = { miss: 0, set: 0, nz: 0, extra: 0 };
-    for (const { v, act, nf } of plan) {
+    for (const { v, act, nf, cnt } of plan) {
       const chk = (got, gm, pos, what) => {
         maskCheck(got, gm.subarray(0, d.vh), gm.subarray(200, 200 + d.vh), d.vw, d.vh, vst, `VIEW ${what} ${x},${y},${v}`);
         const ref = W.render(d, tile, pos);
@@ -336,7 +349,7 @@ for (const C of CONFIGS) {
         const vk = r.items[i++], fbk = r.items[i++], gmk = r.items[i++];
         if (k > n) { if (vk.a !== 6) { bad++; console.log(`FAIL VIEW ${k} > P3: A = ${vk.a}`); } i += NCD; continue; }
         if (vk.a !== 0) { bad++; console.log(`FAIL VIEW ${k}: A = ${vk.a}`); i += NCD; continue; }
-        chk(fbk.data, gmk.data, W.animPose(d, act, { x, y, v }, neu, k), `k=${k}`);
+        chk(fbk.data, gmk.data, W.animPose(d, act, { x, y, v }, neu, k, cnt), `k=${k}`);
       }
     }
     return [ok, bad + vst.miss + vst.extra];

@@ -11,8 +11,9 @@ wall_height = 1.25
 depth    = 6
 
 [anim]
-turn_steps = 3
+turn_steps = 2         # 1 intermediate frame per turn (45°), 3 for the turn-around
 step_steps = 3
+adapt_sprites = 1      # step after a final view with >= 1 drawn sprite: 1 intermediate frame (2/3) instead of 2
 
 [output]
 name = "wire"

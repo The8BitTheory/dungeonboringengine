@@ -10,7 +10,8 @@
 //   VICE flow (as test/vice_demo.js of DBE): the harness stops at the Kernal GETIN ($FFE4); at the prompt of demo.bas (BASIC line
 //   2000, empty keyboard buffer) it reads the 32 KB of VRAM (`bank vdc`), pg_show, and compares with the model; then it writes the
 //   next key into the keyboard buffer ($034A, count $D0). Event driven; the end is the last prompt (quit). Port 6640-6644.
-//   Model: MOVE = tools/js/core/move.js; frames = wire.js render() with animPose (k = 1 ... n, then k = 0); a blocked MOVE
+//   Model: MOVE = tools/js/core/move.js; frames = wire.js render() with animPose (k = 1 ... n, then k = 0; adaptive step frames:
+//   n and the poses from stats.blits of the last final view, animFrames / animPose with nspr); a blocked MOVE
 //   (X <> 0) draws nothing (demo.bas line 2110); both pages as in the transfer (page extents); the frame around the view
 //   (VDR 14,14,292,148 and 12,12,296,152 on both pages) is the outline model `frame()`; W5: attributes $8000-$8FFF white
 //   (demo.bas line 100), every VIEW writes the attribute cells of the view on its page (render().attr).
@@ -104,6 +105,8 @@ class Model {
     this.ext = [null, null]; this.ok = [false, false]; this.show = 0;
     this.pos = map.start; this.dir = map.direction;
     this.views = 0;
+    this.nbl = 0;                                       // sprites blitted in the last final view (adaptive step frames)
+    this.reduced = 0; this.steps = 0;                   // moved step keys with the reduced frame count / all
   }
 
   /** One VIEW call (flip): bitmap through the page model, W5 attribute cells of the view. */
@@ -124,15 +127,16 @@ class Model {
     return e.acc;
   }
 
-  render(x, y, v, pose) {
+  render(x, y, v, pose, fin = false) {
     if (this.scene) this.scene.objs = this.objs;
     const r = W.render(this.d, this.tile, { x, y, v, pose }, this.scene);
+    if (fin) this.nbl = r.stats.blits;                  // final view (VIEW k = 0)
     return [r.bitmap, r.attr];
   }
   xy(c) { return { x: c % this.map.width, y: Math.floor(c / this.map.width) }; }
 
   /** demo.bas line 230: first view. */
-  start() { const p = this.xy(this.pos); this.view(...this.render(p.x, p.y, this.dir, 0)); }
+  start() { const p = this.xy(this.pos); this.view(...this.render(p.x, p.y, this.dir, 0, true)); }
 
   /** One key (lines 2020-2140). Returns {moved, frames}. */
   key(k) {
@@ -148,16 +152,18 @@ class Model {
     if (!moved) {
       if (!this.gs) return { moved: false, frames: 0 };   // line 2111: blocked, nothing is drawn
       const q = this.xy(this.pos);
-      this.view(...this.render(q.x, q.y, this.dir, 0));
+      this.view(...this.render(q.x, q.y, this.dir, 0, true));
       return { moved: false, frames: 1 };
     }
     const neu = { ...this.xy(this.pos), v: this.dir };
-    const n = W.animFrames(this.d, act);
+    const nb = this.nbl;                                // MOVE: count of the last final view
+    const n = W.animFrames(this.d, act, nb);
+    if (act <= 3) { this.steps++; if (W.adaptive(this.d, nb)) this.reduced++; }
     for (let k1 = 1; k1 <= n; k1++) {
-      const p = W.animPose(this.d, act, old, neu, k1);
+      const p = W.animPose(this.d, act, old, neu, k1, nb);
       this.view(...this.render(p.x, p.y, p.v, p.pose));
     }
-    this.view(...this.render(neu.x, neu.y, neu.v, 0));
+    this.view(...this.render(neu.x, neu.y, neu.v, 0, true));
     return { moved: true, frames: n + 1 };
   }
 }
@@ -255,7 +261,7 @@ function compare(r, d, map) {
     bad += msg.length ? 1 : 0;
     rows.push({ i: p.i, key: p.i >= 0 ? GROUPS[p.i] : '-', pos: model.pos, dir: model.dir, frames, ms: p.cyc / 1000, msg });
   }
-  return { rows, bad, moved, blocked, seen };
+  return { rows, bad, moved, blocked, seen, reduced: model.reduced, nsteps: model.steps };
 }
 
 // ------------------------------------------------------------------ Z64K
@@ -324,7 +330,7 @@ async function main() {
   if (res.errors.length) console.log(`BASIC error ${JSON.stringify(res.errors)}`);
   const exp = GROUPS.length + 1;
   if (res.prompts.length !== exp) console.log(`ERROR: ${res.prompts.length} prompts, expected ${exp}`);
-  const { rows, bad, moved, blocked, seen } = compare(res, d, build.map);
+  const { rows, bad, moved, blocked, seen, reduced, nsteps } = compare(res, d, build.map);
   console.log(' #  key pos   dir frames  ms/key');
   for (const r of rows) {
     console.log(`${String(r.i + 1).padStart(2)}  ${r.key}   ${String(r.pos % build.map.width).padStart(2)},${String(Math.floor(r.pos / build.map.width)).padEnd(2)} ${'NESW'[r.dir]}   ${String(r.frames).padStart(3)}  ${r.ms.toFixed(0).padStart(7)}  ${r.msg.length ? 'ERROR ' + r.msg.join('; ') : 'ok'}`);
@@ -333,6 +339,7 @@ async function main() {
   const tm = rows.filter((r) => r.frames > 0 && 'WSAD'.includes(r.key)).map((r) => r.ms);
   const tt = rows.filter((r) => r.frames > 0 && 'QET'.includes(r.key)).map((r) => r.ms);
   const mean = (a) => (a.reduce((x, y) => x + y, 0) / (a.length || 1)).toFixed(0);
+  console.log(`adaptive step frames (adapt_sprites = ${d.adapt}): ${reduced} of ${nsteps} moved step keys reduced`);
   console.log(`moved ${moved}, blocked ${blocked} (moved: ${[...seen.moved].join('')}, blocked: ${[...seen.blocked].join('')}); time per animated key: mean ${mean(t)} ms, steps ${mean(tm)} ms, turns ${mean(tt)} ms`);
   console.log(bad || res.errors.length ? `${bad} prompts with errors` : `all ${rows.length} prompts equal to the model, VICE exit ${res.rc}`);
   process.exit(bad || res.errors.length || res.prompts.length !== exp ? 1 : 0);

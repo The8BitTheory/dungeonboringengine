@@ -60,6 +60,8 @@ depth      = 6         # draw distance in cells
 [anim]
 turn_steps = 4         # poses per 90° (T)
 step_steps = 4         # frames per step (S)
+adapt_sprites = 0      # adaptive step frames: N >= 1 drawn sprites in the last final view -> S - 2 intermediate frames
+                       # (needs S >= 3; 0 = off, default); see "Turns in 2 steps, adaptive step frames"
 [output]
 name = "wire"
 load = 0x6000
@@ -70,7 +72,7 @@ load = 0x6000
 PRG file, default load address `$6000` (bank 1, up to `$7FFF`). Words little endian, offsets relative to the content.
 
 Header (32 bytes): 0–1 `"D" "W"`, 2 version 1, 3 mode (0 hires, 1 double), 4 VW (bytes), 5 VH (lines), 6–7 NC
-(columns), 8–9 stride, 10–11 origin, 12 T, 13 S, 14 number of poses (T + 2 (S − 1)), 15 0, 16–17 offset YT,
+(columns), 8–9 stride, 10–11 origin, 12 T, 13 S, 14 number of poses (T + 2 (S − 1)), 15 adapt_sprites N (0 = off, since 2026-11-29), 16–17 offset YT,
 18–19 offset YB, 20–21 offset pose directory, 22–23 total length, 24–25 K, 26–31 0.
 
 YT, YB (512 bytes each): row of the top / bottom edge for the class k = W >> 7; 255 = outside the viewport (YT: above,
@@ -124,7 +126,7 @@ Like DBE (`docs/formats.md`); different or new:
 | F | Name | Input | Output |
 |---|---|---|---|
 | 0 | `INIT` | – | X = 1 (dbew version), signature `"DBW"` at `$B003` |
-| 3 | `MOVE` | as DBE | as DBE; additionally P3 = number of intermediate frames of this move (0 if nothing moved) |
+| 3 | `MOVE` | as DBE | as DBE; additionally P3 = number of intermediate frames of this move (0 if nothing moved; steps with adaptive step frames: S − 2 after an expensive final view) |
 | 4 | `VIEW` | X = frame k (0 = current position, 1 … P3 = intermediate frame of the last `MOVE`), Y bit 0 = no page flip | A = 0; 5 without GEOMSET/MAPINIT/SCREENSET |
 | 12 | `GEOMSET` | P0 = DWG, P1 = origin (`$FFFF` = from the DWG; W5: the attribute offset always comes from the DWG) | A = 1 format, 6 frame buffer too large, 7 (`E_MODE`, dbew only) DWG mode does not match the lib build (double `dbew.lib`, hires `dbew-h.lib`) |
 | 15 | `SCREENSET` | P0 = VRAM page 0, P1 = VRAM page 1, X = page shown now (0/1); W5: P2 / P3 = attribute area of page 0 / 1 (R20/R21 value, used only with a colour DWG) | A = 0; page extents reset |
@@ -133,6 +135,7 @@ Like DBE (`docs/formats.md`); different or new:
 Intermediate frames (`animPose`): forward k: base old cell, pose fwd k; backward: base new cell, fwd S − k; strafe
 right: old cell, strafe k; strafe left: new cell, strafe S − k; turn right: old direction, turn k; turn left: new
 direction, turn T − k; turn around (2T − 1 frames): k < T old direction turn k, else direction + 1 turn k − T.
+Adaptive step frames (DWG byte 15 = N > 0): steps use k' = k + 1 instead of k after an expensive final view (P3 = S − 2).
 
 BASIC:
 ```
@@ -1262,3 +1265,66 @@ Not done / open:
   the attributes outside the viewport (UI) and was not built; skipping rows whose colours are unchanged on that page
   would need the last colc per page (2 × 64 bytes RAM) and rarely hits during animation.
 - `CMAXH` (≈ 50 cycles per cell) could use a per-cell maximum kept by the depth pass (render core change).
+
+## Turns in 2 steps, adaptive step frames (2026-11-29, on top of 9b84447, working tree)
+
+User decisions: (1) turns always in 2 animation steps: demo `[anim] turn_steps = 2` (`step_steps` stays 3): a turn has 1
+intermediate frame (45°), the turn-around 3 (45°, 90°, 135°); DWG poses T + 2 (S − 1) = 6 (turn 0°, 45°, fwd 1/3, 2/3,
+strafe 1/3, 2/3), data change only (`poseList`, GEOMSET and `animpose` were already generic in T). (2) Adaptive step
+frames, decided by the lib (not BASIC), deterministic and reproduced by the model.
+
+### Rule (normative: `animFrames`, `animPose`, `adaptive`, `blitVisible` in `wire.js`)
+
+- `[anim] adapt_sprites = N` (0 … 255, default 0 = off; N > 0 needs `step_steps` ≥ 3) → DWG header byte 15. Demo: N = 1.
+- Counter: every `VIEW` starts with nbl = 0; a sprite counts if its blit reaches the line loop, i.e. at least one of its
+  destination bytes inside [0, VW) has a visible column (W ≥ wbuf[x], or W4 clip column with W ≥ w2[x]). Bytes: B0 = x0
+  >> 3 (hires) / x0 >> 2 (double), floor; hires w + 1 bytes, double w bytes (+ 1 if x0 & 3). Rows and image mask bits are
+  not looked at (a sprite whose columns are visible but whose rows are outside the view still counts; rare). Model:
+  `render().stats.blits`.
+- `MOVE` of a step (actions 0–3) after a VIEW with nbl ≥ N (N > 0): P3 = S − 2 instead of S − 1, and `VIEW` k shows the
+  pose of k + 1 (S = 3: one intermediate frame at 2/3 of the way). Turns are not affected. In the lib:
+  k' = k + S − 1 − an_n. MOVE reads nbl of the most recent VIEW; with the protocol of 7 (every move ends with VIEW 0, a
+  blocked move draws nothing or only VIEW 0) that is the last final view. The model (`vice_demo.js`) takes
+  `stats.blits` of the last k = 0 frame.
+- demo.bas needs no change (it loops K = 1 … PEEK(3078)).
+
+### Lib (code)
+
+| place | change | bytes |
+|---|---|---|
+| GEOMSET | d_adapt = byte 15 − 1 ($FF = off: nbl > d_adapt never holds) | +8 |
+| MOVE | step: `lda d_adapt / cmp nbl / lda d_steps / sbc #0` (C = 0: one less); branches reordered | +8 |
+| VIEW | `sta nbl` (A = 0 already) | +3 |
+| `animpose` | k' = k + S − 1 − an_n for steps | +8 |
+| blit (mode_d.s, mode_h.s) | `inc nbl` after the "nothing visible" exit (once per visible sprite, ≈ 6 cycles) | +3 each |
+| WBSS | d_adapt, nbl | +2 |
+
+Space found without removing features or touching hot paths: INIT clears the WBSS pages with an `(ZP0),y` page loop
+(A = 0 is kept for the parameter clear) −12; GEOMSET row group mask clear without `cpx #$FF` −2; GEOMSET format/mode errors
+through near trampolines (`gfmt`, `gmode`: 13 of the 14 long branches become short) −33; double `dbl4` (16 bytes, read only by
+`colvis`/`colvis2` in the render, I/O off) XFERX → CODE.
+
+Free code bytes after the change (before, after W5: double XFERX 1, XFER 15, CODE 1, LOW 3, WBSS 30; hires XFERX 18,
+XFER 8, CODE 67, LOW 3, WBSS 10):
+
+| segment | double (dbew.lib) | hires (dbew-h.lib) | counter builds -DXCOUNT (double / hires) |
+|---|---|---|---|
+| XFERX ($9F40–$AFFF) | 14 | 15 | 339 / 340 |
+| XFER ($B000–$B3FF) | 15 | 8 | 15 / 8 |
+| CODE ($B400–$DFFF) | 5 | 87 | 5 / 87 |
+| LOW ($1300–$1BFF) | 3 | 3 | 3 / 3 |
+| WBSS ($E000–$E7FF, variables) | 28 | 8 | 26 / 6 |
+
+### Tests and measurements (2026-11-29, 9b84447 + working tree)
+
+- `node wire/test/sim_view.js --no-cycles`: all 15 configurations byte-identical to the model; new: nbl after every direct
+  render of the sprite configurations equal to `stats.blits` (hires-spr 1280/1280, mean 5.55 per frame; double-spr 5.15;
+  demo-styled-spr 768/768, 3.44; hires-styled-col-spr 896/896, 5.54); VIEW path with nbl set before MOVE alternately
+  below / at the threshold (P3 and all intermediate frames as `animFrames`/`animPose` with nspr; demo configs N = 1).
+- `vice_demo.js --sprites --styles --blitz`: 72/72 prompts equal (VRAM incl. attributes, pg_show). **Time per animated
+  key: mean 292 ms (steps 302, turns 261)**; baseline 9b84447 347 ms (steps 329, turns 404). Adaptive step frames: 7 of
+  33 moved step keys reduced (2 instead of 3 frames incl. the final view; these keys still take ≈ 555 ms on average, the
+  heaviest goblin views of the tour). The turn gain comes from 1 instead of 2 intermediate frames.
+- `vice_wire.js --mode full --plain`: hires, double, small 67/67 frames equal.
+- Demo disks rebuilt (`node demo/wire/build.js`, `--blitz`): DWG 4 527 bytes.
+
