@@ -151,7 +151,7 @@ function resolveAttr(d, colc, ext, marks, st) {
     const lo = ext[r], hi = ext[25 + r];
     for (let c = 0; c < vw; c++) {
       const m = marks[r * vw + c], ci = colc[c];
-      let col = C.ramp[ci];
+      let col = ci === C.n ? C.l2 : C.ramp[ci];   // colc = n: cell column mostly inside an opening (layer-2 colour)
       if (m) {
         if (c < lo || c >= hi) st.out++;
         if (m === 0x80) col = C.l2;
@@ -232,6 +232,9 @@ for (const C of CONFIGS) {
     .call(0).call(1, 0, 0, [DMP_AT, 0, 0, 0]).call(12, 0, 0, [DWG_AT, 0xFFFF, 0, 0]).call(15, 0, 0, [0, 0x4000, 0, 0]);
   let nSetup = 4;
   let scene = null;
+  // the set-up loader (dbew.ini, WLDR at $8000) lies in the frame buffer area until the first wv_render clears it; the
+  // direct and cycle runs clear it in the scene (setupD) so that no render pays the clear, the VIEW path runs the lib's clear
+  const LDR_AREA = [FB, 0x1F40];
   if (C.spr) {                                        // W3: SPRITESET 0, ITEMSET 1, 2
     const sw = goblinSw(cfg);
     setup.seg(SW_AT, sw).call(9, 0, 0, [SW_AT, 0, 0, 0]).call(10, 1, 1).call(10, 2, 1).seg(0x0C08, [ITEMPH]);
@@ -241,6 +244,7 @@ for (const C of CONFIGS) {
     scene = (c) => ({ objs: objsFor(c), content: (x, y) => mi.content[y * m.width + x], itemSet: ITEMSET.concat(new Array(60).fill(0)),
       itemPhase: ITEMPH, sets, mapW: m.width, mapH: m.height, tile: tilei });
   }
+  const setupD = setup.clone().clear(...LDR_AREA);
   const refRender = (c) => (scene ? W.render(d, scene(c).tile, c, scene(c)) : W.render(d, tile, c));
   // W5: after every render dump colc, the mark ranges (elo, ehi: 25 each) and the marks; clear the marks (the transfer does it)
   const COL = d.color;
@@ -266,7 +270,7 @@ for (const C of CONFIGS) {
   for (let k = 0; k < cases.length; k += CH) {
     const part = cases.slice(k, k + CH);
     jobs.push(async () => {
-      const sc = setup.clone();
+      const sc = setupD.clone();
       for (const c of part) {
         if (scene) sc.seg(0x0C50, objBytes(objsFor(c)));
         nblDump(colDump(sc.render(5, c, fbLen, d.vh)));
@@ -363,7 +367,7 @@ for (const C of CONFIGS) {
   // 3. cycles
   if (!NOCYC) {
     const avgOf = async (p, list) => {
-      const a = setup.clone(), b = setup.clone();
+      const a = setupD.clone(), b = setupD.clone();
       for (const c of list) {
         if (scene) { a.seg(0x0C50, objBytes(objsFor(c))); b.seg(0x0C50, objBytes(objsFor(c))); }
         a.render(6, c); b.render(7, c);
@@ -376,8 +380,8 @@ for (const C of CONFIGS) {
     const step = await avgOf(prg, cases.filter((c) => c.pose >= d.turn));
     let line = `${C.name}: cycles per render avg ${avg.toFixed(0)} (turn poses ${turn.toFixed(0)}, step poses ${step.toFixed(0)}) over ${cases.length} cases`;
     if (MAX) {
-      const base = (await run(prg, (scene ? setup.clone().seg(0x0C50, objBytes(objsFor(cases[0]))) : setup.clone()).render(7, cases[0]), fbLen)).cycles;
-      const per = await pool(cases.map((c) => async () => (await run(prg, (scene ? setup.clone().seg(0x0C50, objBytes(objsFor(c))) : setup.clone()).render(6, c), fbLen)).cycles - base));
+      const base = (await run(prg, (scene ? setupD.clone().seg(0x0C50, objBytes(objsFor(cases[0]))) : setupD.clone()).render(7, cases[0]), fbLen)).cycles;
+      const per = await pool(cases.map((c) => async () => (await run(prg, (scene ? setupD.clone().seg(0x0C50, objBytes(objsFor(c))) : setupD.clone()).render(6, c), fbLen)).cycles - base));
       let mx = 0, mi = 0;
       per.forEach((v, k) => { if (v > mx) { mx = v; mi = k; } });
       const c = cases[mi];
@@ -392,6 +396,84 @@ for (const C of CONFIGS) {
       console.log(`${C.name}: phases: clear + pose ${c.toFixed(0)}, cells + face tests ${(f - c).toFixed(0)},`
         + ` z setup + division ${(zs - f).toFixed(0)}, z loops ${(e - zs).toFixed(0)}, edge pass ${(avg - e).toFixed(0)}`);
     }
+  }
+}
+// W4 sprite line range against the opening rows (blit: a sprite whose lines all lie inside every opening's rows merges VM2 once
+// instead of the per-line masks). Clip columns x have the inside rows OYT[x] <= y < OYB[x] (model: yt < y < yb); gyt = max
+// OYT, gyb = min OYB. Synthetic set: one opaque image per (first line, line count) with the first / last line at gyt - 1,
+// gyt, gyt + 1 and gyb - 1, gyb, gyb + 1 (an early version of the merge accepted a sprite whose last line is gyb and passed
+// all other parity tests: the demo views mostly have gyb = VH, and a white sprite line on the outline row changes nothing).
+// Views facing an arch with gyb < VH, the object behind it.
+{
+  const cases = [['demo-styled-col-spr', [[13, 8, 0]], [2, 3]], ['hires-styled-col-spr', [[13, 7, 0], [13, 8, 0]], [1, 2, 3]]];
+  for (const [name, posl, js] of cases) {
+    const cfg = W.parseWire(viewOf(name));
+    const dw = W.bakeDwg(cfg).content, d = W.parseDwg(dw);
+    const prg = prgOf(d.mode), lb = labels(prg);
+    const fbLen = d.vw * d.vh, ppb = d.mode === W.MODE_DOUBLE ? 4 : 8;
+    const COL = d.color, workAt = COL ? DWG_AT + COL.work : 0, nWork = COL ? d.vw * COL.ah : 0;
+    let nf = 0, nbad = 0, nin = 0;
+    for (const pos0 of posl) {
+      const pos = { x: pos0[0], y: pos0[1], v: pos0[2], pose: 0 };
+      const L = W.render(d, tile, pos).layer2;
+      if (!L) throw new Error(`${name} ${pos0}: no clip columns`);
+      const cl = (q) => Math.max(0, Math.min(d.vh, q));
+      let gyt = 0, gyb = 255, x0 = 999, x1 = -1;
+      for (let c = 0; c < d.nc; c++) if (L.cell[c]) { gyt = Math.max(gyt, cl(L.yt[c] + 1)); gyb = Math.min(gyb, cl(L.yb[c])); x0 = Math.min(x0, c); x1 = Math.max(x1, c); }
+      if (gyb >= d.vh) throw new Error(`${name} ${pos0}: gyb = VH, the boundary cannot be tested`);
+      for (const j of js) {
+        const w = Math.min(65535, Math.floor(d.k * 256 / (256 * j)));            // pose 0, object in the cell centre: X = 0, Z = 256 j
+        const foot = W.rowOf(d, w, d.cfloor);
+        const tgt = [];
+        for (const t of [gyt - 1, gyt, gyt + 1]) for (const l of [t, t + 2, gyb - 1, gyb, gyb + 1]) tgt.push([t, l]);
+        for (const l of [gyb - 1, gyb, gyb + 1]) for (const t of [l, l - 2, foot]) tgt.push([t, l]);
+        const ims = [];
+        for (const [t, l] of tgt) {
+          const f = Math.min(t, foot);                // the first line cannot lie below the foot (fy >= 0): start there
+          if (l < f || foot - f > 255 || l - f + 1 > 200) continue;
+          if (!ims.some((q) => q.fy === foot - f && q.h === l - f + 1)) ims.push({ fy: foot - f, h: l - f + 1 });
+        }
+        const wb = Math.ceil((x1 - x0 + 1 + 2 * ppb) / ppb), fxp = (d.nc >> 1) - (x0 - ppb);   // image over the clip columns
+        const hmax = Math.max(...ims.map((q) => q.h)), n = ims.length;
+        const hdr = 18, oi = hdr, od = oi + n, odat = od + 6 * n;
+        const sw = new Uint8Array(odat + 2 * wb * hmax);
+        sw.set([0x53, 0x57, 2, d.mode, 1, n, 1, n, 0, 0, 0, 0, oi & 255, oi >> 8, od & 255, od >> 8, 0, 0]);
+        ims.forEach((q, k) => { sw[oi + k] = k; sw.set([wb, q.h, fxp, q.fy, odat & 255, odat >> 8], od + 6 * k); });
+        for (let r = 0; r < hmax; r++) sw.fill(0xFF, odat + 2 * wb * r, odat + 2 * wb * r + wb);   // opaque, black: the boundary rows
+        // gyt - 1 and gyb are the outline lines of the opening (white), a wrongly visible sprite line clears them
+        if (SW_AT + sw.length > DWG_AT) throw new Error('boundary SW too large');
+        const sets = [W.parseSw(sw), null, null, null, null, null, null, null];
+        const [ffx, ffy] = DXY[pos.v];
+        const cell = (pos.y + j * ffy) * m.width + pos.x + j * ffx;
+        const sc = new Scene().seg(DMP_AT, dmp).seg(DWG_AT, dw).call(0).call(1, 0, 0, [DMP_AT, 0, 0, 0]).call(12, 0, 0, [DWG_AT, 0xFFFF, 0, 0])
+          .call(15, 0, 0, [0, 0x4000, 0, 0]).seg(SW_AT, sw).call(9, 0, 0, [SW_AT, 0, 0, 0]).clear(FB, 0x1F40);
+        const objs = ims.map((_, k) => ({ cell, set: 0, dir: 0xFF, phase: k, flags: 4 }));
+        for (const o of objs) {
+          sc.seg(0x0C50, objBytes([o])).render(5, pos, fbLen, d.vh);
+          if (COL) sc.dump(lb.colc, d.vw).dump(lb.elo, 50).dump(workAt, nWork).clear(workAt, nWork);
+        }
+        const it = (await run(prg, sc, fbLen + 2 * d.vh)).items;
+        if (it.slice(0, 5).some((q) => q.a !== 0)) throw new Error(`${name}: boundary set-up A = ${it.slice(0, 5).map((q) => q.a)}`);
+        let i = 5;
+        objs.forEach((o, k) => {
+          const ref = W.render(d, tile, pos, { objs: [o], sets, mapW: m.width, mapH: m.height });
+          const got = it[i++].data.subarray(0, fbLen);
+          let e = firstDiff(got, ref.bitmap, d.vw);
+          if (COL) {
+            const st = { out: 0 };
+            const a = resolveAttr(d, it[i].data, it[i + 1].data, it[i + 2].data, st);
+            i += 3;
+            e = e || firstDiff(a, ref.attr, d.vw) || (st.out ? 'marks outside the ranges' : null);
+          }
+          const first = foot - ims[k].fy, last = first + ims[k].h - 1;
+          if (first >= gyt && last < gyb) nin++;
+          nf++;
+          if (e) { if (nbad++ < 8) console.log(`FAIL ${name} boundary ${pos0} j=${j} lines ${first}..${last} (gyt ${gyt}, gyb ${gyb}): ${e}`); }
+        });
+      }
+    }
+    fails += nbad;
+    console.log(`${name}: sprite lines at the opening rows (gyt / gyb boundaries) ${nf - nbad}/${nf} ok, ${nin} with all lines inside`);
   }
 }
 // GEOMSET of a DWG whose mode does not match the build: A = 7 (E_MODE), both builds
@@ -411,6 +493,30 @@ for (const mode of [0, 1]) {
   const a = (await run(prgOf(1), sc, 0)).items[2].a;
   if (a !== 6) { fails++; console.log(`FAIL W4: GEOMSET with openings and VW * VH = 6336: A = ${a} (want 6)`); }
   else console.log('W4: GEOMSET with openings and VW * VH > $1600 -> A = 6 ok');
+}
+// set-up loader (spec "Set-up loader"): the first VIEW clears $8000-$9F3F (frame buffer zero, loader gone); afterwards the
+// set-up functions INIT, MAPINIT, SPRITESET, GEOMSET return E_NOLDR = 8, the others work; a reloaded loader works again
+for (const mode of [0, 1]) {
+  const dw = W.bakeDwg(W.parseWire(viewOf(mode ? 'demo-styled-col' : 'hires-styled-col-spr'))).content;
+  const ldr = (await run(prgOf(mode), new Scene().dump(FB, 0x1F40), 0x1F40)).items[0].data;
+  const sc = new Scene().seg(DMP_AT, dmp).seg(DWG_AT, dw).call(0).call(1, 0, 0, [DMP_AT, 0, 0, 0]).call(12, 0, 0, [DWG_AT, 0xFFFF, 0, 0])
+    .call(15, 0, 0, [0, 0x4000, 0, 0]).call(4, 0, 1).dump(FB, 0x1F40).clear(FB, 0x1F40)
+    .call(12, 0, 0, [DWG_AT, 0xFFFF, 0, 0]).call(0).call(1, 0, 0, [DMP_AT, 0, 0, 0]).call(9, 0, 0, [SW_AT, 0, 0, 0]).call(15, 0, 0, [0, 0x4000, 0, 0])
+    .seg(FB, [...ldr]).call(12, 0, 0, [DWG_AT, 0xFFFF, 0, 0]).call(4, 0, 1).dump(FB, 3);
+  const it = (await run(prgOf(mode), sc, 0x1F40)).items;
+  const name = mode ? 'double' : 'hires';
+  const fbAfter = it[5].data, ref = W.render(W.parseDwg(dw), tile, { x: m.start % m.width, y: Math.floor(m.start / m.width), v: m.direction, pose: 0 });
+  const vw = W.parseDwg(dw).vw * W.parseDwg(dw).vh;
+  const errs = [];
+  if (ldr[0] !== 0x44 || ldr[1] !== 0x42 || ldr[2] !== 0x57) errs.push('no loader signature at $8000');
+  if (it.slice(0, 5).some((x) => x.a !== 0)) errs.push(`set-up A = ${it.slice(0, 5).map((x) => x.a)}`);
+  if (firstDiff(fbAfter.subarray(0, vw), ref.bitmap, W.parseDwg(dw).vw)) errs.push('first VIEW frame');
+  if (fbAfter.subarray(vw, 0x1600).some((b) => b)) errs.push('frame buffer area not cleared behind the frame');   // ($9600-: W4 buffers)
+  const g = it.slice(6, 11).map((x) => x.a);
+  if (g.join() !== '8,8,8,8,0') errs.push(`without the loader GEOMSET/INIT/MAPINIT/SPRITESET/SCREENSET A = ${g} (want 8,8,8,8,0)`);
+  if (it[11].a !== 0 || it[12].a !== 0 || String.fromCharCode(...it[13].data) === 'DBW') errs.push(`reloaded loader: GEOMSET A = ${it[11].a}, VIEW A = ${it[12].a}`);
+  if (errs.length) { fails += errs.length; console.log(`FAIL ${name} build loader: ${errs.join('; ')}`); }
+  else console.log(`${name} build: loader (first VIEW clears it, then E_NOLDR, reload works) ok`);
 }
 console.log(fails ? `FAILED: ${fails}` : 'all ok');
 process.exit(fails ? 1 : 0);

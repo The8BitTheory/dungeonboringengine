@@ -178,7 +178,9 @@ segadv:
         rts
 
 wv_render:
-        jsr     rclear
+        lda     FB              ; the loader dbew.ini still in the frame buffer area ("DBW" at $8000)?
+        bne     rfbclr
+rfb_r:  jsr     rclear
         jsr     rpose
 .ifndef SIM_NOFACES             ; SIM_NOFACES / SIM_NOEDGES: phase measurement builds of wire/test/sim_view.js
         jsr     rfaces
@@ -194,6 +196,33 @@ wv_render:
         jsr     rdraw
         jmp     rcol2           ; W5: cells inside an opening
 .endif
+
+; first VIEW after the set-up: the loader lies in $8000-$9F3F -> clear the frame buffer and the W4 buffers ($9600-$9F0F,
+; OCEL must be 0); replaces the frame buffer clear of GEOMSET (spec "Set-up loader"). Without the signature (a sim65
+; cycle run that keeps the frames) nothing happens.
+rfbclr: lda     FB+1
+        cmp     #'B'
+        bne     rfb_r
+        lda     FB+2
+        cmp     #'W'
+        bne     rfb_r
+        ldy     #0
+        sty     ZP0
+        lda     #>FB
+        sta     ZP0+1
+        tya
+        ldx     #>(FB+FB_MAX)-(>FB)
+:       sta     (ZP0),y
+        iny
+        bne     :-
+        inc     ZP0+1
+        dex
+        bne     :-
+        ldy     #<(FB+FB_MAX)-1
+:       sta     (ZP0),y
+        dey
+        bpl     :-
+        jmp     rfb_r
 
 ; ---------------------------------------------------------------- 5.1 clear W buffer and id buffer
 rclear: lda     #0
@@ -2531,7 +2560,8 @@ kmul:   lda     fk              ; k0 * dW: bytes 0 ... 2
         sta     lac+2
 facc_w: rts
 
-; Y = a -> qt0 = low, A = high byte of a * qb
+; quarter-square tables f(2k) = k^2, f(2k + 1) = k^2 + k (GEOMSET; loader)
+        .segment LDRSEG
 qsinit: lda     #<QSLO
         sta     ZP0
         sta     ZP1
@@ -2576,6 +2606,7 @@ qsinit_l:
 :       inx
         bne     qsinit_l
         rts
+        .segment LOWSEG
 
 ; rwy = (hz256 + floor(w * c / 4096)) >> 8, w = lac+1/lac+2 (unsigned), c = rc (signed); 32-bit product
 rowof:  lda     rc+1            ; |c| -> mb
@@ -2678,6 +2709,8 @@ colpre: sec
         lda     #0
         sbc     #0
         sta     cDW+2
+        lda     #0              ; colof cache of this face empty
+        sta     cqn
         rts
 
 ; cx = min(sx0 + floor(cP u / (cB + u cDW)), sx1 - 1), A = u (spec: (sx1 - sx0) u W0 / ((255 - u) W1 + u W0))
@@ -2689,7 +2722,17 @@ colof:  sta     cu
         lda     e0+1
         sta     cx+1
         rts
-:       lda     cu              ; numerator cP * u (40 bit) by quarter squares
+:       ldx     cqn             ; u seen on this face before (pattern lines share their ends): cached cx
+cof_s:  dex
+        bmi     cof_m
+        cmp     cqu,x
+        bne     cof_s
+        lda     cql,x
+        sta     cx
+        lda     cqh,x
+        sta     cx+1
+        rts
+cof_m:  lda     cu              ; numerator cP * u (40 bit) by quarter squares
         jsr     qset
         ldy     cP
         QPART
@@ -2807,6 +2850,16 @@ colof:  sta     cu
         sta     cx
         bcs     :+
         dec     cx+1
+:       ldx     cqn             ; keep (u, cx), at most 3 per face
+        cpx     #3
+        bcs     :+
+        lda     cu
+        sta     cqu,x
+        lda     cx
+        sta     cql,x
+        lda     cx+1
+        sta     cqh,x
+        inc     cqn
 :       rts
 
 ; uq (< 256), ur = un (32 bit) / ud (24 bit), with un < ud * 256
@@ -3929,6 +3982,10 @@ s_dx    = W3V+18
 s_dz    = W3V+20
 s_X     = W3V+22
 s_Z     = W3V+24
+cqn     = W3V+90              ; colof cache of the current face (colpre: empty): count, u, cx low / high (3 entries)
+cqu     = W3V+91
+cql     = W3V+94
+cqh     = W3V+97              ; (... W3V+99; WBSS of the hires build has no room)
 s_W     = W3V+26
 s_acc   = W3V+28
 s_sa    = W3V+32              ; smul: sa * sb -> mp (signed 32)
@@ -5065,8 +5122,6 @@ qset:   sta     qb
         lda     #>QSHI
         sta     QP2+1
         rts
-
-; quarter-square tables f(2k) = k^2, f(2k + 1) = k^2 + k (called by GEOMSET)
 
         .segment XFERXSEG       ; bank 1 RAM $9F40-$AFFF (lib file; runs with I/O on or off)
         .include "w4.s"         ; W4: openings

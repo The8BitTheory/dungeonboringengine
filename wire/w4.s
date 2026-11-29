@@ -35,16 +35,20 @@ LVM     = $9E90         ; blit: visibility mask of the current line (128)
 w4pose: lda     #0
         sta     nzf
         sta     cellN
-        sta     opst
         ldy     #1
         lda     (ZP1),y
         and     #1
         sta     w4on
-        beq     w4p_e
-        lda     opok            ; opst once per GEOMSET
-        bne     w4p_e
-        inc     opok
-        lda     nsty            ; opst[s] = $80 if style s has an opening (record at 6 + 2 NSTY + 6 (s - 1))
+        rts
+
+; GEOMSET of a DWG with openings (loader; ZP1 = style table): opst[s] = $80 if style s has an opening (record at
+; 6 + 2 NSTY + 6 (s - 1)), no clip columns of a last frame (cmin = $FF). OCEL ($9600-$96FF) is cleared with the frame
+; buffer area by the first VIEW (wv_render; the loader lies there).
+        .segment LDRSEG
+w4geo:  ldy     #0
+        sty     opst
+        lda     (ZP1),y
+        sta     nsty
         asl
         clc
         adc     #6
@@ -73,18 +77,10 @@ w4p_z:  cpx     #32
         sta     opst,x
         inx
         bne     w4p_z
-w4p_e:  rts
-
-; GEOMSET of a DWG with openings: OCEL = 0 (ropen clears only the clip columns of the last frame), opst again
-w4geo:  ldx     #0
-        txa
-:       sta     OCEL,x
-        inx
-        bne     :-
-        sta     opok
-        dex
-        stx     cmin
+w4p_e:  lda     #$FF
+        sta     cmin
         rts
+        .segment XFERSEG
 
 ; keep the face e0, e1, fid, fsty (zocc bit 7: opening -> cell number of the current cell)
 zfpush: ldx     nzf
@@ -130,7 +126,7 @@ ropen:  lda     #0
         lda     cellN           ; any opening face kept?
         beq     ropen_r
         ldx     cmin            ; OCEL = 0: only the clip columns of the last frame (OCEL is zero elsewhere;
-        cpx     #$FF            ; GEOMSET clears all, cmin = $FF)
+        cpx     #$FF            ; the first VIEW clears all, GEOMSET: cmin = $FF)
         beq     :++
         lda     #0
 :       sta     OCEL,x
@@ -139,9 +135,11 @@ ropen:  lda     #0
         bcc     :-
 :       lda     #$FF
         sta     cmin
+        sta     gyb
         lda     #0
         sta     cmax
         sta     o_k
+        sta     gyt
 ropen_l:
         ldx     o_k
         cpx     nzf
@@ -185,6 +183,27 @@ zfload: lda     Z0L,x
 
 ; opening face X (cell o_cel): its clip columns
 oface:  jsr     zfload
+        ldy     #0              ; no column of the face span with idb = fid (hidden face) -> no clip column, skip
+        lda     e0+1            ; x = max(sx0, 0) ... min(sx1, NC) - 1 (the depth pass kept only faces inside)
+        bmi     :+
+        ldy     e0
+:       lda     e1+1
+        bne     :+
+        lda     e1
+        cmp     d_nc
+        bcc     :++
+:       lda     d_nc
+:       sta     zt
+        tya
+        tax
+:       lda     idb,x
+        cmp     fid
+        beq     :+
+        inx
+        cpx     zt
+        bne     :-
+        rts
+:       ldx     o_k
         lda     ZSTY,x          ; opening record: style table + 6 + 2 NSTY + 6 (style - 1)
         sec
         sbc     #1
@@ -367,7 +386,7 @@ osave:  ldx     #2
         sta     ob_d
         rts
 
-        .segment XFERXSEG
+        .segment LIBSEG         ; (render only, I/O off; was XFERX until the set-up loader freed CODE)
 ; columns o_x0 ... o_x1 with idb[x] = fid: OCEL, layer 2 empty, OYT = clamp(top + 1), OYB = clamp(bottom); both lines
 ; step per column (top: lr, lst, o_y, ldd; bottom: ob_*; same 2n = lD)
 .macro  OCLAMP  vlo, vhi        ; A = clamp(vhi:vlo, 0 ... VH)
@@ -435,7 +454,18 @@ osn:    lda     sr+2             ; d < 0: r < 0 -> r + 2n, y - 1
         jmp     osn
 osi:
 .endmacro
-odda:   ldx     o_x0
+odda:   lda     ob_s            ; both opening lines horizontal (2d = 0): no DDA steps (y constant), patched jmp
+        ora     ob_s+1
+        ora     ob_s+2
+        ora     lst
+        ora     lst+1
+        ora     lst+2
+        beq     :+
+        lda     #$2C            ; bit abs: steps
+        bne     :++
+:       lda     #$4C            ; jmp: skip the steps
+:       sta     odj
+        ldx     o_x0
 odda_l: lda     idb,x
         cmp     fid
         bne     odda_s
@@ -460,13 +490,21 @@ odda_l: lda     idb,x
         sta     o_ya+1
         OCLAMP  o_ya, o_ya+1
         sta     OYT,x
-        OCLAMP  ob_y, ob_y+1
+        cmp     gyt             ; gyt = max OYT, gyb = min OYB over all clip columns (blit)
+        bcc     :+
+        sta     gyt
+:       OCLAMP  ob_y, ob_y+1
         sta     OYB,x
+        cmp     gyb
+        bcs     :+
+        sta     gyb
+:
 odda_s: cpx     o_x1
         jeq     odda_e
+odj:    jmp     odda_k          ; patched: jmp / bit
         OSTEP   lr, lst, o_y, ldd+1
         OSTEP   ob_r, ob_s, ob_y, ob_d
-        inx
+odda_k: inx
         jmp     odda_l
 odda_e: rts
 
@@ -552,13 +590,18 @@ redges2:
         rts
 :       lda     cmin
         sta     o_x
+        lda     #$FF            ; no column in o_t / o_b yet
+        sta     c2x
 re2_l:  ldx     o_x
         lda     OCEL,x
         jeq     re2_n
         lda     OID2,x
         sta     o_id
         beq     re2_p
+        cpx     c2x             ; o_t / o_b of x already there (pair test of x - 1)
+        beq     :+
         jsr     cls2            ; top and bottom of column x
+:
         lda     o_t
         sta     o_tc
         lda     o_b
@@ -780,9 +823,12 @@ spanb:  lda     o_a
         bcc     :+
         stx     o_a
         sta     o_bv
-:       lda     o_bv            ; last = max - 2 (biased max - 1 - 1)
+:       lda     o_bv            ; nothing strictly between (max - min < 2): done
+        sec
+        sbc     o_a
         cmp     #2
         bcc     :+
+        lda     o_bv            ; last = max - 2 (biased max - 1 - 1)
         sbc     #2
         sta     o_bv
         ldx     o_x
@@ -790,7 +836,8 @@ spanb:  lda     o_a
 :       rts
 
 ; X = column -> o_t, o_b = YT / YB of the class OW2 >> 7
-cls2:   lda     OW2L,x
+cls2:   stx     c2x
+        lda     OW2L,x
         asl
         lda     OW2H,x
         rol

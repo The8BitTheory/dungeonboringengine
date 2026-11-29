@@ -22,6 +22,8 @@ LIBMODE  = 0
 LIBMODE  = 1
 .endif
 E_MODE   = 7            ; GEOMSET: DWG mode does not match the lib build
+E_NOLDR  = 8            ; set-up function (INIT, MAPINIT, SPRITESET, GEOMSET) without the loader dbew.ini at LDR
+LDR      = $8000        ; set-up loader dbew.ini (bank 1, frame buffer area; spec "Set-up loader"): header, table, code
 .if LIBMODE
 MAXNC    = 320          ; double: NC = width_px / 2 <= 320
 .else
@@ -52,11 +54,13 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
 .define XFERSEG "LIBCODE"
 .define XFERXSEG "LIBCODE"
 .define LOWSEG "WLOW"            ; sim65: $1300 (wire/test/sim/wsim.cfg)
+.define LDRSEG "WLDR"            ; sim65: $8000 (wsim.cfg)
 .else
 .define LIBSEG "CODE"
 .define XFERSEG "XFER"
 .define XFERXSEG "XFERX"
 .define LOWSEG "LOW"            ; bank 0 $1300-$1BFF (dbew.lo, loaded next to the stub): common RAM during every lib call
+.define LDRSEG "LDR"            ; bank 1 $8000-$9F3F (dbew.ini): set-up code, only until the first VIEW clears the area
 .endif
 
 .ifndef SIM
@@ -65,15 +69,32 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
         .word   __XFERX_LOAD__
         .segment "LOWHDR"
         .word   LOW_BASE
+        .segment "LDRHDR"
+        .word   LDR
 .endif
 LOW_BASE = $1300
 LOW_SIZE = $0900
 
-; dbew.lo placeholder until routines move into LOWSEG: version byte at $1300 (the file always exists, the loaders load it)
+; dbew.lo: version byte at $1300, then the routines of LOWSEG
         .segment LOWSEG
         .export low_start
 low_start:
         .byte   WBW_VERSION
+
+; ---------------------------------------------------------------- set-up loader dbew.ini (LDRSEG at LDR = $8000)
+; Code that runs only at set-up: INIT, MAPINIT (map.s), GEOMSET, SPRITESET and their table builds. The file is loaded
+; into the frame buffer area of bank 1 before the set-up calls; the first VIEW (wv_render) finds its signature there and
+; clears $8000-$9F3F, after that the set-up functions return E_NOLDR until the file is loaded again (spec "Set-up loader").
+; Header: "DBW", version, code_end of the resident lib (= entry+3 ... entry+8: ldrcall compares the 6 bytes), then the
+; function table indexed by 2 F (addresses - 1).
+        .segment LDRSEG
+ldr_hdr:.byte   "DBW", WBW_VERSION
+        .word   code_end
+        .word   f_init-1,     f_mapinit-1,  0, 0                    ; 0 INIT, 1 MAPINIT
+        .word   0, 0, 0, 0
+        .word   0,            w_spriteset-1, 0, 0                   ; 9 SPRITESET
+        .word   w_geomset-1                                          ; 12 GEOMSET
+        .export ldr_hdr
 
 ; INIT: lb8[m] = 8 * lowest set bit of m, hb8[m] = 8 * highest set bit + 7 (RAM tables of the transfer)
 lbinit: ldx     #0
@@ -100,13 +121,14 @@ lbi_m:  stx     t0
         .export dwg, d_mode, d_vw, d_vh, d_nc, d_stride, d_origin, d_turn, d_steps, d_npose, d_yt, d_yb, d_pdir
         .export rb_x, rb_y, rb_v, rb_pose, wl, wh, idb, rowl, rowh, geom_ok, scr_ok
         .export pg0, pg1, pg_show, ext_ok, ext_lo, ext_hi, ap0, ap1, clt, cl_on, clwk, colc, elo, ehi
-        .export wv_render, wx_xfer, f_view, an_act, an_n, nbl, d_adapt
+        .export wv_render, wx_xfer, f_view, an_act, an_n, nbl, d_adapt, ldrcall
 
         .segment "WBSS"
 bss_start:
         .segment XFERSEG        ; entry at $B000 (stub: JSR LIB), then the transfer code (xfer.s), below $D000
 entry:  jmp     dispatch
         .byte   "DBW", WBW_VERSION
+        .word   code_end        ; build of this lib: the loader dbew.ini must carry the same 6 bytes (ldrcall)
         .segment LIBSEG
 
 dispatch:
@@ -129,12 +151,28 @@ notimpl:
         rts
 
 functab:
-        .word   f_init-1,     f_mapinit-1,  f_setpos-1,   w_move-1      ; 0 INIT, 1 MAPINIT, 2 SETPOS, 3 MOVE
+        .word   ldrcall-1,    ldrcall-1,    f_setpos-1,   w_move-1      ; 0 INIT, 1 MAPINIT (loader), 2 SETPOS, 3 MOVE
         .word   f_view-1,     f_cell-1,     f_setcell-1,  notimpl-1     ; 4 VIEW, 5 CELL, 6 SETCELL, 7 -
-        .word   notimpl-1,    w_spriteset-1, f_itemset-1, notimpl-1     ; 8 -, 9 SPRITESET (W3), 10 ITEMSET, 11 -
-        .word   w_geomset-1,  notimpl-1,    notimpl-1,    w_screenset-1 ; 12 GEOMSET, 13 -, 14 -, 15 SCREENSET
+        .word   notimpl-1,    ldrcall-1,    f_itemset-1,  notimpl-1     ; 8 -, 9 SPRITESET (W3, loader), 10 ITEMSET, 11 -
+        .word   ldrcall-1,    notimpl-1,    notimpl-1,    w_screenset-1 ; 12 GEOMSET (loader), 13 -, 14 -, 15 SCREENSET
         .word   f_setitem-1                                             ; 16 SETITEM
 NFUNC = (* - functab) / 2
+
+; set-up functions (X = 2 F): only with the loader dbew.ini at LDR (signature and build = entry+3 ... entry+8)
+ldrcall:
+        ldy     #5
+:       lda     LDR,y
+        cmp     entry+3,y
+        bne     e_noldr
+        dey
+        bpl     :-
+        lda     LDR+7,x
+        pha
+        lda     LDR+6,x
+        pha
+        rts
+e_noldr:lda     #E_NOLDR
+        bne     ret0
 
 ok:     lda     #E_OK
 ret0:   ldx     #0
@@ -142,14 +180,11 @@ ret0:   ldx     #0
         rts
 e_state: lda    #E_STATE
         bne     ret0
-e_format: lda   #E_FORMAT
-        bne     ret0
-e_mode: lda     #E_MODE
-        bne     ret0
 range:  lda     #E_RANGE
         bne     ret0
 
-; ---------------------------------------------------------------- 0 INIT
+; ---------------------------------------------------------------- 0 INIT (loader)
+        .segment LDRSEG
         .assert <bss_start = 0, error, "WBSS must start on a page"
 f_init: lda     #>bss_start     ; clear the WBSS pages (bss_start ... end of the page of bss_end - 1)
         sta     ZP0+1
@@ -181,6 +216,11 @@ f_init: lda     #>bss_start     ; clear the WBSS pages (bss_start ... end of the
         ldx     #WBW_VERSION
         ldy     #0
         rts
+e_format: lda   #E_FORMAT       ; (set-up functions only: MAPINIT, GEOMSET, SPRITESET)
+        jmp     ret0
+e_mode: lda     #E_MODE
+        jmp     ret0
+        .segment LIBSEG
 
         .include "map.s"
 
@@ -224,7 +264,8 @@ w_move: lda     px
         pla
 @r:     rts
 
-; ---------------------------------------------------------------- 12 GEOMSET (DWG)
+; ---------------------------------------------------------------- 12 GEOMSET (DWG; loader)
+        .segment LDRSEG
 gmode:  jmp     e_mode          ; near targets: short branches in GEOMSET
 gfmt:   jmp     e_format
 w_geomset:
@@ -368,9 +409,9 @@ w_geomset:
         jne     range
         lda     acc
         jne     range
-:       jsr     w4geo           ; OCEL = 0, no clip columns, opst rebuilt
-@w4:    lda     #<FB            ; row table and clear frame buffer
-        sta     ZP1
+:       jsr     w4geo           ; opst, no clip columns
+@w4:    lda     #<FB            ; row table (the frame buffer and OCEL are cleared by the first VIEW, wv_render: the
+        sta     ZP1             ; loader itself lies there)
         lda     #>FB
         sta     ZP1+1
         ldx     #0
@@ -378,12 +419,6 @@ w_geomset:
         sta     rowl,x
         lda     ZP1+1
         sta     rowh,x
-        ldy     d_vw
-        dey
-        lda     #0
-@c:     sta     (ZP1),y
-        dey
-        bpl     @c
         clc
         lda     ZP1
         adc     d_vw
@@ -411,8 +446,7 @@ w_geomset:
         sta     geom_ok
         jmp     ok
 
-        .segment XFERSEG        ; (code space: CODE is full)
-; ---------------------------------------------------------------- 9 SPRITESET (W3)
+; ---------------------------------------------------------------- 9 SPRITESET (W3; loader)
 ; X = set 0 ... 7, P0 = SW v2 address (0 = delete). A = 6 set number, 5 without GEOMSET, 1 magic/version/mode.
 w_spriteset:
         lda     argx
@@ -584,12 +618,17 @@ animpose:
         .include "xfer.s"
 
         .segment LIBSEG
+code_end:                       ; end of the resident CODE (INIT: P0; build check of the loader)
+
+        .segment LDRSEG
 ; ---------------------------------------------------------------- header checks (chkeq)
 eqtab:
 mg_dmp: .byte   0,'D', 1,'M', 2,1, $FF
 mg_dwg: .byte   0,'D', 1,'W', 2,1, $FF
 mg_sw:  .byte   0,'S', 1,'W', 2,2, $FF       ; SW v2 (lines: w mask bytes, w data bytes)
-code_end:
+ldr_end:
+        .assert ldr_end <= FB+FB_MAX, error, "loader dbew.ini larger than the frame buffer area"
+        .segment LIBSEG
 
 ; ---------------------------------------------------------------- tables without I/O ($D000-$DFFF)
         .segment "WTAB"
@@ -686,6 +725,6 @@ rb_pose:.res 1
 ; 5-11 thresholds (W high bytes), 12-19 ramp), clwk = work area (behind the table), cl_on bit 7 = colour on
 cl_on:  .res 1
 clwk:   .res 2
-clt:    .res CTAB
+clt:    .res CTAB+1             ; + ramp[8]: rcol2 stores the layer-2 colour at ramp[n] (colc = n)
         .include "wbss.s"       ; variables of render.s and xfer.s
 bss_end:

@@ -20,8 +20,9 @@ cl_ah   = clt+4
 cl_thr  = clt+5         ; (clgeo reads them as clt+4 + i)
 cl_ramp = clt+12
 
-        .segment LIBSEG
+        .segment LDRSEG
 ; ---------------------------------------------------------------- W5: colour table at DWG header 36/37 (0 = none), ZP0 = DWG
+; (GEOMSET; loader)
 clgeo:  lda     #0
         sta     cl_on
         ldy     #36
@@ -110,7 +111,7 @@ xext:   lda     b_bf
         sta     ehi,x
 :       rts
 
-        .segment XFERXSEG
+        .segment LDRSEG
 ; GEOMSET: row pointers exrl/exrh of the work area (clwk + r * VW, r < AH)
 clexr:  ldx     #0
         lda     clwk
@@ -128,6 +129,7 @@ cle_l:  sta     exrl,x
         cpx     cl_ah
         bne     cle_l
         rts
+        .segment XFERXSEG
 
 ; ---------------------------------------------------------------- per frame, after rdraw: W4 cells inside an opening (bit 7)
 ; cell c (only the cells inside [cmin, cmax]: c = ceil(cmin / PPC) ... floor((cmax + 1) / PPC) - 1): all its columns are
@@ -139,6 +141,8 @@ rcol2:  bit     cl_on
         beq     rc2_q
         lda     cl_l2
         bmi     rc2_q           ; no layer-2 colour ($FF)
+        ldx     cl_n            ; ramp[n] = layer-2 colour (colc = n: cell column mostly inside an opening)
+        sta     cl_ramp,x
         lda     cmax            ; cx0 = end cell (cmax + 1) / PPC
         sec
         adc     #0
@@ -160,7 +164,7 @@ rc2_c:  cpy     cx0
         lda     #$FF
         sta     cl
 rc2_x:  lda     OCEL,x
-        beq     rc2_n
+        jeq     rc2_n
         lda     OYT,x
         cmp     ch
         bcc     :+
@@ -191,6 +195,43 @@ rc2_x:  lda     OCEL,x
         tax
         sty     b_bf
         sty     b_bl
+        stx     ch              ; inside rows r1 - r0 > AH / 2 -> colc = n, marks ($80 | old index + 1, or a nearer
+                                ; sprite mark) only on the rows outside
+        txa
+        eor     #$FF
+        sec
+        adc     cl
+        bmi     rc2_r0
+        asl
+        cmp     cl_ah
+        bcc     rc2_r0
+        beq     rc2_r0
+        lda     colc,y          ; zt = column index + 1
+        adc     #0              ; C = 1
+        sta     zt
+        lda     cl_n
+        sta     colc,y
+        ldx     #0
+rc2_il: cpx     ch
+        bcc     rc2_im
+        cpx     cl
+        bcc     rc2_in
+rc2_im: lda     exrl,x
+        sta     ZP0
+        lda     exrh,x
+        sta     ZP0+1
+        lda     (ZP0),y         ; sprite mark m (nearer: m < zt) stays, else the column index
+        beq     :+
+        cmp     zt
+        bcc     rc2_iw
+:       lda     zt
+rc2_iw: ora     #$80
+        sta     (ZP0),y
+        jsr     xext
+rc2_in: inx
+        cpx     cl_ah
+        bcc     rc2_il
+        jmp     rc2_n
 rc2_r0: cpx     cl
         bcs     rc2_n
         lda     exrl,x

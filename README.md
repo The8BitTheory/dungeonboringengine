@@ -27,7 +27,7 @@ A second visualisation: the dungeon as monochrome wireframe in the VDC bitmap mo
 hidden edges removed, animated steps and turns (default 3 intermediate frames), outlines and patterns per wall style,
 monochrome sprites. Same stub, parameter block and map functions as the lib above (`engine/map.s`). Spec and all
 measurements: [docs/specs/W1-wireframe.md](docs/specs/W1-wireframe.md); build `wire/build.sh` (`build/wire/dbew.lib`,
-`dbew.lo`), tools `node tools/js/cli/dbe.js wire build|info|sprite`, demo `node demo/wire/build.js`
+`dbew.lo`, set-up loader `dbew.ini`), tools `node tools/js/cli/dbe.js wire build|info|sprite`, demo `node demo/wire/build.js`
 (`build/demo/wire/dbew-demo.d81`), tests `node wire/test/sim_view.js`, `node wire/test/vice_wire.js --mode full --plain`,
 `node wire/test/vice_demo.js [--sprites] [--styles]`.
 

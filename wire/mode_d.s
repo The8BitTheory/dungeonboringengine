@@ -62,7 +62,8 @@ b_bl    = W3V+80
 b_w4    = W3V+83        ; W4: some byte has columns behind an opening (VM2)
 ex_p    = ZPB+12        ; W5: work area row (cell row of b_r) + B0 (line loop only; bz_t / bz_b belong to the VM loop)
 
-; shift tables (SPRITESET with a set): R[b] = b >> 2, 4, 6 at BLR, L[b] = b << 6, 4, 2 at BLL
+; shift tables (SPRITESET with a set; loader): R[b] = b >> 2, 4, 6 at BLR, L[b] = b << 6, 4, 2 at BLL
+        .segment LDRSEG
 blsinit:
         ldx     #0
 :       txa
@@ -88,6 +89,7 @@ blsinit:
         inx
         bne     :-
         rts
+        .segment XFERXSEG
 
 blit:   lda     SPDL,x          ; image entry: w bytes, h lines, fx, fy, data offset
         sta     ZP1
@@ -280,6 +282,24 @@ blit_sk:
 :       dex
         bne     blit_sk
 blit_sel:
+        lda     b_w4            ; W4: all lines inside every opening's rows (gyt <= b_r, b_r + lines <= gyb) ->
+                                ; SPRVM |= VM2 once, b_w4 = 0: no line masks (blvm)
+        beq     blf_n
+        lda     b_r
+        cmp     gyt
+        bcc     blf_n
+        adc     b_nl            ; C = 1: b_r + b_nl + 1 (C = 0 afterwards)
+        sbc     gyb             ; b_r + b_nl - gyb, C = 1 iff b_r + b_nl >= gyb: lines end at gyb at most
+        beq     :+
+        bcs     blf_n
+:       ldy     b_n
+:       lda     VM2-1,y
+        ora     SPRVM-1,y
+        sta     SPRVM-1,y
+        dey
+        bne     :-
+        sty     b_w4
+blf_n:
 dsj1:   jsr     dspc            ; W5 (patched jsr / bit): spc, mark ranges, ex_p
         lda     #<SPRVM         ; W4: inner loops read LVM (line masks) if the sprite is partly behind an opening
         ldx     #>SPRVM

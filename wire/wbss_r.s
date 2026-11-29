@@ -91,9 +91,10 @@ cellN:  .res 1                  ; cells with opening faces so far
 ccell:  .res 1                  ; cell number of the current cell (0: none yet)
 zocc:   .res 1                  ; face: cocc | opst[style] ($80 = opening)
 opst:   .res 32                 ; $80 if style s has an opening
-opok:   .res 1                  ; opst built for this DWG (GEOMSET: 0)
 cmin:   .res 1                  ; clip columns cmin ... cmax
 cmax:   .res 1
+gyt:    .res 1                  ; largest OYT / smallest OYB over all clip columns of the frame (odda; blit: sprite lines
+gyb:    .res 1                  ; all inside every opening's rows -> VM2 merged once)
 o_k:    .res 1
 o_cel:  .res 1
 o_u0:   .res 1                  ; opening record: u0, u1, c(v1), c(v0) (order as in the DWG)
@@ -111,6 +112,7 @@ o_y:    .res 2
 o_x0:   .res 1
 o_x1:   .res 1
 o_pass: .res 1
+c2x:    .res 1                  ; column whose YT / YB are in o_t / o_b (cls2; redges2 reuses them for the next column)
 o_t:    .res 1
 o_b:    .res 1
 o_x:    .res 1

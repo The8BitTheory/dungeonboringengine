@@ -132,6 +132,11 @@ Like DBE (`docs/formats.md`); different or new:
 | 15 | `SCREENSET` | P0 = VRAM page 0, P1 = VRAM page 1, X = page shown now (0/1); W5: P2 / P3 = attribute area of page 0 / 1 (R20/R21 value, used only with a colour DWG) | A = 0; page extents reset |
 | 9, 13, 14 | – | – | A = 255 (W3: `SPRITESET` for monochrome sprites) |
 
+**Set-up functions** (since 2026-11-29, section "Set-up loader"): 0 `INIT`, 1 `MAPINIT`, 9 `SPRITESET` and 12 `GEOMSET`
+are code of the loader file `dbew.ini` (bank 1 `$8000`) and exist only while it is resident, i.e. from its `BLOAD` until
+the first `VIEW` (which clears `$8000–$9F3F`). Without it they return A = 8 (`E_NOLDR`), X = Y = 0, and change nothing;
+the other functions (including `SCREENSET` and `ITEMSET`) are always there. A later set-up loads `dbew.ini` again.
+
 Intermediate frames (`animPose`): forward k: base old cell, pose fwd k; backward: base new cell, fwd S − k; strafe
 right: old cell, strafe k; strafe left: new cell, strafe S − k; turn right: old direction, turn k; turn left: new
 direction, turn T − k; turn around (2T − 1 frames): k < T old direction turn k, else direction + 1 turn k − T.
@@ -157,7 +162,8 @@ Bank 1: `$4000–$5FFF` DMP, `$6000–$7FFF` DWG, `$8000–$9F3F` frame buffer (
 double; 12 288 until W1c, 9 216 until "Render for the demo view"; with openings (W4) VW · VH ≤ `$1600` and NC ≤ 256,
 because `$9600–$9F0F` then holds the W4 buffers: per column (256 each) cell number, first / end row of the opening,
 layer-2 W low / high and id at `$9600 … $9B00`, the kept faces (11 × 48 bytes) at `$9C00–$9E0F`, the blit masks VM2 /
-LVM (128 each) at `$9E10–$9F0F`; `GEOMSET` clears `$9600–$96FF`), `$9F40–$DFFF` lib code in one file (load address
+LVM (128 each) at `$9E10–$9F0F`; the first `VIEW` after a set-up clears `$8000–$9F3F`, before 2026-11-29 `GEOMSET` cleared
+the frame buffer and `$9600–$96FF`; **at set-up the area holds the loader `dbew.ini`** from `$8000`, section "Set-up loader"), `$9F40–$DFFF` lib code in one file (load address
 `$9F40`): `$9F40–$AFFF` segment XFERX (transfer `xfer.s`, the mode file, quarter-square multiply; runs with I/O on or
 off, bank 1 RAM below `$C000`), `$B000` entry (segment XFER, 7 bytes, until `$B3FF` free), from
 `$B400` the rest (may lie under I/O, the lib runs with `$FF00 = $7F`); `$E000–$E7FF` variables (incl. page extents
@@ -172,7 +178,11 @@ buffer, which dbew does not use; common RAM during every lib call, so code there
 address `$1300`, source segment `LOWSEG` (`LOW` in the link, `LOWHDR` = load address), built together with `dbew.lib`
 by `wire/build.sh` (ld65 writes it as `<output>.lo`, renamed to `build/wire/dbew.lo`). Until routines move there it holds
 one version byte at `$1300` (`low_start`). **Load sequence** (BASIC): `bload"dbe0.2.stub",b0` · `bload"dbew.lo",b0` ·
-`bload"dbew.lib",b1` · `sys 3328` (INIT) (hires build: `dbew-h.lo` / `dbew-h.lib`); the demo disk carries all three files. The test helper `wire/test/zt.s` lives
+`bload"dbew.lib",b1` · `bload"dbew.ini",b1` · `sys 3328` (INIT) (hires build: `dbew-h.lo` / `dbew-h.lib` / `dbew-h.ini`),
+then the set-up calls (MAPINIT, GEOMSET, SCREENSET, SPRITESET) before the first VIEW; the demo disk carries all four
+files. **Third file `dbew.ini`** (since 2026-11-29): the set-up loader, PRG with load address `$8000` (segment `LDRSEG` =
+`LDR`, header `LDRHDR`, ld65 `<output>.ini`), it lies in the frame buffer area until the first VIEW clears it (section
+"Set-up loader"). The test helper `wire/test/zt.s` lives
 at `$0E00–$0F4F` (VIC sprite area, free in C128 mode) with its result table at `$1000–$10FF` (key definitions, not used
 in the tests). Zero page as DBE (`$FA–$FD`; `$63–$72` only in
 `VIEW` and `GEOMSET`, saved by the stub). VRAM: two pages given by the game (e.g. `$0000` and `$4000`); only the
@@ -1329,7 +1339,7 @@ XFER 8, CODE 67, LOW 3, WBSS 10):
 - Demo disks rebuilt (`node demo/wire/build.js`, `--blitz`): DWG 4 527 bytes.
 
 
-## Slow view analysis and decision-chain audit (2026-11-29, prototypes on de49d43; not built)
+## Slow view analysis and decision-chain audit (2026-11-29, prototypes on de49d43; built since: see "Audit A–F built")
 
 Slowest tour keys: (13,7) facing N through the arch into the courtyard, 670-760 ms per key in VICE. Model replay of the tour (150 frames, `--sprites --styles`, colour, 2 goblins) through the lib in prof6502 (transfer on a mock VDC, 60 cycles per access), all frames equal to the model. Measured, cycles:
 
@@ -1353,3 +1363,131 @@ Prototypes (byte-identical to the model: sim_view all configs, --full double col
 | D | colof cache per face (3 entries) | −23.7 k | −4.3 k | −5 335 / −5 336 | LOW +57, WBSS +10 |
 
 All six: key 28 final 916 k → 655 k (−29 %), key 28 ≈ −140 ms, tour mean −11 k per frame (−4.9 %), demo-styled −6.5 %; ≈ 290 bytes. Estimated, not prototyped: G (facc/rowof cache for shared line ends, ≈ −1.5…2 k per styled frame, ≈ 40 B), H (rz2 skip the only clip cell's face, −6.6 k on key 28), I (xfer VW ≤ 64 re-test, ≈ −1.2 k per frame, needs a second row entry), J (run-based layer-2 edges). Test gap found: a wrong boundary in A (sprite line ending at gyb) passed all parity tests. Prototypes: scratchpad audit/diffs/{A..F}.diff (session scratch, not durable).
+
+## Set-up loader (2026-11-29, on top of a0687b3, working tree)
+
+User decision: code that runs only at set-up leaves the resident lib and goes into a loader file that is loaded once,
+executed for the set-up and then no longer needed, so that its memory is used again.
+
+### Design
+
+- **Place: bank 1 `$8000–$9F3F`**, the frame buffer area (8 000 bytes). Nothing else uses it before the first `VIEW`: the
+  frame buffer, the W4 buffers (`$9600–$9F0F`) and the colour work area are written by the render only. The loader file
+  `dbew.ini` (`dbew-h.ini` for the hires build) is a PRG with load address `$8000`, built from the same sources as the lib
+  (segment `LDRSEG` = `LDR` in `wire/wlib.cfg`, header `LDRHDR`; ld65 writes `<output>.ini`, `wire/build.sh` renames it).
+  Double build 1 699 bytes, hires 1 652 (`.assert` against `$9F40`). In the sim65 harness the segment is `WLDR` at `$8000`
+  inside the image (`wire/test/sim/wsim.cfg`).
+- **Frame buffer clear moved to the first VIEW.** `GEOMSET` cannot clear the frame buffer any more (the loader lies there and
+  `SPRITESET` follows `GEOMSET`). `wv_render` starts with `lda FB / bne rfbclr` (7 cycles per render): a nonzero first byte with
+  the signature `"DBW"` at `$8000` means the loader is still there, and `rfbclr` clears `$8000–$9F3F` (≈ 88 000 cycles ≈ 45 ms,
+  once; this also gives OCEL = 0, which `w4geo` did before). Without the signature nothing happens (the invariant "frame buffer
+  zero before VIEW" holds otherwise; only sim65 cycle runs keep frames). Because the test is the content and not a flag, a
+  reloaded `dbew.ini` (for a later set-up) is always cleared again before the next frame.
+- **Interface unchanged.** BASIC calls the same function numbers. `functab` entries 0, 1, 9, 12 point to `ldrcall`, which
+  compares the 6 bytes at `$8000` (`"DBW"`, version, `code_end` of the resident lib) with the lib's own copy at `$B003–$B008`
+  (2 bytes were added behind the entry signature) and jumps through the loader's table (`$8006 + 2 F`, addresses − 1).
+  Mismatch (not loaded, cleared by a VIEW, or a loader of another build): **A = 8 (`E_NOLDR`)**, X = Y = 0, nothing changed.
+  Cost: 26 bytes in CODE, 2 in XFER.
+- **Use:** `bload"dbew.ini",b1` after `dbew.lib`, before `sys 3328` (INIT is in the loader); then MAPINIT, GEOMSET,
+  SCREENSET, SPRITESET; the first VIEW ends the set-up. A later set-up (other map, other DWG, new sprite set, after the
+  40-column screen overwrote the L shift tables) loads `dbew.ini` again; the next VIEW clears it. demo.bas line 20.
+
+### What moved (survey of everything not called per MOVE / VIEW)
+
+| routine | was in | bytes | note |
+|---|---|---|---|
+| header + function table | – | 32 | |
+| `f_init` (WBSS clear, parameters) + `e_format`/`e_mode` | CODE | 72 | INIT |
+| `lbinit` (lb8/hb8 of the transfer) | LOW | 39 | INIT |
+| `p0_zp0`, `chkeq`, `ldacc`, `chkw`, `addtab` (`engine/map.s`, `.ifdef WIRE` segment switches; `dbe0.2.lib` byte-identical) | CODE | 91 | set-up helpers |
+| `f_mapinit`, `mtiles`, `offtab` (map.s) | CODE | 591 | MAPINIT |
+| `w_geomset` (+ `gmode`/`gfmt`), row table only, no frame buffer clear | CODE | 407 | GEOMSET |
+| `qsinit` (quarter squares $F500) | LOW | 74 | GEOMSET |
+| `clgeo` (colour table, chi, blit sites), `clexr` (work area rows) | CODE, XFERX | 112 + 31 | GEOMSET |
+| `w4geo` with the **opst build** (was done lazily by `w4pose` in the first render after GEOMSET, flag `opok` removed) | XFER | 64 | GEOMSET |
+| `w_spriteset` | XFER | 127 | SPRITESET |
+| `blsinit` (R/L shift tables, double) | XFERX | 38 | SPRITESET |
+| `eqtab` (header magics) | CODE | 21 | |
+
+Kept resident on purpose: `SCREENSET` (32 bytes; it also resets the page extents, which a game may call during play after
+drawing over the view), `ITEMSET`, `SETPOS`, `SETCELL`, `SETITEM`. Not moved: per-frame header reads (`w2pose`: style table,
+hz256; `w4pose`: openings flag) — they would need render changes and cost only ≈ 100 cycles per frame.
+
+Free bytes, normal build (before → with the loader; freed):
+
+| segment | double (dbew.lib) | hires (dbew-h.lib) |
+|---|---|---|
+| XFERX ($9F40–$AFFF) | 14 → 83 (+69) | 15 → 46 (+31) |
+| XFER ($B000–$B3FF) | 15 → 221 (+206) | 8 → 211 (+203) |
+| CODE ($B400–$DFFF) | 5 → 1 238 (+1 233) | 87 → 1 314 (+1 227) |
+| LOW ($1300–$1BFF, bank 0) | 3 → 116 (+113) | 3 → 116 (+113) |
+| WBSS ($E000–$E7FF) | 28 → 29 (+1, `opok`) | 8 → 9 (+1) |
+
+`dbew.lib` 16 491 → 15 340 bytes, `dbew.lo` 2 303 → 2 190, new `dbew.ini` 1 701 (with the load address).
+
+### Tests (loader alone)
+
+`sim_view.js --no-cycles`: all 15 configurations byte-identical (the direct and cycle runs clear `$8000–$9F3F` in the scene,
+`setupD`, so no render pays the clear; the VIEW path runs the lib's own clear). New check per build: the image holds the
+signature at `$8000`; set-up, first VIEW frame equal to the model and the frame buffer area behind the frame zero; then
+GEOMSET, INIT, MAPINIT, SPRITESET return 8 and SCREENSET 0; after writing the loader back GEOMSET and VIEW work again (and
+clear it). Mutation check: with the clear disabled the VIEW path fails (row 0 byte 0 = $44). `vice_wire.js --mode full
+--plain --variant demo,hires`: 67/67 each. `prof_view.js` clears the area after its set-up.
+
+## Audit A–F built (2026-11-29, on top of the set-up loader, working tree)
+
+The six prototypes of "Slow view analysis and decision-chain audit" (A global clip row range for the blit, B layer-2 colour
+for mostly-inside cell columns, C horizontal opening lines without DDA steps, D colof cache per face, E redges2 reuses cls2,
+F oface skips hidden opening faces) built as prototyped. Changes against the prototype diffs: D's cache (`cqn`, `cqu`,
+`cql`, `cqh`, 10 bytes) lies at `W3V+90 … +99` ($FBDA–$FBE3, free table RAM behind the W3 scalars) instead of WBSS, because
+the hires WBSS has only 9 bytes; the rest (A `gyt`/`gyb`, B `clt` + 1, E `c2x`) is in WBSS. The XFERX code of the
+prototypes (+189 bytes) did not fit the 83 free bytes; the render-only part of `w4.s` that was in XFERX (clip-column DDA
+`odda`, `rz2`, `redges2`, `cls2` …, ≈ 1 100 bytes) moved to CODE, which the loader had freed (it runs with I/O off).
+
+**New test for A's boundary** (`sim_view.js`, "sprite lines at the opening rows"): views facing an arch with gyb < VH
+(demo-styled-col-spr at 13,8 N: clip columns 49 … 111; hires-styled-col-spr at 13,7 N and 13,8 N), an object 1–3 cells ahead
+behind the arch, a synthetic SW set with one opaque **black** image per (first line, line count) whose first / last lines
+lie at gyt − 1, gyt, gyt + 1 and gyb − 1, gyb, gyb + 1 (gyt = max OYT, gyb = min OYB from the model's layer 2). 36 + 111
+frames, bitmap and attributes equal; 14 / 43 of them have all lines inside (the merged path). Why the old tests missed the
+off-by-one: in the demo views mostly gyb = VH (the merge cannot overrun), and rows gyt − 1 / gyb are the opening's outline
+lines, already white, so a white sprite line there changes nothing. Mutation check: the off-by-one version (`clc` before
+`adc b_nl`, accepts a last line at gyb) fails 5+ frames of the double case (row 111 byte 12: $f0 <> $ff).
+
+### Measurements
+
+sim65 (`sim_view.js` default subset, avg cycles per render; loader = the set-up loader alone, A–F = all six on top):
+
+| config | loader | A–F | change |
+|---|---|---|---|
+| demo | 72 981 | 72 985 | 0 |
+| demo-styled | 126 909 | **118 513** | −8 396 (−6.6 %; audit forecast −8 380) |
+| demo-styled-spr | 269 903 | 260 765 | −9 138 (−3.4 %) |
+| demo-col | 75 567 | 75 605 | +38 |
+| demo-styled-col | 131 109 | 122 622 | −8 487 (−6.5 %) |
+| demo-styled-col-spr | 281 545 | **272 315** | −9 230 (−3.3 %; forecast −9 103) |
+| hires / double | 101 075 / 90 363 | 101 038 / 90 365 | 0 |
+| hires-styled / double-styled | 192 070 / 168 684 | 178 479 / 156 024 | −7.1 % / −7.5 % |
+| hires-spr / double-spr | 489 150 / 301 506 | 489 212 / 301 084 | 0 / −0.1 % |
+| hires-styled-spr / double-styled-spr | 591 954 / 387 996 | 578 427 / 374 273 | −2.3 % / −3.5 % |
+| hires-styled-col-spr | 631 464 | 618 021 | −2.1 % |
+
+All 15 configurations byte-identical (bitmap, masks, attributes, nbl); `--full`: demo-styled-col 3 024 direct + 8 196 VIEW
+frames, demo-styled-col-spr 3 024 direct, all equal.
+
+VICE `vice_demo.js --sprites --styles --blitz` (72/72 prompts equal incl. attributes): **mean 268 ms per animated key
+(steps 277, turns 241)**; baseline de49d43 280 ms (290 / 251). Slowest keys now 608 / 557 / 552 ms (keys 29 S, 22 W, 33 W,
+all at 13,7 N through the arch with goblins), before 760 / 675 / 671 ms (≈ −150 ms each; audit forecast ≈ −140 ms). Then
+498, 476, 465, 464 ms (6,12 E; 10,11 N; 7,12 E; 13,6 N). `vice_wire.js --mode full --plain`: hires, double, small 67/67
+(100.7 / 85.0 / 91.2 ms per VIEW, CIA); counter builds (`-DXCOUNT`) 67/67 each.
+
+Free bytes after A–F (normal build; counter builds `-DXCOUNT` in parentheses where different):
+
+| segment | double (dbew.lib) | hires (dbew-h.lib) |
+|---|---|---|
+| XFERX ($9F40–$AFFF) | 1 014 (1 339) | 1 018 (1 343) |
+| XFER ($B000–$B3FF) | 168 | 158 |
+| CODE ($B400–$DFFF) | 118 | 194 |
+| LOW ($1300–$1BFF) | 49 | 49 |
+| WBSS ($E000–$E7FF) | 25 (23) | 5 (3) |
+| LDR ($8000–$9F3F, dbew.ini) | 6 301 | 6 348 |
+

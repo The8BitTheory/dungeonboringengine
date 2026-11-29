@@ -86,6 +86,7 @@ const call = (f, x = 0, y = 0, p = [0, 0, 0, 0]) => {
 };
 call(0); call(1, 0, 0, [0x4000, 0, 0, 0]); call(12, 0, 0, [0x6000, 0xFFFF, 0, 0]); call(15, 0, 0, [0, 0x4000, 0, 0]);
 if (SPRC) { mem.set(sw, 0x4800); call(9, 0, 0, [0x4800, 0, 0, 0]); call(10, 1, 1); call(10, 2, 1); mem[0x0C08] = 1; }
+mem.fill(0, 0x8000, 0x9F40);                                   // set-up loader (dbew.ini at $8000): cleared as the first VIEW does
 
 const cases = [];
 if (one) { const [x, y, v, pose] = one.split(',').map(Number); cases.push({ x, y, v, pose }); } else {
