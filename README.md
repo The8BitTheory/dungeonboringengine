@@ -31,6 +31,11 @@ measurements: [docs/specs/W1-wireframe.md](docs/specs/W1-wireframe.md); build `w
 (`build/demo/wire/dbew-demo.d81`), tests `node wire/test/sim_view.js`, `node wire/test/vice_wire.js --mode full --plain`,
 `node wire/test/vice_demo.js [--sprites] [--styles]`.
 
+Demo look (2026-11-29): double 144 × 144 logical, fov 65, wall height 1.25, depth 4, camera 0.35 cells behind the cell
+centre, 2 turn / 3 step frames (adaptive), W5 depth colours white / light grey / dark grey, thick near vertical edges,
+Blitz! build `node demo/wire/build.js --blitz` (≈ 259 ms per animated key in VICE). Tag **`dbew-0.1`** is the starting
+point for the vector demo game (planned folder "vector demo" in this repo; game and engine are developed in parallel).
+
 ## Memory map bank 1 (`MEMSIZ $4000`)
 
 The game starts with `POKE 57,0:POKE 58,64:CLR` (variables `$0400–$3FFF`). Engine data lies only in `$4000–$AFFF` and `$E800–$FBFF`:
