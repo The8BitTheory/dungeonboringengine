@@ -34,7 +34,7 @@ measurements: [docs/specs/W1-wireframe.md](docs/specs/W1-wireframe.md); build `w
 Demo look (2026-11-29): double 144 × 144 logical, fov 65, wall height 1.25, depth 4, camera 0.35 cells behind the cell
 centre, 2 turn / 3 step frames (adaptive), W5 depth colours white / light grey / dark grey, thick near vertical edges,
 Blitz! build `node demo/wire/build.js --blitz` (≈ 259 ms per animated key in VICE). Tag **`dbew-0.1`** is the starting
-point for the vector demo game (planned folder "vector demo" in this repo; game and engine are developed in parallel).
+point for the vector demo game (folder [demo-vector/](demo-vector/README.md); game and engine are developed in parallel).
 
 ## Memory map bank 1 (`MEMSIZ $4000`)
 

@@ -10,6 +10,7 @@
 | `tools/js/cli/dbe.js` | command line for all tools (`node tools/js/cli/dbe.js <tool> …`, e.g. `wire build|info|sprite`); `tools/web/` browser editors |
 | `demo/` | DBE demo (`build.js`, `demo.bas`, `demo.toml` = the demo map, used by both demos) |
 | `demo/wire/` | wireframe demo: `build.js`, `demo.bas` (`@S:` lines only with goblins), `view.toml` (viewport, animation, styles, colours), `goblin.toml` (sprite set) |
+| `demo-vector/` | vector demo game on top of `dbew` (started 2026-11-29 from tag `dbew-0.1`; template `demo/wire/`) |
 | `test/` | DBE engine tests (sim65 in `test/sim/`, VICE scripts) |
 | `docs/specs/` | specs with all results and measurements; `W1-wireframe.md` for `dbew` (W1–W5, demo view, audits, loader, grey ramp, camera_back) |
 
