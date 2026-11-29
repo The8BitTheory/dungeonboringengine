@@ -4,6 +4,7 @@
 //   --nosprites no goblins: demo.bas without the @S: lines (W3 sprite set, SPRITESET, object list); default: sprites on, goblin.sw
 //               ($4800, built from build/demo/art/goblin.png which this script generates with DBE's makeGoblinPng) on the disk
 //   --nostyles  DWG without the [styles] table (until W2 exists in the assembly renderer)
+//   --nocolor   DWG without the [color] table (W5 depth colours; the view then stays white on black)
 //   --blitz     Blitz! compilation (improved runtime, --fastmath auto; disk dbew-demo-blitz.d81)
 //   --keys S    key hook build for tests: demo.bas takes the keys from S (W S A D Q E T, no X) instead of GETKEY and ends
 //               with the debug cartridge ($D7FF = 0) when they are used up (disk dbew-demo-keys.d81)
@@ -30,7 +31,7 @@ function sh(cmd, args) {
 }
 
 /** Builds all files; returns {disk, files, cfg, dwg, map}. */
-export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = false, keys = null, disk: diskName = null, libs = true, sprites = true, trapexit = false, blitz = false } = {}) {
+export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = false, nocolor = false, keys = null, disk: diskName = null, libs = true, sprites = true, trapexit = false, blitz = false } = {}) {
   mkdirSync(out, { recursive: true });
   if (libs) {                                           // libs = false: use the existing build/dbe*.stub and build/wire/dbew.lib
     sh('sh', [join(ROOT, 'engine', 'build.sh')]);
@@ -38,6 +39,7 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
   }
   const cfg = W.parseWire(readFileSync(view, 'utf8'));
   if (nostyles) cfg.styles = null;
+  if (nocolor) cfg.color = null;
   const dwg = W.bakeDwg(cfg);
   if (cfg.load !== 0x6000) throw new Error(`demo.bas expects the DWG at $6000 (load = ${cfg.load})`);
   // the wireframe view draws no floor, so the abyss of the chamber (x 14-17, y 8-9) would look like free floor: in the wire
@@ -105,6 +107,6 @@ function keyHook(text, keys) {
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const a = process.argv.slice(2);
   const view = a.includes('--view') ? a[a.indexOf('--view') + 1] : undefined;
-  const r = build({ view, nostyles: a.includes('--nostyles'), sprites: !a.includes('--nosprites'), keys: a.includes('--keys') ? a[a.indexOf('--keys') + 1] : null, blitz: a.includes('--blitz') });
-  console.log(`${r.disk}: DWG ${r.dwg.info.total} bytes, ${r.cfg.widthPx} x ${r.cfg.height}`);
+  const r = build({ view, nostyles: a.includes('--nostyles'), nocolor: a.includes('--nocolor'), sprites: !a.includes('--nosprites'), keys: a.includes('--keys') ? a[a.indexOf('--keys') + 1] : null, blitz: a.includes('--blitz') });
+  console.log(`${r.disk}: DWG ${r.dwg.info.total} bytes, ${r.cfg.widthPx} x ${r.cfg.height}${r.cfg.color ? ', colours' : ''}`);
 }

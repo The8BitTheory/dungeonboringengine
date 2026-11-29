@@ -25,3 +25,39 @@ PMEND   = pmh
         lsr
         tax
 .endmacro
+
+; W5: columns per attribute cell (one byte); CMAXH: X = first column of a cell -> A = largest W high byte of its 8 columns,
+; X = first column of the next cell, Y kept (cl temporary); CELLX: A = cell column -> A = its first column
+PPC     = 8
+.macro  CMAXH
+        .local  l, s
+        lda     #0
+        sta     cl
+l:      lda     wh,x
+        cmp     cl
+        bcc     s
+        sta     cl
+s:      inx
+        txa
+        and     #7
+        bne     l
+        lda     cl
+.endmacro
+; CLSITES: X = opcode of the W5 call sites (jsr / bit abs), A = offset of the mark store branches (0 / CLSKIP)
+CLSKIP  = 6
+.macro  CLSITES
+        stx     hsj1
+        stx     hsj2
+        sta     hss1+1
+.endmacro
+; CELLDIV: A:C (9 bit) -> A = A:C / PPC
+.macro  CELLDIV
+        ror
+        lsr
+        lsr
+.endmacro
+.macro  CELLX
+        asl
+        asl
+        asl
+.endmacro

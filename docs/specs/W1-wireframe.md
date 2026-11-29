@@ -14,7 +14,7 @@ The assembly code must produce the same frame buffer byte for byte (sim65 test) 
 |---|---|
 | D1 | Own lib `dbew` in bank 1 at `$B000`, same stub (`dbe0.2.stub`, unchanged) and call `SYS 3331,F,X,Y`. Map functions shared with DBE via `engine/map.s` (`MAPINIT`, `SETPOS`, `MOVE`, `CELL`, `SETCELL`, `SETITEM`, `ITEMSET`); `dbe0.2.lib` stays byte-identical. |
 | D2 | Modes: hires (640 px scale, NC = width_px columns) and double (320 logical columns, every pixel 2 bits wide). Viewport freely definable (width in bytes, height in lines, origin, stride), VW · VH ≤ 12 288. |
-| D3 | Monochrome bitmap, attributes off or pre-filled; the engine never touches attribute memory. |
+| D3 | Monochrome bitmap, attributes off or pre-filled; the engine never touches attribute memory. Since W5 (2026-11-29): optional depth colours through the attributes of the viewport cells, data-driven by `[color]` (section "Depth colours (W5)"); a DWG without it renders exactly as before. |
 | D4 | Render into a RAM frame buffer in bank 1, then transfer to the hidden VRAM page row by row with literal bytes and fill runs; page flip at vertical blank (double buffering, two pages given by the game). |
 | D5 | Hidden lines: per-column depth buffer (W ∝ 1/Z) of the occluding faces, then an edge pass over the columns. Walls are full-height vertical quads, so occlusion per column is exact. |
 | D6 | Camera poses baked by the tool (DWG): projected grid corners per pose, no multiplication for corners at runtime. Turn: T poses per 90° (default 4: 0°, 22.5°, 45°, 67.5°), step: S − 1 intermediate offsets (default S = 4) for forward and strafe. All other moves map onto these (6). |
@@ -126,8 +126,8 @@ Like DBE (`docs/formats.md`); different or new:
 | 0 | `INIT` | – | X = 1 (dbew version), signature `"DBW"` at `$B003` |
 | 3 | `MOVE` | as DBE | as DBE; additionally P3 = number of intermediate frames of this move (0 if nothing moved) |
 | 4 | `VIEW` | X = frame k (0 = current position, 1 … P3 = intermediate frame of the last `MOVE`), Y bit 0 = no page flip | A = 0; 5 without GEOMSET/MAPINIT/SCREENSET |
-| 12 | `GEOMSET` | P0 = DWG, P1 = origin (`$FFFF` = from the DWG) | A = 1 format, 6 frame buffer too large, 7 (`E_MODE`, dbew only) DWG mode does not match the lib build (double `dbew.lib`, hires `dbew-h.lib`) |
-| 15 | `SCREENSET` | P0 = VRAM page 0, P1 = VRAM page 1, X = page shown now (0/1) | A = 0; page extents reset |
+| 12 | `GEOMSET` | P0 = DWG, P1 = origin (`$FFFF` = from the DWG; W5: the attribute offset always comes from the DWG) | A = 1 format, 6 frame buffer too large, 7 (`E_MODE`, dbew only) DWG mode does not match the lib build (double `dbew.lib`, hires `dbew-h.lib`) |
+| 15 | `SCREENSET` | P0 = VRAM page 0, P1 = VRAM page 1, X = page shown now (0/1); W5: P2 / P3 = attribute area of page 0 / 1 (R20/R21 value, used only with a colour DWG) | A = 0; page extents reset |
 | 9, 13, 14 | – | – | A = 255 (W3: `SPRITESET` for monochrome sprites) |
 
 Intermediate frames (`animPose`): forward k: base old cell, pose fwd k; backward: base new cell, fwd S − k; strafe
@@ -158,7 +158,8 @@ LVM (128 each) at `$9E10–$9F0F`; `GEOMSET` clears `$9600–$96FF`), `$9F40–$
 `$9F40`): `$9F40–$AFFF` segment XFERX (transfer `xfer.s`, the mode file, quarter-square multiply; runs with I/O on or
 off, bank 1 RAM below `$C000`), `$B000` entry (segment XFER, 7 bytes, until `$B3FF` free), from
 `$B400` the rest (may lie under I/O, the lib runs with `$FF00 = $7F`); `$E000–$E7FF` variables (incl. page extents
-and row masks, read with I/O on), `$E800–$F40F` tables (W buffer, id buffer, row table, tile tables), `$F410–$F4FF`
+and row masks, read with I/O on), `$E800–$F40F` tables (W buffer, id buffer, row table, tile tables; since W5 the double
+build has MAXNC = 320 and keeps the colour RAM, lb8/hb8 and chi there too, see "Depth colours (W5)"), `$F410–$F4FF`
 item list of the cell loop (W3), `$F500–$F8FF` quarter squares, `$F900–$FBFF` sprite list (W3), `$FC00–$FEFF` blit
 shift tables R (double build, built by `SPRITESET`). Bank 0 as DBE (stub `$0D00`, parameter block `$0C00`,
 `$1C00–$3FFF` VDC-BASIC never written); **bank 0 `$0400–$07FF` is used by dbew during lib calls** (common RAM):
@@ -1112,3 +1113,152 @@ Free bytes after the change (normal build; counter build in parentheses):
 | LOW ($1300-$1BFF) | 26 (14) | 67 (55) |
 
 Reverted (2026-11-29, user): P1, P2, P4 and P5 only speed up sprites and gained 2 ms per animated key in the real tour (328 → 326 ms), but used most of the free code space (double: XFERX 146 → 69, XFER 100 → 19, CODE 106 → 23). The code is back to 0eddd8d; the numbers above stay as the record, the implementation is commit c98d18b.
+
+## Depth colours (W5) (2026-11-29, on top of ae02b7c, working tree)
+
+User decisions (approved): the VDC bitmap with attributes colours the wireframe by distance. One attribute cell = one
+byte (8 native pixels: 4 logical columns in double, 8 in hires) × 8 lines (R9 = 7), background black (high nibble 0), the
+foreground (1 bits = low nibble) is the colour. Colour of a cell column = ramp colour of the nearest surface in that
+column; sprite cells take the colour of the sprite if it is nearer; W4 cells inside an opening are dark blue. Optional
+and data-driven: a DWG without `[color]` renders exactly as before (monochrome, no attribute work).
+
+### view.toml and model (normative: `colorize`, `colorIndex`, the marks of `blit` in `wire.js`)
+
+```toml
+[color]
+ramp   = [15, 7, 3, 6, 2, 2]  # 1 ... 8 RGBI colours, nearest first (demo: white, light cyan, light blue, dark cyan, dark blue)
+layer2 = 2                    # optional: colour of the W4 cells inside an opening
+```
+
+Limits (`bakeDwg`): NC ≤ 256 (colour RAM of the lib, a column index fits in X) and the origin on a cell row (origin line
+multiple of 8; the attribute cells are aligned to the screen rows). `render()` returns `attr` (VW × AH bytes, AH =
+⌈VH / 8⌉, row by row) next to the bitmap. Per cell (r, c) with the columns PPC·c … PPC·c + PPC − 1 (PPC = 4 double,
+8 hires) and the rows 8r … min(8r + 8, VH) − 1:
+
+1. Ramp index of W: `colorIndex(W)` = number of thresholds t_i (i = 1 … n − 1) with (W >> 8) < t_i, where
+   t_i = round(2K / ((2i + 1) · 256)). This is the user's rule clamp(⌊K / W − 0.5⌋, 0, n − 1) (Z = K / W cells, the scale of
+   `one()`) with each boundary rounded to a multiple of 256 in W: the boundary Z = 1.5 lies at 1.49 instead, 2.5 at 2.46,
+   3.5 at 3.55, 4.5 at 4.57, 5.5 at 5.33 (demo, K = 16 383). W = 0 (no surface): n − 1. **Design choice of the
+   implementation**, not of the user: the exact 16-bit compare with the cell maximum (low byte only when the high byte meets
+   a threshold) costs ≈ 110 more bytes of code, which the lib does not have.
+2. base = colorIndex(max W of the cell's columns) (layer 1, `wbuf`).
+3. W4: if the frame has clip columns, `layer2` is set and every pixel of the cell lies inside an opening
+   (`L.in(x, y)` for all its columns and rows): base = n (the layer-2 "index", farther than every ramp entry).
+4. Sprites: every pixel a blit writes (mask bit 1, inside the viewport, visibility test passed, set or cleared) marks its
+   cell with colorIndex(W of the sprite); per cell the smallest mark counts (nearest sprite).
+5. index = min(base, mark); colour = ramp[index], index n = layer2.
+
+Precedence that follows: inside an opening any visible sprite wins (also one seen through the opening, with its own
+distance colour); elsewhere a sprite wins only if its ramp index is smaller than the column's; the layer-2 colour also
+applies to cells inside the opening that contain pattern lines of the opening face itself (e.g. the cross of the demo
+window, which then is dark blue, its frame not).
+
+### DWG and VRAM
+
+Header 36–37 = offset of the colour table (0 = none). Colour table (20 bytes): 0 n, 1 layer-2 colour ($FF = none), 2–3
+attribute offset of the origin `(origin div (8 stride)) · stride + origin mod stride`, 4 AH, 5–11 thresholds t_1 … t_7
+(W high bytes), 12–19 ramp (8 bytes). Directly behind the table the **work area** of VW · AH zero bytes (part of the DWG
+file and its length; the CLI's $6000–$7FFF check includes it): the lib keeps the sprite / opening marks there.
+
+VRAM: two attribute areas given by the game, **SCREENSET P2 / P3** (attribute area of page 0 / 1, the R20/R21 value). The
+lib writes only the VW × AH cells of the viewport (attribute area + offset + r · stride + c) on the hidden page; GEOMSET
+P1 does not change the attribute offset (it always comes from the DWG). Page flip: R12 (+ R13) and directly behind them
+R20 and R21 of the shown page. No extra vertical-blank wait: when the page low bytes are equal, R12 and R20/R21 are
+written back to back (≈ 3 accesses, ≈ 20 µs); if the frame start latch fell between them, one frame would show the new
+bitmap with the old attributes (not seen in the tests; the latch window is ≈ 0.1 % of a frame). Demo: pages 0 / 16 384,
+attributes 32 768 / 34 816 (`vmf 32768,15,4096` fills both white, `rgo 25,192` = bitmap + attributes, `attr 32768`),
+view origin 1 282 (line 16, byte 2), frame `vdr 14,14,292,148,1` / `vdr 12,12,296,152,1`.
+
+### Lib
+
+- **GEOMSET** (`clgeo`, `clexr`, color.s): copies the table to `clt` (WBSS), work area address `clwk`, builds `chi`
+  (256 bytes: ramp index per W high byte) and the work area row pointers `exrl/exrh`, patches the blit sites on (jsr,
+  branch offset 0) or off (bit abs, branch over the mark store). `cl_on` bit 7 = colour.
+- **Render** (sim65-tested): `rcol0` after `rspr`: mark ranges `elo/ehi` (per cell row: cells [lo, hi) that may hold
+  marks) empty, `colc[c]` = chi[largest W high byte of the cell's columns] (`CMAXH` per mode). Blit (mode files): per
+  sprite `spc` = chi[W high] + 1 and the mark ranges of its cell rows (visible bytes b_bf … b_bl), per line the row pointer
+  `ex_p` (double: when b_r crosses a cell row; hires: patched operand per line); at the three write sites of the double
+  blit (one in hires) `lda spc / sta (ex_p),y` into the work area: painter order is ascending W, so the last store is the
+  smallest index. `rcol2` after `rdraw` (W4 frames with layer-2 colour): for the cells inside [cmin, cmax] whose columns are
+  all clip columns, rows r0 = ⌈max OYT / 8⌉ … r1 = (min OYB = VH ? AH : min OYB >> 3) get bit 7 in their mark (+ range).
+- **Transfer** (`xattr`, xfer.s, after the bitmap rows, inside the SEI section): row 0 = the column colours as runs
+  (R31 = colour, R30 = n − 1 for n ≥ 2, R24 bit 7 still 0 from the bitmap rows); copy mode (R24 bit 7), R32 once; rows
+  1 … AH − 1 by block copy from row 0 (R19, R18 only if the high byte of the update address changes, R33, R32 only if row 0
+  + VW crosses a page, R30 = VW); R24 as found; then per cell row the marks in [elo, ehi): $80 = layer-2 colour,
+  $80 | m = ramp[m − 1], m < $80 = ramp[m − 1] if m − 1 < colc[c] (else the copied colour stays); runs of written cells
+  share one R18/R19; every mark read is cleared (the work area is zero between frames, like the frame buffer).
+- Not in the access counter build (`-DXCOUNT`, vice_wire): that build counts the bitmap transfer of `encodeVdc` only and
+  has no `xattr` (code space; the counter calls `xc1` / `xc2` now, 3 bytes per site instead of 7 per count).
+
+Memory (section 8 changed): double build `MAXNC` = 320 (NC = width_px / 2 ≤ 320): WTAB = wl (320), colour RAM `clram`
+(192, the rest of that page: colc 64, elo 25, ehi 25, exrl 25, exrh 25), idb (320, page-aligned), wh (320), rowl, rowh,
+tpl/tph/tsm, then **lb8, hb8** (transfer tables, built by INIT `lbinit` in LOW instead of 512 bytes of code in XFERX) and
+**chi**, ending at $F40F as before. Hires build: WTAB unchanged; lb8/hb8/chi at $FC00/$FD00/$FE00 (the R shift tables are
+double only), `clram` = wl + 384 (unused because colour needs NC ≤ 256). W3V+84 … 89 (temporaries, `spc`), WBSS
+`cl_on`, `clwk`, `clt` (23 bytes). SCREENSET copies P0 … P3 to pg0, pg1, ap0, ap1 with one loop.
+
+### Tests
+
+- `sim_view.js`: new configs `demo-col`, `demo-styled-col`, `demo-styled-col-spr` (demo view with its `[color]`) and
+  `hires-styled-col-spr` (viewref, hires 256 × 148, origin 1 280, 3 animation steps: the last cell row is partial). After
+  every render the harness dumps colc, elo/ehi and the work area, decodes them with the rule of `xattr` and compares with
+  `render().attr`; a mark outside its row range is an error; then it clears the work area. Default (896 frames each, VIEW
+  path for the configs without sprites) and `--full` (3 528 direct + 10 928 VIEW frames for demo-styled-col; 3 528 for the
+  -spr configs): bitmap, masks and attributes all equal. The 11 configs without colour stay byte-identical.
+- `vice_demo.js` compares $0000–$8FFF (both bitmaps and both attribute areas) at every prompt; the model fills the
+  attributes white (demo.bas) and writes `attr` per VIEW. `--nocolor` builds the demo without `[color]`.
+- `vice_wire.js --mode full` (plain and counter builds): hires, double, small 67/67 equal (monochrome).
+- Z64K (`vice_demo.js --sprites --styles --z64k --at 0,12,21,34`): start room (window: cyan frame, dark-blue cross inside the
+  opening), corridor north (white near, cyan, blue far), arch from two cells (goblin behind it dark blue), courtyard from
+  the arch (goblin at Z 3 light blue, far wall and windows dark blue, near reveals white). Z64KShot already writes RGBI
+  indices; `rawToPng` maps them with the RGBI palette.
+
+### Measurements (2026-11-29, ae02b7c + working tree)
+
+sim65 render, `sim_view.js` default subset (896 cases), avg cycles per render (render side only; the attribute transfer is
+not in sim65):
+
+| config | without colour | with colour | colour cost |
+|---|---|---|---|
+| demo | 73 043 | 75 647 (`demo-col`) | +2 604 (+3.6 %) |
+| demo-styled | 128 044 | 132 290 | +4 246 (+3.3 %) |
+| demo-styled-spr (10 test objects + items) | 273 814 | 285 471 | +11 657 (+4.3 %) |
+
+Split (prof_view, demo-styled-col, every 4th case, before the last two steps below): colc ≈ 2 200 (`CMAXH` ≈ 50 per cell),
+row pointers ≈ 940 (now at GEOMSET), opening cells ≈ 2 100 per frame on average (W4 frames only; now only the cells in
+[cmin, cmax], ≈ −900 measured for both), sprite marks ≈ 9 cycles per written byte + ≈ 10 per line.
+Monochrome DWGs (no attribute work, the patched sites cost a taken branch per written sprite byte and a `bit abs` per sprite
+line): demo-styled 127 814 → 128 044 (+0.2 %, mostly code layout), demo-styled-spr 271 930 → 273 814 (+0.7 %),
+double-spr ≈ 297 900 → 301 232 (+1.1 %).
+
+Attribute transfer (model statistics, demo-styled-col, all 3 752 frames): ≈ 81 VDC accesses per frame (row 0 7.6 instead of
+36 literal, copies 57, exceptions 14.3 for 11.2 cells, R20/R21 2). In VICE (≈ 60 CPU cycles per access) ≈ 3.5–4 ms per
+frame incl. the block copy time (≈ 1.3 µs per byte, 612 bytes) and the CPU work; Z64K / real VDC ≈ 15 µs per access.
+
+VICE `vice_demo.js --sprites --styles --blitz` (72/72 prompts equal incl. attributes): **347 ms per animated key**
+(steps 329, turns 404); baseline at ae02b7c 328 (310 / 385): +19 ms per key (+5.8 %), ≈ 8 ms per drawn frame (2.4 frames
+per animated key in this tour). Steps on the way: first version 351 ms; without the attribute transfer (`-DNOXATTR`,
+measurement build) 337 ms, i.e. render ≈ 9 ms and transfer ≈ 14 ms per key; row 0 as runs + conditional R18/R32 348 ms;
+row pointers at GEOMSET + opening cells only in [cmin, cmax] 347 ms. The target of ≈ 3 ms per frame is **not reached**:
+VICE's VDC access time makes the 81 accesses ≈ 2.6 ms alone, the colour pass of the render ≈ 1.8 ms.
+
+Free code bytes after W5 (before: double XFERX 146, XFER 100, CODE 106, LOW 67):
+
+| segment | double (dbew.lib) | hires (dbew-h.lib) | counter builds (double / hires) |
+|---|---|---|---|
+| XFERX ($9F40–$AFFF) | 1 | 18 | 326 / 343 (no `xattr`) |
+| XFER ($B000–$B3FF) | 15 | 8 | 15 / 8 |
+| CODE ($B400–$DFFF) | 1 | 67 | 1 / 67 |
+| LOW ($1300–$1BFF) | 3 | 3 | 3 / 3 |
+| WBSS ($E000–$E7FF, variables) | 30 | 10 | |
+
+Code moved for space: lb8/hb8 tables → RAM (INIT), `lbinit` → LOW, `clgeo` → CODE, `rcol0`, `exln` (double), `hexln`
+(hires) → XFER, `xext` → LOW (`rcol2`, `clexr`, `xattr` and the blit hooks are in XFERX), the page extent pointers of `wx_xfer` from a table (−15 bytes), GEOMSET
+offset loop `cpx #6` (−6 bytes), the blit site patching inside `clgeo` (one macro per mode).
+
+Not done / open:
+- The exact 16-bit threshold compare (rule 1, ≈ 110 bytes).
+- Fewer copy accesses: copying whole rows with the stride (one overlapping block copy that replicates row 0) would write
+  the attributes outside the viewport (UI) and was not built; skipping rows whose colours are unchanged on that page
+  would need the last colc per page (2 × 64 bytes RAM) and rarely hits during animation.
+- `CMAXH` (≈ 50 cycles per cell) could use a per-cell maximum kept by the depth pass (render core change).

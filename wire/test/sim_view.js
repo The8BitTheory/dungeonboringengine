@@ -142,6 +142,28 @@ function maskCheck(fb, gl, gh, vw, vh, st, what) {
   }
 }
 
+/** W5: attribute bytes from the colour state of the lib after a render (colc, mark ranges elo/ehi, marks in the work area),
+ *  decoded with the rule of the transfer (xattr in xfer.s); marks outside the ranges count as errors (st.out). */
+function resolveAttr(d, colc, ext, marks, st) {
+  const C = d.color, vw = d.vw, ah = C.ah;
+  const attr = new Uint8Array(vw * ah);
+  for (let r = 0; r < ah; r++) {
+    const lo = ext[r], hi = ext[25 + r];
+    for (let c = 0; c < vw; c++) {
+      const m = marks[r * vw + c], ci = colc[c];
+      let col = C.ramp[ci];
+      if (m) {
+        if (c < lo || c >= hi) st.out++;
+        if (m === 0x80) col = C.l2;
+        else if (m & 0x80) col = C.ramp[(m & 0x7F) - 1];
+        else if (m - 1 < ci) col = C.ramp[m - 1];
+      }
+      attr[r * vw + c] = col;
+    }
+  }
+  return attr;
+}
+
 function firstDiff(got, exp, vw) {
   for (let i = 0; i < exp.length; i++) {
     if (got[i] !== exp[i]) return `row ${Math.floor(i / vw)} byte ${i % vw}: sim $${got[i].toString(16)} <> ref $${exp[i].toString(16)}`;
@@ -203,6 +225,7 @@ for (const C of CONFIGS) {
   const dwg = W.bakeDwg(cfg);
   const d = W.parseDwg(dwg.content);
   const fbLen = d.vw * d.vh;
+  if (dwg.content.length > 0x2000) throw new Error(`${C.name}: DWG (with the W5 work area) ${dwg.content.length} bytes > $2000`);
   const prg = prgOf(d.mode);
   const lb = labels(prg);
   const setup = new Scene().seg(DMP_AT, C.spr ? dmpi : dmp).seg(DWG_AT, dwg.content)
@@ -219,6 +242,17 @@ for (const C of CONFIGS) {
       itemPhase: ITEMPH, sets, mapW: m.width, mapH: m.height, tile: tilei });
   }
   const refRender = (c) => (scene ? W.render(d, scene(c).tile, c, scene(c)) : W.render(d, tile, c));
+  // W5: after every render dump colc, the mark ranges (elo, ehi: 25 each) and the marks; clear the marks (the transfer does it)
+  const COL = d.color;
+  const workAt = COL ? DWG_AT + COL.work : 0, nWork = COL ? d.vw * COL.ah : 0;
+  const colDump = (sc) => (COL ? sc.dump(lb.colc, d.vw).dump(lb.elo, 50).dump(workAt, nWork).clear(workAt, nWork) : sc);
+  const NCD = COL ? 3 : 0;                            // items per render
+  const ast = { out: 0, bad: 0, ok: 0 };
+  const attrCheck = (items, exp, what) => {
+    const a = resolveAttr(d, items[0].data, items[1].data, items[2].data, ast);
+    const e = firstDiff(a, exp, d.vw);
+    if (e) { if (ast.bad++ < 10) console.log(`FAIL attr ${C.name} ${what}: ${e}`); } else ast.ok++;
+  };
   const checkSetup = (items) => {
     for (let k = 0; k < nSetup; k++) if (items[k].a !== 0) throw new Error(`${C.name}: setup call F=${items[k].f} A=${items[k].a}`);
   };
@@ -234,26 +268,32 @@ for (const C of CONFIGS) {
       const sc = setup.clone();
       for (const c of part) {
         if (scene) sc.seg(0x0C50, objBytes(objsFor(c)));
-        sc.render(5, c, fbLen, d.vh);
+        colDump(sc.render(5, c, fbLen, d.vh));
       }
       const r = await run(prg, sc, fbLen + 2 * d.vh);
       checkSetup(r.items);
-      return part.map((c, n) => [c, r.items[nSetup + n].data]);
+      return part.map((c, n) => [c, r.items[nSetup + n * (1 + NCD)].data, r.items.slice(nSetup + n * (1 + NCD) + 1, nSetup + (n + 1) * (1 + NCD))]);
     });
   }
   let nok = 0, nbad = 0;
   const mst = { miss: 0, set: 0, nz: 0, extra: 0 };
   for (const res of await pool(jobs)) {
-    for (const [c, all] of res) {
+    for (const [c, all, cd] of res) {
       const got = all.subarray(0, fbLen);
       maskCheck(got, all.subarray(fbLen, fbLen + d.vh), all.subarray(fbLen + d.vh), d.vw, d.vh, mst,
         `${C.name} x=${c.x} y=${c.y} v=${c.v} pose=${c.pose}`);
-      const exp = refRender(c).bitmap;
+      const ref = refRender(c);
+      if (COL) attrCheck(cd, ref.attr, `x=${c.x} y=${c.y} v=${c.v} pose=${c.pose}`);
+      const exp = ref.bitmap;
       const e = firstDiff(got, exp, d.vw);
       if (e) { if (nbad++ < 10) console.log(`FAIL ${C.name} x=${c.x} y=${c.y} v=${c.v} pose=${c.pose}: ${e}`); } else nok++;
     }
   }
   console.log(`${C.name}: direct ${nok}/${cases.length} ok`);
+  if (COL) {
+    console.log(`${C.name}: attributes ${ast.ok}/${cases.length} ok, ${ast.out} marks outside the mark ranges`);
+    fails += ast.bad + ast.out;
+  }
   console.log(`${C.name}: row group masks: ${mst.miss} missing bits, ${mst.extra} bits beyond VW; set groups `
     + `${(mst.set / cases.length).toFixed(1)} per frame vs nonzero ${(mst.nz / cases.length).toFixed(1)} `
     + `(${(100 * mst.nz / Math.max(1, mst.set)).toFixed(1)} % tight)`);
@@ -265,10 +305,10 @@ for (const C of CONFIGS) {
     const plan = [];
     for (let v = 0; v < 4; v++) {
       for (let act = 0; act < 7; act++) {
-        sc.call(2, v, 0, [y * m.width + x, 0, 0, 0]).call(4, 0, 1).dump(FB, fbLen).clear(FB, fbLen).dump(lb.rgm_l, 400).clear(lb.rgm_l, 400);
+        colDump(sc.call(2, v, 0, [y * m.width + x, 0, 0, 0]).call(4, 0, 1).dump(FB, fbLen).clear(FB, fbLen).dump(lb.rgm_l, 400).clear(lb.rgm_l, 400));
         sc.call(3, act).dump(lb.px, 2).dump(lb.vdir, 1);
         const nf = W.animFrames(d, act);
-        for (let k = 1; k <= nf; k++) sc.call(4, k, 1).dump(FB, fbLen).clear(FB, fbLen).dump(lb.rgm_l, 400).clear(lb.rgm_l, 400);
+        for (let k = 1; k <= nf; k++) colDump(sc.call(4, k, 1).dump(FB, fbLen).clear(FB, fbLen).dump(lb.rgm_l, 400).clear(lb.rgm_l, 400));
         plan.push({ v, act, nf });
       }
     }
@@ -279,7 +319,9 @@ for (const C of CONFIGS) {
     for (const { v, act, nf } of plan) {
       const chk = (got, gm, pos, what) => {
         maskCheck(got, gm.subarray(0, d.vh), gm.subarray(200, 200 + d.vh), d.vw, d.vh, vst, `VIEW ${what} ${x},${y},${v}`);
-        const e = firstDiff(got, W.render(d, tile, pos).bitmap, d.vw);
+        const ref = W.render(d, tile, pos);
+        if (COL) { attrCheck(r.items.slice(i, i + NCD), ref.attr, `VIEW ${what} ${x},${y},${v}`); i += NCD; }
+        const e = firstDiff(got, ref.bitmap, d.vw);
         if (e) { if (bad++ < 5) console.log(`FAIL ${C.name} VIEW ${what} cell ${x},${y} v=${v} act=${act}: ${e}`); } else ok++;
       };
       const sp = r.items[i++], v0 = r.items[i++], fb0 = r.items[i++], gm0 = r.items[i++];
@@ -292,8 +334,8 @@ for (const C of CONFIGS) {
       const neu = { x: pxy[0], y: pxy[1], v: vd };
       for (let k = 1; k <= nf; k++) {
         const vk = r.items[i++], fbk = r.items[i++], gmk = r.items[i++];
-        if (k > n) { if (vk.a !== 6) { bad++; console.log(`FAIL VIEW ${k} > P3: A = ${vk.a}`); } continue; }
-        if (vk.a !== 0) { bad++; console.log(`FAIL VIEW ${k}: A = ${vk.a}`); continue; }
+        if (k > n) { if (vk.a !== 6) { bad++; console.log(`FAIL VIEW ${k} > P3: A = ${vk.a}`); } i += NCD; continue; }
+        if (vk.a !== 0) { bad++; console.log(`FAIL VIEW ${k}: A = ${vk.a}`); i += NCD; continue; }
         chk(fbk.data, gmk.data, W.animPose(d, act, { x, y, v }, neu, k), `k=${k}`);
       }
     }
@@ -301,8 +343,9 @@ for (const C of CONFIGS) {
   });
   let vok = 0, vbad = 0;
   for (const [o, b] of await pool(vjobs)) { vok += o; vbad += b; }
-  console.log(`${C.name}: VIEW path ${vok}/${vok + vbad} frames ok (${viewCells.length} cells x 4 directions x 7 moves)`);
-  fails += vbad;
+  console.log(`${C.name}: VIEW path ${vok}/${vok + vbad} frames ok (${viewCells.length} cells x 4 directions x 7 moves)`
+    + (COL ? `; attributes: ${ast.ok} ok, ${ast.bad} wrong, ${ast.out} marks outside the ranges (direct + VIEW)` : ''));
+  fails += vbad + (COL ? ast.bad + ast.out : 0);
 
   // 3. cycles
   if (!NOCYC) {

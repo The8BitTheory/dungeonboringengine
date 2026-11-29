@@ -2,7 +2,8 @@
 # Needs VDC-BASIC v3 (BOOT) for the frame around the view and dbe0.2.stub / dbew.lo (bank 0 $1300) / dbew.lib (bank 1 $B000).
 # Runs in FAST (2 MHz) all the time (80 columns only). W3 sprites: lines marked @S: exist only in the build with goblins (build.js default, --nosprites removes them), lines marked @N:
 # only without. Keys: W forward, S back, A/D sideways, Q/E turn, T turn around, X quit. Every move is animated (MOVE P3 frames).
-# Bank 1: DMP $4000, DWG $6000, frame buffer $8000. VRAM: page 0 at 0, page 1 at 16384 (640 x 200 bitmap each).
+# Bank 1: DMP $4000, DWG $6000, frame buffer $8000. VRAM: page 0 at 0, page 1 at 16384 (640 x 200 bitmap each), attributes
+# (W5 depth colours, cell = 8 x 8 native pixels) of page 0 at 32768, of page 1 at 34816 (80 x 25 bytes each).
 1 poke 57,0:poke 58,64:clr:trap 9000
 2 if peek(dec("1c03"))<>dec("30") then print"needs vdc-basic v3 (run boot)":end
 10 print"wireframe demo ...":bank 0:fast:poke 2592,10
@@ -10,15 +11,17 @@
 30 sys 3328:rreg a,x,y:if a<>0 or x<>1 then 9100
 40 bload"demo.dmp",b1,u8:bload"wire.dwg",b1,u8:if ds<>0 then 9100
 @S:41 bload"goblin.sw",b1,u8:if ds<>0 then 9100
-# 640 x 200 bitmap without attributes, 64 KB VRAM, both pages cleared, frame around the view (native x 16-303, y 12-155)
-100 rgo 28,16:vmf 0,0,65535:vmw 65535,0
-110 rga 25,191:rgo 25,128:disp 0:rgw 26,dec("f0")
-120 for pg=0 to 1:vdm 0,pg*16384,80:vdr 14,10,292,148,1:vdr 12,8,296,152,1:next
-# MAPINIT (no working copy), GEOMSET (origin from the DWG), SCREENSET (pages 0 / 16384, page 0 shown)
+# 640 x 200 bitmap with attributes (R25 bits 7, 6), 64 KB VRAM, both pages cleared, attributes white on black (the lib writes
+# those of the view), frame around the view (native x 16-303, y 16-159)
+100 rgo 28,16:vmf 0,0,65535:vmw 65535,0:vmf 32768,15,4096
+110 rgo 25,192:disp 0:attr 32768:rgw 26,dec("f0")
+120 for pg=0 to 1:vdm 0,pg*16384,80:vdr 14,14,292,148,1:vdr 12,12,296,152,1:next
+# MAPINIT (no working copy), GEOMSET (origin from the DWG), SCREENSET (pages 0 / 16384, attributes 32768 / 34816 in P2 / P3,
+# page 0 shown)
 200 f=1:x=0:y=0:p0=16384:p1=0:gosub 9500:if a<>0 then 9100
 205 w=x:pc=peek(3072)+256*peek(3073)
 210 f=12:x=0:y=0:p0=24576:p1=65535:gosub 9500:if a<>0 then 9100
-220 f=15:x=0:y=0:p0=0:p1=16384:gosub 9500:if a<>0 then 9100
+220 poke 3076,0:poke 3077,128:poke 3078,0:poke 3079,136:f=15:x=0:y=0:p0=0:p1=16384:gosub 9500:if a<>0 then 9100
 # SPRITESET (set 0 = goblin at $4800; 255 = not in the lib yet: go on), 3 goblins with fixed routes (data 620-640) and the object
 # list ($0C50: count, $0C51: 6 bytes each: cell, set 0, direction $FF, phase (fc + g) and 3, sub-position centre) as in demo/demo.bas
 @S:221 f=9:x=0:y=0:p0=18432:p1=0:gosub 9500:if a<>0 and a<>255 then 9100

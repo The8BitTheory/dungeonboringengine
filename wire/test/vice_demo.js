@@ -12,7 +12,8 @@
 //   next key into the keyboard buffer ($034A, count $D0). Event driven; the end is the last prompt (quit). Port 6640-6644.
 //   Model: MOVE = tools/js/core/move.js; frames = wire.js render() with animPose (k = 1 ... n, then k = 0); a blocked MOVE
 //   (X <> 0) draws nothing (demo.bas line 2110); both pages as in the transfer (page extents); the frame around the view
-//   (VDR 14,10,292,148 and 12,8,296,152 on both pages) is the outline model `frame()`.
+//   (VDR 14,14,292,148 and 12,12,296,152 on both pages) is the outline model `frame()`; W5: attributes $8000-$8FFF white
+//   (demo.bas line 100), every VIEW writes the attribute cells of the view on its page (render().attr).
 //   --burst N  type-ahead: N keys at once into the Kernal keyboard buffer per prompt; the model runs them in order and drops
 //            the rest of the group after a blocked move (demo.bas empties the buffer then)
 //   --z64k   no monitor: key hook disks (build.js --keys), one Z64K run per checkpoint (keys up to it), the VDC frame at the end
@@ -33,6 +34,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = dirname(dirname(HERE));
 const GETIN = 0xFFE4;
 const PAGES = [0x0000, 0x4000];
+const ATTRS = [0x8000, 0x8800];                         // W5: attribute areas of the pages (demo.bas: SCREENSET P2 / P3)
+const VTOP = 0x9000;                                    // compared VRAM: $0000-$8FFF (bitmaps and attributes)
 const ACTION = { W: 0, S: 1, A: 2, D: 3, Q: 4, E: 5, T: 6 };
 // tour: moves, blocked moves (walls ahead / behind / aside), turns, turn around
 const TOUR = 'WWWWSSADADQWWEETWWWQDQWWAAWDDSEEWWWWTWWSSSDAQWAAEWDTWWWWWWSSSA';
@@ -80,8 +83,8 @@ function frame(vram, base) {
       if (yy === y || yy === y + h - 1 || xx === x || xx === x + w - 1) vram[base + yy * 80 + (xx >> 3)] |= 0x80 >> (xx & 7);
     }
   };
-  rect(14, 10, 292, 148);
-  rect(12, 8, 296, 152);
+  rect(14, 14, 292, 148);
+  rect(12, 12, 296, 152);
 }
 
 let SWSET = null;                                      // parsed goblin set (W3)
@@ -97,13 +100,14 @@ class Model {
     this.tile = W.mapAccess(map);
     this.vram = new Uint8Array(65536);
     for (const b of PAGES) frame(this.vram, b);
+    this.vram.fill(15, 0x8000, 0x9000);                 // demo.bas line 100: VMF 32768,15,4096
     this.ext = [null, null]; this.ok = [false, false]; this.show = 0;
     this.pos = map.start; this.dir = map.direction;
     this.views = 0;
   }
 
-  /** One VIEW call (flip): bitmap through the page model. */
-  view(bm) {
+  /** One VIEW call (flip): bitmap through the page model, W5 attribute cells of the view. */
+  view(bm, attr = null) {
     const d = this.d, hid = 1 - this.show;
     const prev = this.ok[hid] ? this.ext[hid] : null;
     const e = W.encodeVdc(bm, d.vw, d.vh, d.stride, prev, PAGES[hid] + d.origin);
@@ -115,18 +119,20 @@ class Model {
       if (a >= b) continue;
       this.vram.set(bm.subarray(r * d.vw + a, r * d.vw + b), PAGES[hid] + d.origin + r * d.stride + a);
     }
+    if (attr) for (let r = 0; r < d.color.ah; r++) this.vram.set(attr.subarray(r * d.vw, (r + 1) * d.vw), ATTRS[hid] + d.color.aoff + r * d.stride);
     this.ext[hid] = e.ext; this.ok[hid] = true; this.show = hid; this.views++;
     return e.acc;
   }
 
   render(x, y, v, pose) {
     if (this.scene) this.scene.objs = this.objs;
-    return W.render(this.d, this.tile, { x, y, v, pose }, this.scene).bitmap;
+    const r = W.render(this.d, this.tile, { x, y, v, pose }, this.scene);
+    return [r.bitmap, r.attr];
   }
   xy(c) { return { x: c % this.map.width, y: Math.floor(c / this.map.width) }; }
 
   /** demo.bas line 230: first view. */
-  start() { const p = this.xy(this.pos); this.view(this.render(p.x, p.y, this.dir, 0)); }
+  start() { const p = this.xy(this.pos); this.view(...this.render(p.x, p.y, this.dir, 0)); }
 
   /** One key (lines 2020-2140). Returns {moved, frames}. */
   key(k) {
@@ -142,22 +148,22 @@ class Model {
     if (!moved) {
       if (!this.gs) return { moved: false, frames: 0 };   // line 2111: blocked, nothing is drawn
       const q = this.xy(this.pos);
-      this.view(this.render(q.x, q.y, this.dir, 0));
+      this.view(...this.render(q.x, q.y, this.dir, 0));
       return { moved: false, frames: 1 };
     }
     const neu = { ...this.xy(this.pos), v: this.dir };
     const n = W.animFrames(this.d, act);
     for (let k1 = 1; k1 <= n; k1++) {
       const p = W.animPose(this.d, act, old, neu, k1);
-      this.view(this.render(p.x, p.y, p.v, p.pose));
+      this.view(...this.render(p.x, p.y, p.v, p.pose));
     }
-    this.view(this.render(neu.x, neu.y, neu.v, 0));
+    this.view(...this.render(neu.x, neu.y, neu.v, 0));
     return { moved: true, frames: n + 1 };
   }
 }
 
 function setup() {
-  const r = db.build({ nostyles: !STYLES, sprites: SPRITES, libs: !flag('no-build'), trapexit: true, blitz: BLITZ });
+  const r = db.build({ nostyles: !STYLES, nocolor: flag('nocolor'), sprites: SPRITES, libs: !flag('no-build'), trapexit: true, blitz: BLITZ });
   return r;
 }
 
@@ -207,7 +213,7 @@ async function runVice(disk, boot, port, outdir) {
       const show = (await m.mem(lbl.pg_show, 1))[0];
       await m.cmd('bank vdc');
       if (existsSync(vramf)) rmSync(vramf);
-      await m.cmd(`bsave "${vramf}" 0 0000 7fff`);
+      await m.cmd(`bsave "${vramf}" 0 0000 ${(VTOP - 1).toString(16)}`);
       await m.cmd('bank ram00');
       res.prompts.push({ i, cyc, show, vram: new Uint8Array(readFileSync(vramf)) });
       i++;
@@ -244,7 +250,7 @@ function compare(r, d, map) {
     const msg = [];
     if (p.show !== model.show) msg.push(`pg_show ${p.show} <> ${model.show}`);
     let n = 0, first = -1;
-    for (let a = 0; a < 0x8000; a++) if (p.vram[a] !== model.vram[a]) { n++; if (first < 0) first = a; }
+    for (let a = 0; a < VTOP; a++) if (p.vram[a] !== model.vram[a]) { n++; if (first < 0) first = a; }
     if (n) msg.push(`VRAM ${n} bytes wrong, first $${hex(first)}: ${hex(p.vram[first], 2)} <> model ${hex(model.vram[first], 2)}`);
     bad += msg.length ? 1 : 0;
     rows.push({ i: p.i, key: p.i >= 0 ? GROUPS[p.i] : '-', pos: model.pos, dir: model.dir, frames, ms: p.cyc / 1000, msg });
@@ -279,7 +285,7 @@ function rawToPng(raw, png) {
 }
 
 function z64kShot(keys, png, outdir, name) {
-  const r = db.build({ nostyles: !STYLES, sprites: SPRITES, keys, out: outdir, libs: false });
+  const r = db.build({ nostyles: !STYLES, nocolor: flag('nocolor'), sprites: SPRITES, keys, out: outdir, libs: false });
   const raw = png.replace(/\.png$/, '.raw');
   if (existsSync(raw)) rmSync(raw);
   const py = join(HERE, 'z64k_shot.py');
@@ -294,7 +300,7 @@ async function main() {
   if (SPRITES && !opt('keys')) KEYS = spriteTour(build.map);
   const d = W.parseDwg(build.dwg.content);
   for (let a = 0; a < KEYS.length; a += BURST) GROUPS.push(KEYS.slice(a, a + BURST));
-  console.log(`demo disk ${build.disk}: DWG ${build.dwg.info.total} bytes, ${build.cfg.widthPx} x ${build.cfg.height}${STYLES ? ' (with styles)' : ' (no styles)'}${SPRITES ? ', goblins' : ', no sprites'}, ${KEYS.length} keys`);
+  console.log(`demo disk ${build.disk}: DWG ${build.dwg.info.total} bytes, ${build.cfg.widthPx} x ${build.cfg.height}${STYLES ? ' (with styles)' : ' (no styles)'}${build.cfg.color ? ', colours' : ''}${SPRITES ? ', goblins' : ', no sprites'}, ${KEYS.length} keys`);
   if (flag('z64k')) {
     const shots = opt('shots', join(ROOT, 'build', 'demo', 'wire', 'shots'));
     mkdirSync(shots, { recursive: true });

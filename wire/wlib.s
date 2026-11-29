@@ -12,7 +12,6 @@ WIRE     = 1            ; map.s: without the DBE-only helpers
 WBW_VERSION = 1
 FB       = $8000        ; frame buffer (VW * VH bytes, rows contiguous)
 FB_MAX   = 8000         ; 8000 bytes ($8000-$9F3F, 160 x 200 logical double); $9F40-$AFFF is code (segment XFERX)
-MAXNC    = 640
 MAXVH    = 200
 CR_LIBIO_W = $7E        ; bank 1 RAM with I/O (transfer)
 ; display mode is a build-time choice (spec 7/8): default double (dbew.lib), -DHIRES hires (dbew-h.lib); mode-dependent
@@ -23,6 +22,27 @@ LIBMODE  = 0
 LIBMODE  = 1
 .endif
 E_MODE   = 7            ; GEOMSET: DWG mode does not match the lib build
+.if LIBMODE
+MAXNC    = 320          ; double: NC = width_px / 2 <= 320
+.else
+MAXNC    = 640
+.endif
+; W5 depth colours (spec "Depth colours (W5)"): colour RAM clram (double: the rest of the page behind wl in WTAB, hires:
+; wl + 384 ... 639, unused because colour needs NC <= 256); per frame: colc (ramp index per cell column), elo/ehi (cell
+; range of the marks per cell row), exrl/exrh (row pointers into the work area of the DWG)
+CTAB     = 20           ; colour table of the DWG (copied to clt by GEOMSET)
+MAXAH    = 25           ; attribute cell rows (VH <= 200)
+.ifdef HIRES
+clram    = wl+384
+lb8      = $FC00        ; transfer: first byte of the lowest / last byte of the highest set group (INIT, lbinit)
+hb8      = $FD00
+chi      = $FE00        ; W5: ramp index by W high byte (GEOMSET)
+.endif
+colc     = clram        ; 64
+elo      = clram+64     ; MAXAH each
+ehi      = elo+MAXAH
+exrl     = ehi+MAXAH
+exrh     = exrl+MAXAH
 
 ; zero page block ZPB ($63-$72): saved by the stub for F = 4 (VIEW) and 12 (GEOMSET) only
 zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their headers)
@@ -55,11 +75,31 @@ LOW_SIZE = $0900
 low_start:
         .byte   WBW_VERSION
 
+; INIT: lb8[m] = 8 * lowest set bit of m, hb8[m] = 8 * highest set bit + 7 (RAM tables of the transfer)
+lbinit: ldx     #0
+lbi_m:  stx     t0
+        lda     #0
+:       lsr     t0
+        bcs     :+
+        adc     #8              ; C = 0
+        bne     :-
+:       sta     lb8,x
+        stx     t0
+        lda     #$FF
+:       clc
+        adc     #8
+        lsr     t0
+        bne     :-
+        sta     hb8,x
+        inx
+        bne     lbi_m
+        rts
+
         .export dbe_entry := entry
         .export bss_start, bss_end, code_end, argx, argy, map_ok, pos, vdir, px, py, map_w, map_h
         .export dwg, d_mode, d_vw, d_vh, d_nc, d_stride, d_origin, d_turn, d_steps, d_npose, d_yt, d_yb, d_pdir
         .export rb_x, rb_y, rb_v, rb_pose, wl, wh, idb, rowl, rowh, geom_ok, scr_ok
-        .export pg0, pg1, pg_show, ext_ok, ext_lo, ext_hi
+        .export pg0, pg1, pg_show, ext_ok, ext_lo, ext_hi, ap0, ap1, clt, cl_on, clwk, colc, elo, ehi
         .export wv_render, wx_xfer, f_view, an_act, an_n
 
         .segment "WBSS"
@@ -140,6 +180,7 @@ f_init: lda     #<bss_start
         sta     P1
         lda     #>bss_end
         sta     P1+1
+        jsr     lbinit          ; transfer tables lb8 / hb8 (RAM)
         lda     #E_OK
         ldx     #WBW_VERSION
         ldy     #0
@@ -252,8 +293,6 @@ w_geomset:
         jne     e_format
         ldx     #0              ; YT, YB, pose directory: absolute addresses
         ldy     #16
-        lda     #6
-        sta     t3
 @a:     clc
         lda     (ZP0),y
         adc     ZP0
@@ -265,7 +304,7 @@ w_geomset:
         iny
         inx
         inx
-        cpx     t3
+        cpx     #6
         bne     @a
         lda     P1+1            ; origin from P1 unless $FFFF
         and     P1
@@ -361,6 +400,7 @@ w_geomset:
         dex
         cpx     #$FF
         bne     :-
+        jsr     clgeo           ; W5: colour table, chi, blit sites (ZP0 = DWG)
         jsr     qsinit          ; W2 quarter-square tables ($F500-$F8FF)
         lda     #1
         sta     geom_ok
@@ -427,14 +467,11 @@ w_spriteset:
         .segment LIBSEG
 ; ---------------------------------------------------------------- 15 SCREENSET
 w_screenset:
-        lda     P0
-        sta     pg0
-        lda     P0+1
-        sta     pg0+1
-        lda     P1
-        sta     pg1
-        lda     P1+1
-        sta     pg1+1
+        ldx     #7              ; P0, P1 pages, P2, P3 attribute areas (W5) -> pg0, pg1, ap0, ap1
+:       lda     P0,x
+        sta     pg0,x
+        dex
+        bpl     :-
         lda     argx
         and     #1
         sta     pg_show
@@ -547,13 +584,24 @@ code_end:
 ; ---------------------------------------------------------------- tables without I/O ($D000-$DFFF)
         .segment "WTAB"
 wl:     .res MAXNC              ; W buffer low / high
+.if LIBMODE
+clram:  .res 256-(MAXNC .mod 256) ; double: W5 colour RAM (wl stays page-aligned, idb too)
+idb:    .res MAXNC              ; plane id per column (0 = none)
+wh:     .res MAXNC
+.else
 wh:     .res MAXNC
 idb:    .res MAXNC              ; plane id per column (0 = none)
+.endif
 rowl:   .res MAXVH              ; frame buffer row addresses
 rowh:   .res MAXVH
 tpl:    .res 256                ; tile tables (MAPINIT, mtiles)
 tph:    .res 256
 tsm:    .res 256
+.if LIBMODE
+lb8:    .res 256                ; transfer: first byte of the lowest / last byte of the highest set group (INIT, lbinit)
+hb8:    .res 256
+chi:    .res 256                ; W5: ramp index by W high byte (GEOMSET)
+.endif
 
 ; ---------------------------------------------------------------- variables ($E000-$E7FF, INIT clears them)
         .segment "WBSS"
@@ -605,6 +653,8 @@ d_pdir: .res 2
 scr_ok: .res 1
 pg0:    .res 2
 pg1:    .res 2
+ap0:    .res 2                  ; W5: attribute area of page 0 / 1 (R20/R21; SCREENSET P2/P3; order pg0 ... ap1 as P0 ... P3)
+ap1:    .res 2
 pg_show:.res 1                  ; page shown now (0/1); VIEW draws into the other one
 ext_ok: .res 1                  ; bit 0: extents of page 0 valid, bit 1: page 1
 ext_lo: .res 2*MAXVH            ; per page and row: nonzero range [lo, hi) (page 0: 0 ... 199, page 1: 200 ... 399)
@@ -620,5 +670,10 @@ rb_x:   .res 1
 rb_y:   .res 1
 rb_v:   .res 1
 rb_pose:.res 1
+; W5 colours (GEOMSET): clt = colour table of the DWG (0 n, 1 layer-2 colour ($FF none), 2-3 attribute offset, 4 AH,
+; 5-11 thresholds (W high bytes), 12-19 ramp), clwk = work area (behind the table), cl_on bit 7 = colour on
+cl_on:  .res 1
+clwk:   .res 2
+clt:    .res CTAB
         .include "wbss.s"       ; variables of render.s and xfer.s
 bss_end:

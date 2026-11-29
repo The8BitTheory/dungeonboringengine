@@ -40,6 +40,45 @@ n:      jmp     erun_s
 g:
 .endmacro
 
+; W5: columns per attribute cell (one byte); CMAXH: X = first column of a cell -> A = largest W high byte of its 4 columns,
+; X = first column of the next cell, Y kept; CELLX: A = cell column -> A = its first column
+PPC     = 4
+.macro  CMAXH
+        .local  m1, m2, m3
+        lda     wh,x
+        cmp     wh+1,x
+        bcs     m1
+        lda     wh+1,x
+m1:     cmp     wh+2,x
+        bcs     m2
+        lda     wh+2,x
+m2:     cmp     wh+3,x
+        bcs     m3
+        lda     wh+3,x
+m3:     inx
+        inx
+        inx
+        inx
+.endmacro
+; CLSITES: X = opcode of the W5 call sites (jsr / bit abs), A = offset of the mark store branches (0 / CLSKIP)
+CLSKIP  = 5
+.macro  CLSITES
+        stx     dsj1
+        stx     dsj2
+        sta     dss1+1
+        sta     dss2+1
+        sta     dss3+1
+.endmacro
+; CELLDIV: A:C (9 bit) -> A = A:C / PPC
+.macro  CELLDIV
+        ror
+        lsr
+.endmacro
+.macro  CELLX
+        asl
+        asl
+.endmacro
+
 ; PX8 (W4, x < 256): X = column -> X = byte x >> 2, zt = mask of its pair
 .macro  PX8
         txa

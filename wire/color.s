@@ -1,0 +1,207 @@
+; dbew W5 depth colours (docs/specs/W1-wireframe.md "Depth colours (W5)"; normative: colorize(), colorIndex() and the marks
+; of blit() in tools/js/core/wire.js). Render side; the attribute transfer is xfer.s (xattr). Included by render.s.
+;
+; GEOMSET (clgeo, clexr): colour table -> clt, chi table, row pointers exrl/exrh of the work area (DWG, VW * AH bytes, zero
+; between frames), blit sites on / off. Per frame (cl_on bit 7): rcol0 (after rspr) resets the mark ranges elo/ehi and
+; computes the ramp index colc[c] of every cell column (chi[largest W high byte of its columns]). The blits store spc = ramp index + 1 of the sprite into the cells of the bytes they write (mode
+; file, patched sites); later sprites are nearer (painter order, ascending W), so the last value is the smallest index.
+; rcol2 (after rdraw): W4 cells completely inside an opening get bit 7. The transfer reads the marks inside [elo, ehi)
+; of each row, writes the exceptions and clears the marks.
+        .segment XFERXSEG
+
+ch      = W3V+84        ; rcol2: largest OYT / smallest OYB of the cell
+cl      = W3V+85
+cx0     = W3V+87        ; temporaries
+cc      = W3V+88        ; cell column
+spc     = W3V+89        ; blit: ramp index + 1 of the sprite (stored by the blit sites)
+cl_n    = clt+0
+cl_l2   = clt+1
+cl_ah   = clt+4
+cl_thr  = clt+5         ; (clgeo reads them as clt+4 + i)
+cl_ramp = clt+12
+
+        .segment LIBSEG
+; ---------------------------------------------------------------- W5: colour table at DWG header 36/37 (0 = none), ZP0 = DWG
+clgeo:  lda     #0
+        sta     cl_on
+        ldy     #36
+        lda     (ZP0),y
+        sta     ZP1
+        iny
+        lda     (ZP0),y
+        tax
+        ora     ZP1
+        beq     clg_p
+        clc
+        lda     ZP1
+        adc     ZP0
+        sta     ZP1
+        txa
+        adc     ZP0+1
+        sta     ZP1+1
+        ldy     #CTAB-1
+:       lda     (ZP1),y
+        sta     clt,y
+        dey
+        bpl     :-
+        clc                     ; work area right behind the table
+        lda     ZP1
+        adc     #CTAB
+        sta     clwk
+        lda     ZP1+1
+        adc     #0
+        sta     clwk+1
+        ldx     #0              ; chi[h] = number of thresholds t_i (i < n) with h < t_i
+clg_h:  ldy     #0
+:       iny
+        cpy     cl_n
+        bcs     :+
+        txa
+        cmp     cl_thr-1,y
+        bcc     :-
+:       dey
+        tya
+        sta     chi,x
+        inx
+        bne     clg_h
+        jsr     clexr           ; row pointers of the work area
+        dec     cl_on           ; $FF: colour on
+        ldx     #$20            ; blit sites of the mode file on: jsr, branch offset 0
+        lda     #0
+        beq     clg_w
+clg_p:  ldx     #$2C            ; off: bit abs, branch over the mark store
+        lda     #CLSKIP
+clg_w:  CLSITES
+        rts
+
+; ---------------------------------------------------------------- per frame, before rdraw
+        .segment XFERSEG        ; (code space)
+rcol0:  bit     cl_on
+        bpl     rc0_r
+        ldx     cl_ah           ; mark ranges empty
+rc0_l:  lda     #$FF
+        sta     elo-1,x
+        lda     #0
+        sta     ehi-1,x
+        dex
+        bne     rc0_l
+        ldy     #0              ; colc[c] = chi[largest W high byte of the columns PPC c ... PPC c + PPC - 1]
+rc0_c:  CMAXH                   ; A = largest high byte, X = first column of the next cell (mode file)
+        stx     cx0
+        tax
+        lda     chi,x
+        ldx     cx0
+        sta     colc,y
+        iny
+        cpy     d_vw
+        bne     rc0_c
+rc0_r:  rts
+
+; X = cell row: mark range of the row includes the cells b_bf ... b_bl; keeps X, Y
+        .segment LOWSEG         ; (code space; bank 0, common RAM)
+xext:   lda     b_bf
+        cmp     elo,x
+        bcs     :+
+        sta     elo,x
+:       lda     b_bl
+        cmp     ehi,x
+        bcc     :+
+        adc     #0              ; C = 1: b_bl + 1
+        sta     ehi,x
+:       rts
+
+        .segment XFERXSEG
+; GEOMSET: row pointers exrl/exrh of the work area (clwk + r * VW, r < AH)
+clexr:  ldx     #0
+        lda     clwk
+        ldy     clwk+1
+cle_l:  sta     exrl,x
+        pha
+        tya
+        sta     exrh,x
+        pla
+        clc
+        adc     d_vw
+        bcc     :+
+        iny
+:       inx
+        cpx     cl_ah
+        bne     cle_l
+        rts
+
+; ---------------------------------------------------------------- per frame, after rdraw: W4 cells inside an opening (bit 7)
+; cell c (only the cells inside [cmin, cmax]: c = ceil(cmin / PPC) ... floor((cmax + 1) / PPC) - 1): all its columns are
+; clip columns (OCEL <> 0); rows r with max OYT <= 8 r and min(8 r + 8, VH) <= min OYB
+rc2_q:  rts
+rcol2:  bit     cl_on
+        bpl     rc2_q
+        lda     w4f
+        beq     rc2_q
+        lda     cl_l2
+        bmi     rc2_q           ; no layer-2 colour ($FF)
+        lda     cmax            ; cx0 = end cell (cmax + 1) / PPC
+        sec
+        adc     #0
+        CELLDIV
+        sta     cx0
+        lda     cmin            ; Y = first cell
+        clc
+        adc     #PPC-1
+        CELLDIV
+        tay
+rc2_c:  cpy     cx0
+        bcs     rc2_q
+        sty     cc
+        tya
+        CELLX                   ; A = PPC c (mode file)
+        tax
+        lda     #0              ; ch = largest OYT, cl = smallest OYB
+        sta     ch
+        lda     #$FF
+        sta     cl
+rc2_x:  lda     OCEL,x
+        beq     rc2_n
+        lda     OYT,x
+        cmp     ch
+        bcc     :+
+        sta     ch
+:       lda     OYB,x
+        cmp     cl
+        bcs     :+
+        sta     cl
+:       inx
+        txa
+        and     #PPC-1
+        bne     rc2_x
+        lda     cl              ; r1 = AH if min OYB = VH, else min OYB >> 3
+        cmp     d_vh
+        lda     cl_ah
+        bcs     :+
+        lda     cl
+        lsr
+        lsr
+        lsr
+:       sta     cl
+        lda     ch              ; r0 = (max OYT + 7) >> 3
+        clc
+        adc     #7
+        lsr
+        lsr
+        lsr
+        tax
+        sty     b_bf
+        sty     b_bl
+rc2_r0: cpx     cl
+        bcs     rc2_n
+        lda     exrl,x
+        sta     ZP0
+        lda     exrh,x
+        sta     ZP0+1
+        lda     (ZP0),y
+        ora     #$80
+        sta     (ZP0),y
+        jsr     xext
+        inx
+        bne     rc2_r0
+rc2_n:  iny
+        jmp     rc2_c

@@ -190,7 +190,9 @@ wv_render:
         jsr     redges
         jsr     redges2         ; W4: edge pass of layer 2 (clip columns)
         jsr     rspr            ; W3: sprite list (objects, items)
-        jmp     rdraw
+        jsr     rcol0           ; W5: colour of the cell columns, mark ranges
+        jsr     rdraw
+        jmp     rcol2           ; W5: cells inside an opening
 .endif
 
 ; ---------------------------------------------------------------- 5.1 clear W buffer and id buffer
@@ -5073,4 +5075,5 @@ qset:   sta     qb
 .else
         .include "mode_d.s"
 .endif
+        .include "color.s"      ; W5: depth colours
         .segment LIBSEG

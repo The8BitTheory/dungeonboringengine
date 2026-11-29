@@ -58,6 +58,7 @@ b_nl    = W3V+78        ; lines left
 b_bf    = W3V+79        ; first / last visible byte (group bits)
 b_bl    = W3V+80
 b_w4    = W3V+83        ; W4: some byte has columns behind an opening (VM2)
+ex_p    = ZPB+12        ; W5: work area row (cell row of b_r) + B0 (line loop only; bz_t / bz_b belong to the VM loop)
 
 ; shift tables (SPRITESET with a set): R[b] = b >> 2, 4, 6 at BLR, L[b] = b << 6, 4, 2 at BLL
 blsinit:
@@ -276,6 +277,7 @@ blit_sk:
 :       dex
         bne     blit_sk
 blit_sel:
+dsj1:   jsr     dspc            ; W5 (patched jsr / bit): spc, mark ranges, ex_p
         lda     #<SPRVM         ; W4: inner loops read LVM (line masks) if the sprite is partly behind an opening
         ldx     #>SPRVM
         ldy     b_w4
@@ -343,6 +345,7 @@ blit_nx:
         adc     #0
         sta     bz_m+1
         inc     b_r
+dsj2:   jsr     exln            ; W5 (patched jsr / bit): ex_p of a new cell row
         dec     b_nl
         bne     blit_ln
         rts
@@ -355,6 +358,10 @@ blvm1 = *
         and     SPRVM,y
         beq     blit0_n
         sta     bz_mm
+dss1:   bne     :+              ; W5 (patched offset 0 / 5): mark the cell
+        lda     spc
+        sta     (ex_p),y
+:
         lda     (bz_d),y
         eor     (bz_f),y
         and     bz_mm
@@ -380,6 +387,10 @@ blvm2 = *
         and     SPRVM,y
         beq     blits_h
         sta     bz_mm
+dss2:   bne     :+              ; W5 (patched)
+        lda     spc
+        sta     (ex_p),y
+:
 bll1 = *
         lda     BLL,x
         sta     bz_lm
@@ -415,21 +426,69 @@ blits_t:
         lda     bz_lm           ; byte k = w: only the L parts
 blvm3 = *
         and     SPRVM,y
-        beq     :+
+        beq     :++
         sta     bz_mm
-        lda     bz_ld
+dss3:   bne     :+              ; W5 (patched)
+        lda     spc
+        sta     (ex_p),y
+:       lda     bz_ld
         eor     (bz_f),y
         and     bz_mm
         eor     (bz_f),y
         sta     (bz_f),y
 :       jmp     blit_nx
 
+; W5: per sprite (after the vertical clip): spc, mark ranges of its cell rows (bytes b_bf ... b_bl), ex_p of row b_r
+dspc:   ldx     bz_W+1          ; spc = chi[W high byte] + 1
+        lda     chi,x
+        clc
+        adc     #1
+        sta     spc
+        lda     b_r
+        clc
+        adc     b_nl
+        sbc     #0              ; C = 0: last row
+        lsr
+        lsr
+        lsr
+        sta     cx0
+        lda     b_r
+        lsr
+        lsr
+        lsr
+        tax
+:       jsr     xext
+        inx
+        cpx     cx0
+        bcc     :-
+        beq     :-
+exrow:  lda     b_r             ; ex_p = work area row (b_r >> 3) + B0
+        lsr
+        lsr
+        lsr
+        tax
+        clc
+        lda     exrl,x
+        adc     b_B0
+        sta     ex_p
+        lda     exrh,x
+        adc     b_B0+1
+        sta     ex_p+1
+        rts
+        .segment XFERSEG        ; (code space)
+exln:   lda     b_r             ; per line: ex_p again at a new cell row
+        and     #7
+        bne     :+
+        jmp     exrow
+:       rts
+        .segment XFERXSEG
+
 ; A = byte b (< VW <= 128) of the row -> A = VM bits of its 4 columns (W >= wbuf[x]), Z by A; keeps Y
 .macro  CVIS    o, t
         lda     bz_W
         cmp     t,x
         lda     bz_W+1
-        sbc     t+MAXNC,x       ; wh = wl + MAXNC
+        sbc     t+(wh-wl),x     ; wh = wl + (wh - wl)
         rol     bz_t
 .endmacro
 colvis: asl

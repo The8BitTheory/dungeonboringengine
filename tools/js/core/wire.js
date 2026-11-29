@@ -6,7 +6,9 @@
 //   parseDwg(bytes)          DWG content (without load address) -> object used by render()
 //   render(dwg, map, pos)    integer model of WVIEW: z pass, edge pass -> {bitmap, wbuf, idb, stats}
 //   encodeVdc(bitmap, ...)   transfer model (literal bytes + fill runs per row) -> {acc, rows, ...}
+//   W5 depth colours: [color] in view.toml -> colour table in the DWG; render() then also returns the attribute bytes
 //
+
 // Coordinates: camera frame of the pose's base direction v: x right, z forward, unit = cell. Cell (i, j) of the
 // frame spans x in [i-0.5, i+0.5], z in [j-0.5, j+0.5]; the camera cell is (0, 0). Corner (a, b) lies at
 // (a-0.5, b-0.5). Map cell of (i, j) = base cell + i * right(v) + j * forward(v).
@@ -62,9 +64,24 @@ export function parseWire(text) {
     load: out.load === undefined ? 0x6000 : out.load,
     styles: d.styles === undefined ? null : parseStyles(d.styles),
     openings: d.styles === undefined ? null : parseOpenings(d.styles),
+    color: d.color === undefined ? null : parseColor(d.color),
   };
   if (cfg.vw > cfg.stride) throw new WireError(`width ${cfg.vw} bytes > stride ${cfg.stride}`);
   return cfg;
+}
+
+/**
+ * W5: [color] ramp = [c0, c1, ...] (1 ... 8 RGBI colours 0 ... 15, nearest first), layer2 = c (optional, W4 cells inside an
+ * opening) -> {ramp, layer2 (null = none)}.
+ */
+export function parseColor(c) {
+  const ramp = c.ramp;
+  if (!Array.isArray(ramp) || ramp.length < 1 || ramp.length > 8 || !ramp.every((x) => Number.isInteger(x) && x >= 0 && x <= 15)) {
+    throw new WireError('[color] ramp: 1 ... 8 colours 0 ... 15');
+  }
+  const l2 = c.layer2 === undefined ? null : c.layer2;
+  if (l2 !== null && !(Number.isInteger(l2) && l2 >= 0 && l2 <= 15)) throw new WireError('[color] layer2: colour 0 ... 15');
+  return { ramp: ramp.slice(), layer2: l2 };
 }
 
 /**
@@ -160,6 +177,10 @@ function cellRelevant(cfg, pose, i, j) {
 
 /** DWG v1 (docs/specs/W1-wireframe.md 4). Returns {bytes (with 2-byte load address), content, info}. */
 export function bakeDwg(cfg) {
+  if (cfg.color) {                                    // W5 limits (colour RAM of the lib, attribute cells)
+    if (cfg.nc > 256) throw new WireError(`[color] needs NC <= 256 (NC = ${cfg.nc})`);
+    if (Math.floor(cfg.origin / cfg.stride) % 8) throw new WireError(`[color]: origin ${cfg.origin} must start on a cell row (line multiple of 8)`);
+  }
   const cam = camera(cfg);
   const { yt, yb } = edgeTables(cfg, cam);
   const poses = poseList(cfg);
@@ -256,13 +277,20 @@ export function bakeDwg(cfg) {
     oSty = total;
     total += sty.length;
   }
+  let col = null, oCol = 0;
+  if (cfg.color) {                                    // W5: colour table + work area (VW * AH bytes, zero)
+    col = colorTable(cfg, cam.k);
+    oCol = total;
+    total += col.length;
+  }
   const c = new Uint8Array(total);
   c.set([0x44, 0x57, 1, cfg.mode, cfg.vw, cfg.height, ...le16(cfg.nc), ...le16(cfg.stride), ...le16(cfg.origin),
     cfg.turn, cfg.steps, npose, 0, ...le16(oYT), ...le16(oYB), ...le16(oDir), ...le16(total), ...le16(cam.k),
     ...le16(oSty), ...le16(hz256 & 0xFFFF),
     ...le16(Math.round(cam.fx * 64)), ...le16(Math.round(cam.fy * cfg.wallHeight / cam.k * 1048576 * cfg.eye)),
-    Math.round(cfg.near * 256), 0, 0, 0]);
+    Math.round(cfg.near * 256), 0, ...le16(oCol)]);
   if (sty) c.set(sty, oSty);
+  if (col) c.set(col, oCol);
   c.set(yt, oYT);
   c.set(yb, oYB);
   let o = oPose0;
@@ -275,6 +303,71 @@ export function bakeDwg(cfg) {
 }
 
 const le16 = (v) => [v & 255, (v >> 8) & 255];
+
+// ------------------------------------------------------------------ W5: depth colours (VDC attributes)
+export const CTAB = 20;                                // colour table: header bytes before the work area
+
+/** Attribute cell rows of the viewport (cell = 1 byte x 8 lines). */
+export const cellRows = (vh) => (vh + 7) >> 3;
+
+/** Attribute offset of the viewport origin: (origin div (8 stride)) * stride + origin mod stride (origin on a cell row). */
+export const attrOffset = (origin, stride) => Math.floor(origin / (8 * stride)) * stride + (origin % stride);
+
+/** W5 thresholds t_i (i = 1 ... n - 1) on the W high byte: t_i = round(2 K / ((2 i + 1) 256)), i.e. W < 256 t_i  <=>
+ *  K / W > ~ i + 0.5 (the boundary of floor(K / W - 0.5) rounded to a multiple of 256 in W). */
+export const colorThresholds = (k, n) => Array.from({ length: n - 1 }, (_, j) => Math.min(255, Math.round((2 * k) / ((2 * (j + 1) + 1) * 256))));
+
+/**
+ * W5 colour table (docs/specs/W1-wireframe.md "Depth colours (W5)"), followed by the work area of VW * AH zero bytes:
+ * 0 n (ramp length 1 ... 8), 1 layer-2 colour ($FF = none), 2-3 attribute offset of the origin, 4 AH (cell rows),
+ * 5-11 thresholds t_1 ... t_7 (W high bytes), 12-19 ramp (8 bytes).
+ */
+function colorTable(cfg, k) {
+  const C = cfg.color, n = C.ramp.length;
+  const t = new Uint8Array(CTAB + cfg.vw * cellRows(cfg.height));
+  t.set([n, C.layer2 === null ? 0xFF : C.layer2, ...le16(attrOffset(cfg.origin, cfg.stride)), cellRows(cfg.height)]);
+  colorThresholds(k, n).forEach((v, j) => { t[5 + j] = v; });
+  C.ramp.forEach((v, i) => { t[12 + i] = v; });
+  return t;
+}
+
+/** Ramp index of W: number of thresholds t_i with (W >> 8) < t_i (W = 0: n - 1 unless a t_i is 0). */
+export function colorIndex(C, w) {
+  let i = 0;
+  while (i < C.n - 1 && (w >> 8) < C.thr[i]) i++;
+  return i;
+}
+
+/**
+ * Attribute bytes of a frame (VW x AH, row by row; low nibble = colour of the 1 bits, high nibble 0 = black).
+ * Per cell (r, c): base = ramp index of the largest W of its columns (no surface: n - 1); W4 cells whose pixels all lie
+ * inside an opening (L.in for all columns and rows of the cell) have base = n (colour layer2); sprite cells (marks: ramp
+ * index of the nearest sprite that wrote a pixel of the cell, 255 = none): index = min(base, mark). Colour = ramp[index],
+ * index n = layer2.
+ */
+function colorize(d, wbuf, L, marks) {
+  const C = d.color, vw = d.vw, vh = d.vh, ah = cellRows(vh), ppc = d.mode === MODE_HIRES ? 8 : 4;
+  const attr = new Uint8Array(vw * ah);
+  for (let c = 0; c < vw; c++) {
+    let w = 0;
+    for (let x = ppc * c; x < ppc * c + ppc; x++) w = Math.max(w, wbuf[x]);
+    const ci = colorIndex(C, w);
+    for (let r = 0; r < ah; r++) {
+      let base = ci;
+      if (L && C.l2 !== null) {
+        let inside = true;
+        for (let x = ppc * c; x < ppc * c + ppc && inside; x++) {
+          for (let y = 8 * r; y < Math.min(8 * r + 8, vh); y++) if (!L.in(x, y)) { inside = false; break; }
+        }
+        if (inside) base = C.n;
+      }
+      const idx = Math.min(base, marks ? marks[r * vw + c] : 255);
+      attr[r * vw + c] = idx === C.n ? C.l2 : C.ramp[idx];
+    }
+  }
+  return attr;
+}
+
 const s8 = (b) => (b > 127 ? b - 256 : b);
 const s16 = (lo, hi) => { const v = lo | (hi << 8); return v > 32767 ? v - 65536 : v; };
 
@@ -319,6 +412,12 @@ export function parseDwg(c) {
       }
       d.styles.pat.push(lines);
     }
+  }
+  d.color = null;
+  if (u16(36)) {                                      // W5: colour table, work area behind it
+    const o = u16(36), n = c[o];
+    d.color = { n, l2: c[o + 1] === 0xFF ? null : c[o + 1], aoff: u16(o + 2), ah: c[o + 4], thr: [...c.subarray(o + 5, o + 4 + n)],
+      ramp: [...c.subarray(o + 12, o + 12 + n)], work: o + CTAB };
   }
   d.yb = c.subarray(u16(18), u16(18) + 512);
   d.poses = [];
@@ -422,6 +521,7 @@ export function render(d, tile, pos, scene = null) {
   edges(d, wbuf, idb, bm, st);
   if (L) edges(d, L.w2, L.id2, bm, st, L);
   const spr = scene ? sprites(d, p, pos, scene) : [];
+  const marks = d.color && spr.length ? new Uint8Array(vw * d.color.ah).fill(255) : null;   // W5: sprite cells
   if (!spr.length) {
     for (const f of deco) decorate(d, f, wbuf, idb, bm, st, L);
   } else {                                            // W3: back to front, faces before sprites on equal keys
@@ -430,10 +530,11 @@ export function render(d, tile, pos, scene = null) {
     items.sort((a, b) => a.key - b.key || a.kind - b.kind || a.n - b.n);
     for (const it of items) {
       if (it.kind === 0) decorate(d, it.f, wbuf, idb, bm, st, L);
-      else blit(d, it.o, wbuf, bm, st, L);
+      else blit(d, it.o, wbuf, bm, st, L, marks);
     }
   }
-  return { bitmap: bm, wbuf, idb, stats: st, layer2: L };
+  const attr = d.color ? colorize(d, wbuf, L, marks) : null;
+  return { bitmap: bm, wbuf, idb, stats: st, layer2: L, attr };
 }
 
 /** Row of the screen-space line (xa, ya) - (xb, yb) at column x (DDA formula of line(), x-major form for any slope). */
@@ -727,10 +828,12 @@ function sprites(d, p, pos, scene) {
   return out;
 }
 
-/** Draw one sprite: per image pixel with mask bit 1, inside the viewport, column with o.w >= wbuf[x]: set to data. */
-function blit(d, o, wbuf, bm, st, L = null) {
+/** Draw one sprite: per image pixel with mask bit 1, inside the viewport, column with o.w >= wbuf[x]: set to data.
+ *  W5 (marks given): every written pixel marks its attribute cell with the sprite's ramp index (the smaller one wins). */
+function blit(d, o, wbuf, bm, st, L = null, marks = null) {
   const im = o.img;
   const ppb = d.mode === MODE_HIRES ? 8 : 4;
+  const si = marks ? colorIndex(d.color, o.w) : 0;
   for (let v = 0; v < im.h; v++) {
     const y = o.y0 + v;
     if (y < 0 || y >= d.vh) continue;
@@ -748,6 +851,10 @@ function blit(d, o, wbuf, bm, st, L = null) {
       } else {
         const b = y * d.vw + (x >> 2), m = 0xC0 >> (2 * (x & 3));
         bm[b] = on ? bm[b] | m : bm[b] & ~m;
+      }
+      if (marks) {
+        const k = (y >> 3) * d.vw + (d.mode === MODE_HIRES ? x >> 3 : x >> 2);
+        if (si < marks[k]) marks[k] = si;
       }
       st.pix++;
     }

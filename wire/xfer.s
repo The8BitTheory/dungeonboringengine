@@ -30,14 +30,13 @@ x_nhi   = $FB
 x_hid   = $FC                   ; hidden page 0/1
 x_aa    = $FD                   ; write range start
 
-.macro ACNT n
+.macro ACNT n                   ; test build (-DXCOUNT): count n VDC data accesses (xc1 / xc2: code space)
 .ifdef XCOUNT
-.repeat n
-        inc     xc_acc
-        bne     :+
-        inc     xc_acc+1
-:
-.endrepeat
+.if n = 1
+        jsr     xc1
+.else
+        jsr     xc2
+.endif
 .endif
 .endmacro
 
@@ -66,29 +65,16 @@ wx_xfer:
         lda     pg0+1,x
         adc     d_origin+1
         sta     x_va+1
-        lda     #<ext_lo        ; extents of the hidden page: 200 bytes per page
+        ldx     x_hid           ; extents of the hidden page: 200 bytes per page
+        lda     xel,x
         sta     x_elo
-        lda     #>ext_lo
+        lda     xel+2,x
         sta     x_elo+1
-        lda     #<ext_hi
+        lda     xel+4,x
         sta     x_ehi
-        lda     #>ext_hi
+        lda     xel+6,x
         sta     x_ehi+1
-        lda     x_hid
-        beq     @p0
-        clc
-        lda     x_elo
-        adc     #200
-        sta     x_elo
-        bcc     :+
-        inc     x_elo+1
-:       clc
-        lda     x_ehi
-        adc     #200
-        sta     x_ehi
-        bcc     @p0
-        inc     x_ehi+1
-@p0:    jsr     pgmask          ; A = 1 << hidden page
+        jsr     pgmask          ; A = 1 << hidden page
         and     ext_ok
         bne     @ok
         ldy     d_vh            ; extents unknown: whole row
@@ -553,6 +539,12 @@ wx_xfer:
         sty     x_rr
         cpy     d_vh
         jcc     @row
+.if .not (.defined(NOXATTR) .or .defined(XCOUNT))   ; (NOXATTR: measurement build; XCOUNT: the access counter build
+        bit     cl_on           ; counts the bitmap transfer of encodeVdc only and has no attribute transfer)
+        bpl     :+              ; W5: attributes of the viewport
+        jsr     xattr
+:
+.endif
 
 ; ---- end: R24, extents, page flip
         lda     x_r24
@@ -583,9 +575,17 @@ wx_xfer:
         jsr     wrreg
         lda     pg0
         cmp     pg1
-        beq     @flp
+        beq     @fa
         lda     pg0,y
         ldx     #13
+        jsr     wrreg
+@fa:    bit     cl_on           ; W5: attribute start R20/R21 right behind R12/R13
+        bpl     @flp
+        lda     ap0+1,y
+        ldx     #20
+        jsr     wrreg
+        lda     ap0,y
+        inx
         jsr     wrreg
 @flp:
         lda     x_hid
@@ -597,9 +597,17 @@ wx_xfer:
 .endif
         rts
 
+.ifdef XCOUNT
+xc2:    jsr     xc1
+xc1:    inc     xc_acc
+        bne     :+
+        inc     xc_acc+1
+:       rts
+.endif
+
 wrreg:  stx     VDCA
-:       bit     VDCA
-        bpl     :-
+xwd:    bit     VDCA            ; A -> selected register (ready wait)
+        bpl     xwd
         sta     VDCD
         rts
 
@@ -630,34 +638,186 @@ zrun:   tax
         bne     @lw
         rts
 
-; lb8[m]: 8 * index of the lowest set bit of m (first byte of the lowest group), hb8[m]: 8 * index of the highest set bit + 7
-.macro LB8 m
-  .repeat 8, b
-    .if (m <> 0) && ((m >> b) & 1) && ((m & ((1 << b) - 1)) = 0)
-        .byte   8 * b
-    .endif
-  .endrepeat
-  .if m = 0
-        .byte   0
-  .endif
-.endmacro
-.macro HB8 m
-  .repeat 8, b
-    .if (m <> 0) && ((m >> b) & 1) && ((m >> (b + 1)) = 0)
-        .byte   8 * b + 7
-    .endif
-  .endrepeat
-  .if m = 0
-        .byte   0
-  .endif
-.endmacro
-lb8:    .repeat 256, i
-        LB8     i
-        .endrepeat
-hb8:    .repeat 256, i
-        HB8     i
-        .endrepeat
+; lb8[m]: 8 * index of the lowest set bit of m (first byte of the lowest group), hb8[m]: 8 * index of the highest set bit + 7:
+; RAM tables built by INIT (lbinit in color.s; double build in WTAB, hires build at $FC00 / $FD00)
 
+.if .not .defined(XCOUNT)
+; ---------------------------------------------------------------- W5: attributes of the viewport on the hidden page
+; Row 0 = colour of every cell column (literal), rows 1 ... AH - 1 copied from row 0 (block copy, R24 bit 7), then the
+; marked cells of each row inside [elo, ehi) as single writes / runs (marks cleared): $80 = layer-2 colour, $80 | m = the
+; sprite (ramp[m - 1]), m < $80 = the sprite if m - 1 < colc (else the cell keeps its column colour). R24 as found
+; before the single writes.
+xattr:  lda     x_hid           ; x_va = attribute area of the page + offset of the origin
+        asl
+        tax
+        clc
+        lda     ap0,x
+        adc     clt+2           ; attribute offset
+        sta     x_va
+        lda     ap0+1,x
+        adc     clt+3
+        sta     x_va+1
+        ldx     #18
+        jsr     wrreg
+        lda     x_va
+        inx
+        jsr     wrreg
+        lda     #31
+        sta     VDCA
+        ldy     #0              ; row 0: runs of equal colour, R31 = colour, then R30 = n - 1 copies (n >= 2; R24 bit 7
+xa_0:   ldx     colc,y          ; is 0 since the bitmap rows)
+        lda     cl_ramp,x
+        sta     x_xs
+        sty     x_bb
+:       iny
+        cpy     d_vw
+        bcs     :+
+        ldx     colc,y
+        lda     cl_ramp,x
+        cmp     x_xs
+        beq     :-
+:       tya
+        clc
+        sbc     x_bb            ; n - 1
+        tax
+        lda     x_xs
+        jsr     xwd
+        txa
+        beq     xa_1
+        lda     #30
+        sta     VDCA
+        txa
+        jsr     xwd
+        lda     #31
+        sta     VDCA
+xa_1:   cpy     d_vw
+        bcc     xa_0
+        lda     x_r24           ; copy mode
+        ora     #$80
+        ldx     #24
+        jsr     wrreg
+        lda     x_va+1          ; source high byte (R32) once
+        ldx     #32
+        jsr     wrreg
+        lda     x_va
+        sta     x_le
+        lda     x_va+1
+        sta     x_le+1
+        ldy     #1
+xa_cp:  cpy     cl_ah
+        bcs     xa_ex
+        clc                     ; x_bb = high byte of the update address (row before + VW)
+        lda     x_le
+        adc     d_vw
+        lda     x_le+1
+        adc     #0
+        sta     x_bb
+        jsr     xstep
+        lda     x_le+1          ; R18 (if it changes) / R19 = row, R33 (R32 too if row 0 + VW carries) = row 0,
+        cmp     x_bb            ; R30 = VW
+        beq     :+
+        ldx     #18
+        jsr     wrreg
+:       lda     x_le
+        ldx     #19
+        jsr     wrreg
+        clc
+        lda     x_va
+        adc     d_vw
+        bcc     :+
+        lda     x_va+1
+        ldx     #32
+        jsr     wrreg
+:       lda     x_va
+        ldx     #33
+        jsr     wrreg
+        lda     d_vw
+        ldx     #30
+        jsr     wrreg
+        iny
+        bne     xa_cp
+xa_ex:  lda     x_r24           ; R24 as found (no copy mode for the single writes)
+        ldx     #24
+        jsr     wrreg
+        lda     x_va            ; marks: x_le = row address, x_rr = row
+        sta     x_le
+        lda     x_va+1
+        sta     x_le+1
+        lda     #0
+        sta     x_rr
+xa_r:   ldx     x_rr
+        ldy     elo,x
+        tya
+        cmp     ehi,x
+        bcs     xa_nr
+        lda     ehi,x
+        sta     x_bb
+        lda     exrl,x
+        sta     x_fp
+        lda     exrh,x
+        sta     x_fp+1
+        lda     #0
+        sta     x_lv            ; no run
+xa_c:   lda     (x_fp),y
+        beq     xa_g
+        tax
+        lda     #0
+        sta     (x_fp),y
+        txa
+        bmi     xa_b
+        cmp     colc,y          ; sprite: m - 1 < colc  <=>  m <= colc
+        beq     xa_s
+        bcs     xa_g
+xa_s:   lda     cl_ramp-1,x     ; ramp[m - 1]
+        bpl     xa_w            ; (colours < $80)
+xa_b:   and     #$7F
+        tax
+        bne     xa_s
+        lda     cl_l2           ; layer-2 colour
+xa_w:   ldx     x_lv
+        bne     xa_d
+        pha                     ; run start: R18/R19 = row + Y, R31
+        tya
+        clc
+        adc     x_le
+        pha
+        lda     x_le+1
+        adc     #0
+        ldx     #18
+        jsr     wrreg
+        pla
+        inx
+        jsr     wrreg
+        lda     #31
+        sta     VDCA
+        sta     x_lv
+        pla
+xa_d:   jsr     xwd
+        iny
+        cpy     x_bb
+        bcc     xa_c
+        bcs     xa_nr
+xa_g:   lda     #0
+        sta     x_lv
+        iny
+        cpy     x_bb
+        bcc     xa_c
+xa_nr:  jsr     xstep
+        inc     x_rr
+        lda     x_rr
+        cmp     cl_ah
+        bcs     :+
+        jmp     xa_r
+xstep:  clc                     ; next row: x_le += stride
+        lda     x_le
+        adc     d_stride
+        sta     x_le
+        bcc     :+
+        inc     x_le+1
+:       rts
+.endif
+
+xel:    .byte   <ext_lo, <(ext_lo+MAXVH), >ext_lo, >(ext_lo+MAXVH), <ext_hi, <(ext_hi+MAXVH), >ext_hi, >(ext_hi+MAXVH)
 pgmask: lda     #1              ; A = 1 << x_hid
         ldx     x_hid
         beq     :+

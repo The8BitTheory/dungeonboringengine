@@ -38,7 +38,7 @@ export function wireCli(argv, io) {
   const dwg = W.bakeDwg(cfg);
   const end = cfg.load + dwg.info.total;
   io.out(`${cfg.name}: ${cfg.mode ? 'double' : 'hires'} ${cfg.widthPx} x ${cfg.height}, ${dwg.info.poses.length} poses, `
-    + `DWG ${dwg.info.total} bytes at ${hex(cfg.load)}-${hex(end - 1)}, frame buffer ${cfg.vw * cfg.height} bytes`);
+    + `DWG ${dwg.info.total} bytes at ${hex(cfg.load)}-${hex(end - 1)}${cfg.color ? ' (with the W5 colour table and work area)' : ''}, frame buffer ${cfg.vw * cfg.height} bytes`);
   if (cmd === 'info') {
     for (const p of dwg.info.poses) io.out(`  ${p.kind} ${p.k}: cells ${p.amax - p.amin} x ${p.bmax - p.bmin}, near ${p.near}, ${p.bytes} bytes`);
     return 0;

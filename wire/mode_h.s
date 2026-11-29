@@ -132,6 +132,8 @@ blit:   lda     SPDL,x          ; image entry: w bytes, h lines, fx, fy, data of
         sta     b_gh
         sta     b_k
         sta     b_w4
+        lda     #$FF            ; W5: first / last visible byte
+        sta     b_bf
 blit_vm:
         clc                     ; b = B0 + k
         lda     b_B0
@@ -172,7 +174,12 @@ blit_v0:
 blit_vt:
         cmp     #0
         beq     :++
-        lda     s_tmp           ; group bit of byte b
+        lda     s_tmp
+        sta     b_bl
+        bit     b_bf
+        bpl     hbf1
+        sta     b_bf
+hbf1:   lda     s_tmp           ; group bit of byte b
         lsr
         lsr
         lsr
@@ -205,6 +212,7 @@ blit_vt:
         sta     hvm2+1
         stx     hvm1+2
         stx     hvm2+2
+hsj1:   jsr     hspc            ; W5 (patched jsr / bit): spc
         lda     #0
         sta     b_v
 blit_ln:
@@ -246,6 +254,7 @@ blit_ln:
         adc     #0
         sta     ZP1+1
         stx     b_r             ; W4: line mask LVM (patched operands hvm1 / hvm2)
+hsj2:   jsr     hexln           ; W5 (patched jsr / bit): mark site operand, mark range of the line
         lda     b_w4
         beq     :+
         jsr     blvm
@@ -298,7 +307,11 @@ hvm2 = *
         and     SPRVM,x
         beq     blit_n
         sta     zmm
-        lda     zcd             ; d = ((prev:cur) >> sh) & m
+hss1:   bne     :+              ; W5 (patched offset 0 / 6): mark the cell
+        lda     spc
+hxs = *
+        sta     $FFFF,x
+:       lda     zcd             ; d = ((prev:cur) >> sh) & m
         sta     zst
         lda     zpd
 blj2 = *
@@ -349,7 +362,32 @@ blit_nl:
 
 
 b_r     = W3V+77        ; W4: row of the current line
+b_bf    = W3V+79        ; W5: first / last visible byte (mark ranges)
+b_bl    = W3V+80
 b_w4    = W3V+83        ; W4: some byte has columns behind an opening (VM2)
+
+hspc:   ldx     s_W+1           ; spc = chi[W high byte] + 1
+        lda     chi,x
+        clc
+        adc     #1
+        sta     spc
+        rts
+        .segment XFERSEG        ; (code space)
+; X = row of the line: mark site = work area row (X >> 3) + B0, mark range of the cell row
+hexln:  txa
+        lsr
+        lsr
+        lsr
+        tax
+        clc
+        lda     exrl,x
+        adc     b_B0
+        sta     hxs+1
+        lda     exrh,x
+        adc     b_B0+1
+        sta     hxs+2
+        jmp     xext
+        .segment XFERXSEG
 
 ; W4: A = byte b (< 32) -> A = bits of its 8 columns that are clip columns with W >= w2; keeps Y
 .macro  CVIS2   o
