@@ -11,8 +11,8 @@ wall_height = 1.25
 depth    = 6
 
 [anim]
-turn_steps = 4
-step_steps = 4
+turn_steps = 3
+step_steps = 3
 
 [output]
 name = "wire"

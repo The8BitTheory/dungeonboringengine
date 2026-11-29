@@ -1057,3 +1057,9 @@ counter builds link with 62 (double) / 30 (hires) bytes left in XFERX. Code spac
 `node demo/wire/build.js --blitz` compiles `demo.bas` (after `blitzprep.py` of VDC-BASIC) with blitzc `--runtime improved --fastmath auto` to image 2 at `$4001` (C/ 15 875 B, Z/ 456 B, 11 extensions, 0 errors); disk `build/demo/wire/dbew-demo-blitz.d81`. `vice_demo.js --blitz` (the compiled program does not keep the BASIC line in `$3B/$3C`, so every GETIN with an empty buffer counts as the prompt).
 
 Measured (VICE, `vice_demo.js --sprites --styles --blitz`, styled + goblins, 72/72 prompts equal to the model): **392 ms per animated key** (steps 353, turns 516), interpreted 557 ms (fe0ddf6). Blocked keys ≈ 155 ms, the time is now mostly lib (render + transfer).
+
+## 3 animation steps, walkable abyss (2026-11-29, on top of f0f65bc)
+
+User: frames with goblins are too slow → one animation step less: `[anim] turn_steps = 3, step_steps = 3` (2 intermediate frames per step/turn, 5 for turn-around; DWG 5 623 → 4 253 bytes). The abyss of the chamber (x 14-17, y 8-9) looked like free floor (the view draws no floor) but was solid: the wire demo build maps `":"` to corridor (demo/wire/build.js), the DBE demo map is unchanged; the render tests (sim_view, prof_view, vice_wire) keep the original map.
+
+Measured (VICE, `vice_demo.js --sprites --styles --blitz`, 72/72 equal to the model): 3 steps with the old map 313 ms per animated key (steps 291, turns 385); with the walkable abyss the goblin tour takes a different path, 328 ms (steps 310, turns 385; not comparable with the 392 ms of 4 steps, other path).

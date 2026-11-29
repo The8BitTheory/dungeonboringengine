@@ -40,7 +40,12 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
   if (nostyles) cfg.styles = null;
   const dwg = W.bakeDwg(cfg);
   if (cfg.load !== 0x6000) throw new Error(`demo.bas expects the DWG at $6000 (load = ${cfg.load})`);
-  const m = M.loadsToml(readFileSync(join(ROOT, 'demo', 'demo.toml'), 'utf8'), 'demo.toml');
+  // the wireframe view draws no floor, so the abyss of the chamber (x 14-17, y 8-9) would look like free floor: in the wire
+  // demo it is walkable floor (user decision 2026-11-29)
+  const mapText = readFileSync(join(ROOT, 'demo', 'demo.toml'), 'utf8');
+  const wireMap = mapText.replace('":" = "abyss"', '":" = "corridor"');
+  if (wireMap === mapText) throw new Error('demo.toml: legend ":" = "abyss" not found');
+  const m = M.loadsToml(wireMap, 'demo.toml');
   const files = { 'demo.dmp': join(out, 'demo.dmp'), 'wire.dwg': join(out, 'wire.dwg') };
   let sw = null;
   if (sprites) {                                        // goblin set: png from the DBE demo build, SW v1 at $4800
