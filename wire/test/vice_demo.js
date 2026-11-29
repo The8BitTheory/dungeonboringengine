@@ -2,7 +2,7 @@
 // Demo test of the wireframe demo (demo/wire/demo.bas, docs/specs/W1-wireframe.md): boots build/demo/wire/dbew-demo.d81 in x128
 // (VDC-BASIC boot -> demo.bas -> stub, dbew.lib), drives a key tour and compares both VRAM pages with the model at every prompt.
 //
-// Usage: node wire/test/vice_demo.js [--keys WSAD...] [--styles] [--port N] [--timeout S] [--no-build]
+// Usage: node wire/test/vice_demo.js [--keys WSAD...] [--styles] [--blitz] [--port N] [--timeout S] [--no-build]
 //                                    [--z64k [--shots DIR] [--at 0,1,3]]
 //   Default: DWG without [styles] (--styles: styled DWG of demo/wire/view.toml, W2) and without goblins (--sprites: W3, the 3 goblins
 //   (--nodraw: goblins move and block in the model but are not drawn: checks demo.bas and the object list against a lib without
@@ -65,6 +65,7 @@ function spriteTour(map) {
 
 let KEYS = (opt('keys', TOUR)).toUpperCase();
 const STYLES = flag('styles');
+const BLITZ = flag('blitz');                            // Blitz! compilation of demo.bas (no BASIC line in $3B/$3C: every GETIN with an empty buffer is the prompt)
 const SPRITES = flag('sprites');                      // W3: goblins (default off until the assembly renderer draws sprites)
 const BURST = parseInt(opt('burst', '1'), 10);    // --burst N: N keys at once into the keyboard buffer (type-ahead; a blocked move empties it)
 let GROUPS = [];
@@ -156,7 +157,7 @@ class Model {
 }
 
 function setup() {
-  const r = db.build({ nostyles: !STYLES, sprites: SPRITES, libs: !flag('no-build'), trapexit: true });
+  const r = db.build({ nostyles: !STYLES, sprites: SPRITES, libs: !flag('no-build'), trapexit: true, blitz: BLITZ });
   return r;
 }
 
@@ -200,7 +201,7 @@ async function runVice(disk, boot, port, outdir) {
       await m.cmd('bank ram00');
       if ((await m.mem(0xD0))[0]) continue;                       // a key is in the buffer: GETIN fetches it
       const [l0, l1] = await m.mem(0x3B, 2);
-      if ((l0 | (l1 << 8)) !== 2000) continue;                    // not the prompt of demo.bas (line 2000)
+      if (!BLITZ && (l0 | (l1 << 8)) !== 2000) continue;                    // not the prompt of demo.bas (line 2000)
       const cyc = i >= 0 ? await vs.stopwatch(m) : 0;
       await m.cmd('bank ram01');
       const show = (await m.mem(lbl.pg_show, 1))[0];

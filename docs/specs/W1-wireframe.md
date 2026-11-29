@@ -1051,3 +1051,9 @@ each, `--plain` (demo 89.1 ms per VIEW, 89.0 at 505dade) and with the access cou
 Code (final): double build XFERX `$9F40–$AF6D` (146 bytes free), XFER `$B000–$B39B` (100 free), CODE `$B400–$DF95`
 (106 free), LOW `$1300–$1BBC` (67 free); hires build XFERX to `$AF8B`, CODE to `$DF59`, LOW to `$1BBC`; the access
 counter builds link with 62 (double) / 30 (hires) bytes left in XFERX. Code space is now used up in all areas.
+
+## Blitz! compilation of the demo (2026-11-29, on top of fe0ddf6)
+
+`node demo/wire/build.js --blitz` compiles `demo.bas` (after `blitzprep.py` of VDC-BASIC) with blitzc `--runtime improved --fastmath auto` to image 2 at `$4001` (C/ 15 875 B, Z/ 456 B, 11 extensions, 0 errors); disk `build/demo/wire/dbew-demo-blitz.d81`. `vice_demo.js --blitz` (the compiled program does not keep the BASIC line in `$3B/$3C`, so every GETIN with an empty buffer counts as the prompt).
+
+Measured (VICE, `vice_demo.js --sprites --styles --blitz`, styled + goblins, 72/72 prompts equal to the model): **392 ms per animated key** (steps 353, turns 516), interpreted 557 ms (fe0ddf6). Blocked keys ≈ 155 ms, the time is now mostly lib (render + transfer).
