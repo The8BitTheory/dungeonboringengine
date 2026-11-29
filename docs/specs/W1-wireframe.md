@@ -1696,3 +1696,20 @@ strictly between xa and xb; the frame columns belong to the face. Cost: a few in
 code; sim65 `vector-styled-col-spr` 248 984 → 248 338 cycles per render (fewer clip columns). Tests: full sim65 set all
 ok, `vice_wire.js --mode full --plain` all equal, `vice_demo.js --game demo-vector --blitz --sprites --styles` 72/72
 equal, mean 274 ms per animated key (steps 270, turns 285). Disk `build/demo-vector/vector-demo-blitz-002.d81`.
+
+## Camera 0.45, wall height 1.0 (demo-vector, 2026-11-29, on top of 4ad090c, commit d4ec538)
+
+User request: camera farther back in the cell, to see more of the walls and of floor / ceiling. `camera_back` alone (0.35 →
+0.45, the parser maximum) moves the wall ahead from Z 0.85 to 0.95; it still overfills the 144 rows (half view height at Z
+= 0.637 Z < half wall height 0.625 up to Z 0.98), so the gain is small. Beyond 0.5 the camera would stand in the cell behind
+(the renderer would need cells behind the camera); not done. Turn poses at 0.45 show no near-plane holes (model PNGs).
+
+Variants rendered with the model (`wire/proto/floor.js --png`, DWG bytes, VDC accesses per frame turn / step):
+now (0.35, fov 65, wall 1.25) 5 089, 876 / 579; A 0.45 5 129, 895 / 566; B 0.45 + fov 75 5 663, 884 / 579; **C 0.45 + wall
+height 1.0** 5 153, 801 / 489; D 0.45 + fov 75 + wall 1.1 5 663, 822 / 535. **User pick: C** (the wall ahead fits the view,
+floor and ceiling visible above / below it).
+
+Measurements (C): sim65 `vector-styled-col-spr` 252 488 cycles per render (turn poses 278 110, step poses 239 675; was
+248 338), all ok; `vice_demo.js --game demo-vector --blitz --sprites --styles` 72/72 equal, mean **259 ms** per animated
+key (steps 255, turns 272; was 274 / 270 / 285: shorter lines, less transfer). Z64K prompts 0, 4, 11, 22 checked. Disk
+`build/demo-vector/vector-demo-blitz-003.d81`. Goblin scales and colour classes unchanged per cell distance (Z = d − 0.05).

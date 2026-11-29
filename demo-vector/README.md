@@ -21,3 +21,12 @@ map at run time needs the test model extended along with it.
 
 Known constraints so far: at most 2 monsters; the look of the demo view (grey depth colours, thick near edges, depth 4,
 camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASIC.
+
+## State (2026-11-29, build 003)
+
+- View: camera_back 0.45, wall height 1.0 (user pick from 4 rendered variants), floor dots on (4 per cell, up to 3 cells
+  ahead, two mirrored variants), tile seams off, window frame columns fixed. VICE tour 259 ms per animated key.
+- Open: floor seen through openings (arch / window) gets no dots; a vertical line between a wall tile and a window tile
+  (seen in a screenshot, pre-existing, not investigated); the user is still judging the floor dots in play.
+- All numbers and decisions: spec sections "Tile seams", "Floor dots", "Opening frame columns", "Camera 0.45, wall height
+  1.0" in [docs/specs/W1-wireframe.md](../docs/specs/W1-wireframe.md).

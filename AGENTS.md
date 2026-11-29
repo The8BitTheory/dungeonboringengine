@@ -14,7 +14,7 @@
 | `test/` | DBE engine tests (sim65 in `test/sim/`, VICE scripts) |
 | `docs/specs/` | specs with all results and measurements; `W1-wireframe.md` for `dbew` (W1–W5, demo view, audits, loader, grey ramp, camera_back) |
 
-Tags: `v0.1` (engine 0.1), **`dbew-0.1`** (wireframe view as starting point for the vector demo game). Branch `wireframe` holds the wireframe work.
+Tags: `v0.1` (engine 0.1), **`dbew-0.1`** (wireframe view as starting point for the vector demo game). The wireframe work (branch `wireframe`) is merged into `main` (2026-11-29); the vector demo game continues on branch `vector-demo`. Current state of the game: `demo-vector/README.md` section "State".
 
 ## External tools and repos
 
