@@ -4411,107 +4411,7 @@ one_z:  lda     s_Z+1           ; Z < near256: nothing
         lda     s_Z
         cmp     snear
         jcc     one_e
-:
-        ; sx = NC/2 + floor(X fx64 / (64 Z)) (before W: off-screen sprites end here)
-        lda     s_X+1
-        sta     s_sg
-        bpl     one_xp
-        sec
-        lda     #0
-        sbc     s_X
-        sta     ma
-        lda     #0
-        sbc     s_X+1
-        sta     ma+1
-        jmp     one_xm
-one_xp: lda     s_X
-        sta     ma
-        lda     s_X+1
-        sta     ma+1
-one_xm: lda     sfx64
-        sta     mb
-        lda     sfx64+1
-        sta     mb+1
-        jsr     qmul16
-        ; floor(a / (64 Z)) = floor(floor(a / 64) / Z): un = mp >> 6 (mp << 2, bytes 1 ... 4), mp = bits 0-5 << 2
-        lda     #0
-        sta     mp+4
-        ldx     #2
-one_x6: asl     mp
-        rol     mp+1
-        rol     mp+2
-        rol     mp+3
-        rol     mp+4
-        dex
-        bne     one_x6
-        ldx     #3
-one_xu: lda     mp+1,x
-        sta     un,x
-        dex
-        bpl     one_xu
-        lda     s_Z
-        sta     ud
-        lda     s_Z+1
-        sta     ud+1
-        lda     #0
-        sta     un+4
-        sta     ud+2
-        lda     un+2            ; quotient >= 65536: far outside
-        cmp     ud
-        lda     un+3
-        sbc     ud+1
-        jcs     one_e
-        jsr     udivs
-        lda     uq+1            ; |q| >= 8000: outside the viewport
-        cmp     #>8000
-        jcs     one_e
-        ldx     s_set           ; |q| >= NC/2 + 1 + E[set] (E = max(fx, ppb w - fx), SPRITESET): the image cannot reach the viewport
-        lda     d_nc+1
-        lsr
-        sta     s_tmp
-        lda     d_nc
-        ror
-        sec
-        adc     sprel,x
-        sta     s_sb
-        lda     s_tmp
-        adc     spreh,x
-        sta     s_sb+1
-        lda     uq
-        cmp     s_sb
-        lda     uq+1
-        sbc     s_sb+1
-        jcs     one_e
-        lda     s_sg
-        bpl     one_xs
-        sec                     ; X < 0: q = -q - (r <> 0)
-        lda     #0
-        sbc     uq
-        sta     uq
-        lda     #0
-        sbc     uq+1
-        sta     uq+1
-        lda     ur              ; remainder of a / (64 Z) <> 0: of a / 64 or of the division by Z
-        ora     ur+1
-        ora     ur+2
-        ora     mp
-        beq     one_xs
-        lda     uq
-        bne     one_xd
-        dec     uq+1
-one_xd: dec     uq
-one_xs: lda     d_nc+1          ; sx = NC / 2 + q
-        lsr
-        sta     s_tmp
-        lda     d_nc
-        ror
-        clc
-        adc     uq
-        sta     s_X
-        lda     s_tmp
-        adc     uq+1
-        sta     s_X+1
-        ; W = min(65535, K * 256 / Z)
+:       ; W = min(65535, K * 256 / Z)
         lda     dwg
         sta     ZP0
         lda     dwg+1
@@ -4682,6 +4582,88 @@ one_e:  rts
         lda     s_acc+1
         adc     s_sw+1
         sta     s_acc+3
+        ; sx = NC/2 + floor(X fx64 / (64 Z))
+        lda     s_X+1
+        sta     s_sg
+        bpl     :+
+        sec
+        lda     #0
+        sbc     s_X
+        sta     ma
+        lda     #0
+        sbc     s_X+1
+        sta     ma+1
+        jmp     :++
+:       lda     s_X
+        sta     ma
+        lda     s_X+1
+        sta     ma+1
+:       lda     sfx64
+        sta     mb
+        lda     sfx64+1
+        sta     mb+1
+        jsr     qmul16
+        ; floor(a / (64 Z)) = floor(floor(a / 64) / Z): un = mp >> 6 (mp << 2, bytes 1 ... 4), mp = bits 0-5 << 2
+        lda     #0
+        sta     mp+4
+        ldx     #2
+:       asl     mp
+        rol     mp+1
+        rol     mp+2
+        rol     mp+3
+        rol     mp+4
+        dex
+        bne     :-
+        ldx     #3
+:       lda     mp+1,x
+        sta     un,x
+        dex
+        bpl     :-
+        lda     s_Z
+        sta     ud
+        lda     s_Z+1
+        sta     ud+1
+        lda     #0
+        sta     un+4
+        sta     ud+2
+        lda     un+2            ; quotient >= 65536: far outside
+        cmp     ud
+        lda     un+3
+        sbc     ud+1
+        jcs     one_e
+        jsr     udivs
+        lda     uq+1            ; |q| >= 8000: outside the viewport
+        cmp     #>8000
+        jcs     one_e
+        lda     s_sg
+        bpl     :++
+        sec                     ; X < 0: q = -q - (r <> 0)
+        lda     #0
+        sbc     uq
+        sta     uq
+        lda     #0
+        sbc     uq+1
+        sta     uq+1
+        lda     ur              ; remainder of a / (64 Z) <> 0: of a / 64 or of the division by Z
+        ora     ur+1
+        ora     ur+2
+        ora     mp
+        beq     :++
+        lda     uq
+        bne     :+
+        dec     uq+1
+:       dec     uq
+:       lda     d_nc+1          ; sx = NC / 2 + q
+        lsr
+        sta     s_tmp
+        lda     d_nc
+        ror
+        clc
+        adc     uq
+        sta     s_X
+        lda     s_tmp
+        adc     uq+1
+        sta     s_X+1
         lda     s_W             ; foot row y = rowOf(W, c_floor)
         sta     lac+1
         lda     s_W+1

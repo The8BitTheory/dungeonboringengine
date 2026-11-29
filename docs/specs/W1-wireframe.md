@@ -1110,3 +1110,5 @@ Free bytes after the change (normal build; counter build in parentheses):
 | XFER ($B000-$B3FF) | 19 | 19 |
 | CODE ($B400-$DFFF) | 23 | 121 |
 | LOW ($1300-$1BFF) | 26 (14) | 67 (55) |
+
+Reverted (2026-11-29, user): P1, P2, P4 and P5 only speed up sprites and gained 2 ms per animated key in the real tour (328 → 326 ms), but used most of the free code space (double: XFERX 146 → 69, XFER 100 → 19, CODE 106 → 23). The code is back to 0eddd8d; the numbers above stay as the record, the implementation is commit c98d18b.
