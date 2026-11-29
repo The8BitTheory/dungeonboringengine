@@ -8,6 +8,9 @@ ph:     .res 24                 ; pose header: amin amax bmin bmax jn jf il ir n
                                 ; W3: cos * 16384 (2), sin * 16384 (2), ox * 256, oz * 256, 0(2)
 swl:    .res 8                  ; W3: SW address per sprite set (SPRITESET, 0 = none)
 swh:    .res 8
+sprel:  .res 8                  ; per set: max over images of max(fx, ppb w - fx) (one(): off-screen reject)
+spreh:  .res 8
+spe_e:  .res 2                  ; SPRITESET: E
 zcr:    .res 2                  ; corner pointer of the row start (i = amin, j)
 nrt:    .res 2                  ; near table
 o01:    .res 1                  ; corner offsets (i, j+1) = 4 na, (i+1, j+1) = 4 na + 4

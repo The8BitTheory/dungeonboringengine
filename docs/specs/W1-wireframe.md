@@ -1079,3 +1079,34 @@ Measured on demo-styled-spr (every 4th case): per frame `one()` 15 calls ≈ 57 
 | P7 | conservative occlusion pre-test before the W division (estimated, not recommended) | ≈ −4 000 net | | ≈ 80 |
 
 P1–P5 combined: demo-styled-spr 271 930 → 246 639 (−9.3 %), visible sprite blit 21 186 → ≈ 17 500. P1+P2+P4+P5 fit if `blsinit` moves to CODE. Rejected: index cache (phases differ), pre-shifted line buffer (≈ 96 vs 78 cycles per byte), skipping bytes covered by nearer sprites (not exact), per-line mask extents (SW v3 format change, user decision).
+
+#### Result (2026-11-29, built: P1, P2, P4, P5; P3, P6, P7 not taken)
+
+Changes: P2 in `one()` (render.s, sx before the W division, named labels), E[set] in the SPRITESET image loop (wlib.s, XFER;
+temporaries `spe_e` (WBSS) and ZP0 instead of ZPB, which the stub does not save for SPRITESET: +81 bytes instead of the
+prototype's ~74 with ZPB), P1/P4/P5 in mode_d.s. Code space: `blsinit` → CODE, double `pxcol` → LOW (41 bytes), the
+access counter of the test build (`ACNT`, -DXCOUNT) calls a counter in LOW (3 bytes per site in XFERX) — without it the
+counter build overflowed XFERX by 58 bytes.
+
+Cycles (sim65 `sim_view.js`, all byte-identical; `--full` demo-styled-spr 3528/3528):
+
+| config | before | after | change |
+|---|---|---|---|
+| demo-styled-spr (896 cases) | 271 930 | 247 121 | −9.1 % |
+| demo-styled | 127 814 | 127 814 | 0 (no sprites) |
+| double-spr | ≈ 297 900 (after − sum of the prototype deltas) | 263 734 | ≈ −11.4 % |
+| hires-spr / hires-styled-spr / double-styled-spr | | 470 931 / 573 293 / 350 374 | |
+
+prof_view (every 4th case): demo-styled-spr 246 235, demo-styled 127 057, double-spr 258 280 (all frames equal).
+VICE `vice_demo.js --sprites --styles --blitz`: 72/72 prompts equal, time per animated key mean 326 ms (steps 308,
+turns 384); before (0423f31) 328 ms (310 / 385). `vice_wire.js --mode full` (plain and counter build): all 67 frames
+of hires/double/small equal.
+
+Free bytes after the change (normal build; counter build in parentheses):
+
+| segment | double (dbew.lib) | hires (dbew-h.lib) |
+|---|---|---|
+| XFERX ($9F40-$AFFF) | 69 (42) | 116 (89) |
+| XFER ($B000-$B3FF) | 19 | 19 |
+| CODE ($B400-$DFFF) | 23 | 121 |
+| LOW ($1300-$1BFF) | 26 (14) | 67 (55) |

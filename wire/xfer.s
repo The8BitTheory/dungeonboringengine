@@ -30,16 +30,27 @@ x_nhi   = $FB
 x_hid   = $FC                   ; hidden page 0/1
 x_aa    = $FD                   ; write range start
 
-.macro ACNT n
+.macro ACNT n                   ; (test build: JSR to the counter in LOW, 3 bytes per site in XFERX)
 .ifdef XCOUNT
-.repeat n
-        inc     xc_acc
-        bne     :+
-        inc     xc_acc+1
-:
-.endrepeat
+.if n = 1
+        jsr     xc_inc1
+.else
+        jsr     xc_inc2
+.endif
 .endif
 .endmacro
+
+.ifdef XCOUNT
+        .segment LOWSEG
+xc_inc2:                        ; xc_acc += 2 / 1 (flags as inc, C and the registers kept)
+        jsr     xc_inc1
+xc_inc1:
+        inc     xc_acc
+        bne     xc_inr
+        inc     xc_acc+1
+xc_inr: rts
+        .segment XFERXSEG
+.endif
 
 .ifdef SIM
 wx_xfer:

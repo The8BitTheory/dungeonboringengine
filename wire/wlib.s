@@ -399,22 +399,55 @@ w_spriteset:
         lda     (ZP0),y
         adc     ZP0+1
         sta     ZP1+1
+        lda     #0              ; E = max over images of max(fx, ppb w - fx) (sprel/h: off-screen reject in one());
+        sta     spe_e           ; ZP0 is free from here
+        sta     spe_e+1
         ldy     #7
         lda     (ZP0),y         ; NI
         beq     @sw
         tax
         ldy     #0
-:       lda     (ZP1),y
+@il:    lda     (ZP1),y         ; w (< 128)
         jmi     e_format
-        tya
+        iny
+        iny
+        asl
+        asl
+        sta     ZP0             ; ppb w (16 bit)
+        lda     #0
+        rol
+.ifdef HIRES
+        asl     ZP0
+        rol
+.endif
+        sta     ZP0+1
+        sec                     ; ppb w - fx (< 0: fx is larger)
+        lda     ZP0
+        sbc     (ZP1),y
+        pha
+        lda     ZP0+1
+        sbc     #0
+        sta     ZP0+1
+        pla
+        bcc     :+
+        jsr     spe_mx
+:       lda     #0
+        sta     ZP0+1
+        lda     (ZP1),y         ; fx
+        jsr     spe_mx
+        tya                     ; next entry (Y = offset + 2)
         clc
-        adc     #6
+        adc     #4
         tay
         bcc     :+
         inc     ZP1+1
 :       dex
-        bne     :--
+        bne     @il
 @sw:    ldx     argx
+        lda     spe_e
+        sta     sprel,x
+        lda     spe_e+1
+        sta     spreh,x
         lda     P0
         sta     swl,x
         lda     P0+1
@@ -423,6 +456,18 @@ w_spriteset:
         jsr     blsinit         ; double build: shift tables of the blit ($FC00, bank 0 $0500)
 .endif
         jmp     ok
+
+; spe_e = max(spe_e, A + 256 ZP0+1)
+spe_mx: sta     ZP0
+        cmp     spe_e
+        lda     ZP0+1
+        sbc     spe_e+1
+        bcc     :+
+        lda     ZP0
+        sta     spe_e
+        lda     ZP0+1
+        sta     spe_e+1
+:       rts
 
         .segment LIBSEG
 ; ---------------------------------------------------------------- 15 SCREENSET

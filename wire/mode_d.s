@@ -9,7 +9,8 @@ ercm:   .byte   $C0, $30, $0C, $03      ; next run: first byte mask (rmask[2k+2]
 ernm:   .byte   $3F, $0F, $03, $FF
 ernc:   .byte   $30, $0C, $03, $C0
 
-; zxb, zmsk of column ax; zt = byte column (ax >> 2)
+; zxb, zmsk of column ax; zt = byte column (ax >> 2) (in LOW: code space of XFERX)
+        .segment LOWSEG
 pxcol:  lda     ax
         sta     zt
         lda     ax+1
@@ -31,6 +32,7 @@ pxcol:  lda     ax
         lda     pmd,x
         sta     zmsk
         rts
+        .segment XFERXSEG
 
 dbl4:   .byte   $00, $03, $0C, $0F, $30, $33, $3C, $3F, $C0, $C3, $CC, $CF, $F0, $F3, $FC, $FF
 
@@ -39,7 +41,9 @@ dbl4:   .byte   $00, $03, $0C, $0F, $30, $33, $3C, $3F, $C0, $C3, $CC, $CF, $F0,
 ; Shift by sh = 2 (x0 & 3) bits: sh = 0 without tables; otherwise per source byte b the parts R[b] = b >> sh ($FC00 + page)
 ; and L[b] = b << (8 - sh) (bank 0 $0500 + page) from shift tables built by SPRITESET (blsinit): destination byte k =
 ; L[src k-1] | R[src k], one extra byte k = w at the end. FB = FB ^ ((FB ^ d) & m) with m = mask & visibility VM[k].
-; Vertical clipping once per sprite; per line only the row group bits, pointers and the inner loop.
+; Vertical clipping once per sprite; per line only the row group bits, pointers and the inner loop. The inner loops
+; run over the visible bytes only (k = kf ... kl from b_bf / b_bl; blits from kf - 1 for the L part), skip zero mask
+; bytes (blits: unless the L part of the previous byte has bits) and store opaque bytes ($FF mask) directly.
 BLR     = $FC00         ; R2, R4, R6 (bank 1, 768 bytes)
 BLL     = $0500         ; L2, L4, L6 (bank 0 common RAM, 768 bytes)
 bz_m    = ZPB+0         ; mask line, data line, frame buffer byte B0 of the row (2 each; bz_f at ZPB+14)
@@ -59,7 +63,8 @@ b_bf    = W3V+79        ; first / last visible byte (group bits)
 b_bl    = W3V+80
 b_w4    = W3V+83        ; W4: some byte has columns behind an opening (VM2)
 
-; shift tables (SPRITESET with a set): R[b] = b >> 2, 4, 6 at BLR, L[b] = b << 6, 4, 2 at BLL
+; shift tables (SPRITESET with a set): R[b] = b >> 2, 4, 6 at BLR, L[b] = b << 6, 4, 2 at BLL (in CODE: SPRITESET only)
+        .segment LIBSEG
 blsinit:
         ldx     #0
 :       txa
@@ -85,6 +90,7 @@ blsinit:
         inx
         bne     :-
         rts
+        .segment XFERXSEG
 
 blit:   lda     SPDL,x          ; image entry: w bytes, h lines, fx, fy, data offset
         sta     ZP1
@@ -288,41 +294,81 @@ blit_sel:
         stx     blvm1+2
         stx     blvm2+2
         stx     blvm3+2
-        lda     b_sh            ; inner loop: sh = 0 or the shift tables of sh
+        sec                     ; k range kf ... kl of the visible bytes (b_bf, b_bl)
+        lda     b_bl
+        sbc     b_B0
+        tax                     ; kl
+        sec
+        lda     b_bf
+        sbc     b_B0            ; kf
+        ldy     b_sh            ; inner loop: sh = 0 or the shift tables of sh
         bne     :+
+        sta     blit0+1         ; ldy #kf
+        inx
+        stx     blit0_e+1       ; cpy #kl+1
         lda     #<blit0
         ldx     #>blit0
         bne     blit_ls
 blit_r: rts
-:       clc
+:       sec                     ; blits: start max(kf - 1, 0)
+        sbc     #1
+        bcs     :+
+        lda     #0
+:       sta     blits_s+1
+        inx                     ; end e = min(kl + 1, w)
+        cpx     bz_w
+        bcc     :+
+        ldx     bz_w
+:       stx     blits_e1+1
+        stx     blits_e2+1
+        stx     blits_e3+1
+        lda     b_sh
+        clc
         adc     #(>BLR)-1
         sta     blr1+2
         sta     blr2+2
+        sta     blr3+2
         adc     #<((>BLL)-(>BLR))
         sta     bll1+2
         sta     bll2+2
         sta     bll3+2
         sta     bll4+2
+        sta     bll5+2
+        sta     bll6+2
         lda     #<blits
         ldx     #>blits
 blit_ls:
-        sta     blit_j+1
+        ldy     b_w4            ; W4 lines through blit_w4 (jsr blvm), else straight to the inner loop
+        beq     :+
+        sta     blit_w4j+1
+        stx     blit_w4j+2
+        lda     #<blit_w4
+        ldx     #>blit_w4
+:       sta     blit_j+1
         stx     blit_j+2
-blit_ln:
-        ldx     b_r             ; row: group bits, frame buffer pointer row + B0, data line = mask line + w
-        lda     rgm_l,x
-        ora     b_gl
-        sta     rgm_l,x
-        lda     rgm_h,x
+        ldx     b_r             ; high group bits once per sprite (b_gh = 0 for VW <= 64)
+        ldy     b_nl
+        lda     b_gh
+        beq     :++
+:       lda     rgm_h,x
         ora     b_gh
         sta     rgm_h,x
-        clc
+        inx
+        dey
+        bne     :-
+        ldx     b_r
+:       clc                     ; frame buffer pointer of the first row + B0 (then + VW per line)
         lda     rowl,x
         adc     b_B0
         sta     bz_f
         lda     rowh,x
         adc     b_B0+1
         sta     bz_f+1
+blit_ln:
+        ldx     b_r             ; row: group bits, data line = mask line + w
+        lda     rgm_l,x
+        ora     b_gl
+        sta     rgm_l,x
         clc
         lda     bz_m
         adc     bz_w
@@ -330,10 +376,11 @@ blit_ln:
         lda     bz_m+1
         adc     #0
         sta     bz_d+1
-        lda     b_w4            ; W4: line mask LVM (the inner loops read it, patched)
-        beq     blit_j
+blit_j: jmp     blit0           ; patched: blit0 / blits / blit_w4 (they return with jmp blit_nx)
+blit_w4:
         jsr     blvm
-blit_j: jmp     blit0           ; patched: blit0 / blits (they return with jmp blit_nx)
+blit_w4j:
+        jmp     blit0
 blit_nx:
         clc                     ; next line: mask line = data line + w
         lda     bz_d
@@ -342,18 +389,26 @@ blit_nx:
         lda     bz_d+1
         adc     #0
         sta     bz_m+1
-        inc     b_r
+        clc
+        lda     bz_f
+        adc     d_vw
+        sta     bz_f
+        bcc     :+
+        inc     bz_f+1
+:       inc     b_r
         dec     b_nl
         bne     blit_ln
         rts
 
 ; one line, sh = 0
-blit0:  ldy     #0
+blit0:  ldy     #0              ; patched: kf
 blit0_k:
         lda     (bz_m),y
 blvm1 = *
         and     SPRVM,y
         beq     blit0_n
+        cmp     #$FF            ; opaque byte ($FF mask): FB = data
+        beq     blit0_f
         sta     bz_mm
         lda     (bz_d),y
         eor     (bz_f),y
@@ -362,23 +417,34 @@ blvm1 = *
         sta     (bz_f),y
 blit0_n:
         iny
-        cpy     bz_w
+blit0_e:
+        cpy     #0              ; patched: kl + 1
         bne     blit0_k
         jmp     blit_nx
+blit0_f:
+        lda     (bz_d),y
+        sta     (bz_f),y
+        jmp     blit0_n
 
 ; one line, sh = 2 / 4 / 6 (table pages patched), bytes k = 0 ... w
-blits:  ldy     #0
-        sty     bz_lm
-        sty     bz_ld
+blits:  lda     #0
+        sta     bz_lm           ; (within a line bz_ld only matters where bz_lm has bits)
+        sta     bz_ld
+blits_s:
+        ldy     #0              ; patched: max(kf - 1, 0)
 blits_k:
         lda     (bz_m),y
         tax
+        beq     blits_z
+blits_k1:
 blr1 = *
         lda     BLR,x
         ora     bz_lm
 blvm2 = *
         and     SPRVM,y
         beq     blits_h
+        cmp     #$FF            ; opaque byte ($FF mask)
+        beq     blits_f
         sta     bz_mm
 bll1 = *
         lda     BLL,x
@@ -395,10 +461,34 @@ blr2 = *
 bll2 = *
         lda     BLL,x
         sta     bz_ld
+blits_v:
         iny
-        cpy     bz_w
+blits_e1:
+        cpy     #0
         bne     blits_k
         beq     blits_t
+blits_z:                        ; source mask byte 0: nothing unless the L part of the previous byte has bits
+        lda     bz_lm
+        bne     blits_k1
+        iny
+blits_e3:
+        cpy     #0
+        bne     blits_k
+        beq     blits_t
+blits_f:
+bll5 = *
+        lda     BLL,x
+        sta     bz_lm
+        lda     (bz_d),y
+        tax
+blr3 = *
+        lda     BLR,x
+        ora     bz_ld
+        sta     (bz_f),y
+bll6 = *
+        lda     BLL,x
+        sta     bz_ld
+        jmp     blits_v
 blits_h:
 bll3 = *
         lda     BLL,x
@@ -409,7 +499,8 @@ bll4 = *
         lda     BLL,x
         sta     bz_ld
         iny
-        cpy     bz_w
+blits_e2:
+        cpy     #0
         bne     blits_k
 blits_t:
         lda     bz_lm           ; byte k = w: only the L parts
