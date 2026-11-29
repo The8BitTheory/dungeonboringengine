@@ -1328,3 +1328,28 @@ XFER 8, CODE 67, LOW 3, WBSS 10):
 - `vice_wire.js --mode full --plain`: hires, double, small 67/67 frames equal.
 - Demo disks rebuilt (`node demo/wire/build.js`, `--blitz`): DWG 4 527 bytes.
 
+
+## Slow view analysis and decision-chain audit (2026-11-29, prototypes on de49d43; not built)
+
+Slowest tour keys: (13,7) facing N through the arch into the courtyard, 670-760 ms per key in VICE. Model replay of the tour (150 frames, `--sprites --styles`, colour, 2 goblins) through the lib in prof6502 (transfer on a mock VDC, 60 cycles per access), all frames equal to the model. Measured, cycles:
+
+| frame | render | transfer | VDC accesses |
+|---|---|---|---|
+| key 28 final view (13,7 N) | 673 286 | 243 199 | 2655 |
+| key 28 intermediate | 294 974 | 160 974 | 1328 |
+| tour mean | 144 390 | 84 052 | 669 |
+
+Causes: the arch is the adjacent face, 136 of 144 columns are clip columns (per-column layer-2 passes: odda 24-bit DDA on horizontal lines, rz2, redges2 per pixel); a goblin partly in layer 2 rebuilds the line mask per sprite line (blvm 110 k); W2 colof recomputed for the same u (≈ 1 300 cycles per call); W5 marks the 34 × 17 cells inside the opening (≈ 600 single attribute accesses); hidden opening faces still set up (≈ 9 k each).
+
+Prototypes (byte-identical to the model: sim_view all configs, --full double colour configs, tour 150/150):
+
+| # | change | key 28 final | tour mean per frame | demo-styled / -col-spr | bytes |
+|---|---|---|---|---|---|
+| A | global clip row range: sprite lines all inside → VM2 merged once, no per-line blvm | −106.6 k | −1.0 k | +186 / −462 | XFERX +57, XFER +6, WBSS +2 |
+| E | redges2 reuses cls2(x+1); spanb early exit for empty range | −21.5 k | −0.7 k | −792 / −785 | XFERX +10, LOW +10, WBSS +1 |
+| C | horizontal opening lines (2d = 0): skip both OSTEPs (patched jmp) | −25.9 k | −1.7 k | −1 144 / −1 109 | XFERX +32 |
+| B | columns mostly inside an opening get colc = layer-2 colour, marks only outside | −25.8 k render, −34 k transfer | −0.5 k / −1.1 k | +4 / −94 | XFERX +90, WBSS +1 |
+| F | oface: skip faces without any column idb = fid before the DDA set-up | −26.6 k | −1.9 k | −1 299 / −1 317 | XFER +47 |
+| D | colof cache per face (3 entries) | −23.7 k | −4.3 k | −5 335 / −5 336 | LOW +57, WBSS +10 |
+
+All six: key 28 final 916 k → 655 k (−29 %), key 28 ≈ −140 ms, tour mean −11 k per frame (−4.9 %), demo-styled −6.5 %; ≈ 290 bytes. Estimated, not prototyped: G (facc/rowof cache for shared line ends, ≈ −1.5…2 k per styled frame, ≈ 40 B), H (rz2 skip the only clip cell's face, −6.6 k on key 28), I (xfer VW ≤ 64 re-test, ≈ −1.2 k per frame, needs a second row entry), J (run-based layer-2 edges). Test gap found: a wrong boundary in A (sprite line ending at gyb) passed all parity tests. Prototypes: scratchpad audit/diffs/{A..F}.diff (session scratch, not durable).
