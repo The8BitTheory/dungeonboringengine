@@ -1,5 +1,43 @@
 # Notes for agents
 
+## Repository map
+
+| Path | Content |
+|---|---|
+| `engine/` | DBE lib 0.2 (textured view for VCL): `stub.s` (bank 0 stub at `$0D00`, `sys 3331,f,x,y`, parameter block `$0C00`), `lib.s`, `view.s`, `map.s` (map functions, **shared with `wire/`**), `dbe.inc`, `build.sh` → `build/dbe0.2.stub`, `build/dbe0.2.lib` |
+| `wire/` | wireframe lib `dbew` (VDC 640 × 200 bitmap): `wlib.s` (API, set-up loader part), `render.s` (faces, depth pass, edge pass, sprites, thick edges), `w4.s` (openings / layer 2), `color.s` (W5 depth colours), `xfer.s` (frame buffer → VDC transfer), `mode_d.*` / `mode_h.*` (double / hires build modules), `wbss*.s` (variables), `wlib.cfg`, `build.sh` → `build/wire/dbew.lib`, `dbew.lo`, `dbew.ini` (double) and `dbew-h.*` (hires); `wire/test/` its tests, `wire/proto/` prototypes |
+| `tools/js/core/` | normative JS models and data tools: `view.js` (DBE `VIEW`), `move.js` (`MOVE`), `map.js` (DMP), `geom.js`, `tex.js`, `spr.js`, `bake.js`, **`wire.js`** (wireframe model: the asm output must be byte-identical), **`wspr.js`** (wireframe sprite sets SW) |
+| `tools/js/cli/dbe.js` | command line for all tools (`node tools/js/cli/dbe.js <tool> …`, e.g. `wire build|info|sprite`); `tools/web/` browser editors |
+| `demo/` | DBE demo (`build.js`, `demo.bas`, `demo.toml` = the demo map, used by both demos) |
+| `demo/wire/` | wireframe demo: `build.js`, `demo.bas` (`@S:` lines only with goblins), `view.toml` (viewport, animation, styles, colours), `goblin.toml` (sprite set) |
+| `test/` | DBE engine tests (sim65 in `test/sim/`, VICE scripts) |
+| `docs/specs/` | specs with all results and measurements; `W1-wireframe.md` for `dbew` (W1–W5, demo view, audits, loader, grey ramp, camera_back) |
+
+Tags: `v0.1` (engine 0.1), **`dbew-0.1`** (wireframe view as starting point for the vector demo game). Branch `wireframe` holds the wireframe work.
+
+## External tools and repos
+
+- cc65 (`ca65`, `ld65`, `cl65`, `sim65`) in PATH; Node ≥ 24 (`NODE` overrides); VICE 3.10 (`x128`, `c1541`) in PATH; Z64K (`~/.local/bin/z64k`) for visual checks.
+- VDC-BASIC v3 checkout: `VDCBASIC_DIR` (default `~/git/vdc-basic`; boot loader, `vdcbasic3.bin`, `test/blitzprep.py`), read only.
+- Blitz! compiler: `BLITZC` (default `~/git/blitz-compiler/blitz128/blitzc/js/cli.js`).
+
+## Build
+
+- Engine: `sh engine/build.sh`. Wireframe lib: `sh wire/build.sh` (both modes and the loaders).
+- DBE demo: `node demo/build.js` → `build/demo/dbe-demo.d81`.
+- Wireframe demo: `node demo/wire/build.js [--blitz] [--nosprites] [--nostyles] [--nocolor]` → `build/demo/wire/dbew-demo[-blitz].d81` (builds both libs first; `--blitz`: Blitz! improved runtime, fast math auto). Demo data: map `demo/demo.toml` (abyss patched to walkable), DWG from `demo/wire/view.toml` at bank 1 `$6000`, goblins at `$4800`.
+- `dbe0.2.lib` must stay byte-identical when `engine/map.s` changes for the wireframe lib (compare md5 before / after).
+
+## Wireframe tests (`dbew`)
+
+- `node wire/test/sim_view.js` — sim65 parity with `wire.js` (bitmap, row masks, attributes, sprite count) for 17 configs (`wire/test/views.js`; `demo*` follow `demo/wire/view.toml`), plus boundary, loader and limit checks; prints cycles per render. `--only <config>`, `--full --no-cycles`, `--max`, `--phases`.
+- `node wire/test/vice_wire.js --mode full --plain` — the lib in VICE (VRAM, registers, transfer extents, accesses) for hires, double, small.
+- `node wire/test/vice_demo.js --blitz --sprites --styles` — key tour of the demo, both VRAM pages compared with the model at every prompt, ms per animated key; `--z64k --shots DIR --at 0,11,22,29` for Z64K screenshots (visual checks only there).
+- `node wire/test/prof_view.js <config>` — cycle profile per routine.
+- VICE monitor ports 6640–6644 (`--port`, `DBE_VICE_PORT`), never 6510; event driven, no sleeps; kill only own PIDs.
+- Record new timings in the spec section of the change (with commit and date); baselines come from there.
+
+
 ## Tests
 
 - Only run tests related to the change. Which ones follows from the changed code and its callers. Example: a change to the VMC row loop affects the VMC/VMF/VCL/VMS tests, not the drawing tests (`VDL`/`VDR`/`VDB`), which do not use that code.
