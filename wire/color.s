@@ -11,6 +11,7 @@
 
 ch      = W3V+84        ; rcol2: largest OYT / smallest OYB of the cell
 cl      = W3V+85
+c2l     = W3V+86        ; rcol2: layer-2 ramp index of the cell (layer2 = "depth"), $FF: fixed layer-2 colour
 cx0     = W3V+87        ; temporaries
 cc      = W3V+88        ; cell column
 spc     = W3V+89        ; blit: ramp index + 1 of the sprite (stored by the blit sites)
@@ -140,9 +141,15 @@ rcol2:  bit     cl_on
         lda     w4f
         beq     rc2_q
         lda     cl_l2
-        bmi     rc2_q           ; no layer-2 colour ($FF)
+        cmp     #$FF
+        beq     rc2_q           ; no layer-2 colour ($FF)
+        ldx     #$FF            ; c2l = $FF (fixed colour; "depth" sets it per cell)
+        stx     c2l
+        cmp     #$FE
+        beq     :+              ; layer2 = "depth" ($FE)
         ldx     cl_n            ; ramp[n] = layer-2 colour (colc = n: cell column mostly inside an opening)
         sta     cl_ramp,x
+:
         lda     cmax            ; cx0 = end cell (cmax + 1) / PPC
         sec
         adc     #0
@@ -177,7 +184,22 @@ rc2_x:  lda     OCEL,x
         txa
         and     #PPC-1
         bne     rc2_x
-        lda     cl              ; r1 = AH if min OYB = VH, else min OYB >> 3
+        bit     cl_l2           ; layer2 = "depth" ($FE; colours are < $80): c2l = chi[largest OW2 high byte of the cell]
+        bpl     rc2_f
+        lda     #0
+        sta     c2l
+:       dex
+        lda     OW2H,x
+        cmp     c2l
+        bcc     :+
+        sta     c2l
+:       txa
+        and     #PPC-1
+        bne     :--
+        ldx     c2l
+        lda     chi,x
+        sta     c2l
+rc2_f:  lda     cl              ; r1 = AH if min OYB = VH, else min OYB >> 3
         cmp     d_vh
         lda     cl_ah
         bcs     :+
@@ -209,8 +231,11 @@ rc2_x:  lda     OCEL,x
         lda     colc,y          ; zt = column index + 1
         adc     #0              ; C = 1
         sta     zt
-        lda     cl_n
-        sta     colc,y
+        lda     cl_n            ; colc = n (fixed colour) or c2l ("depth")
+        cmp     c2l
+        bcc     :+
+        lda     c2l
+:       sta     colc,y
         ldx     #0
 rc2_il: cpx     ch
         bcc     rc2_im
@@ -238,7 +263,14 @@ rc2_r0: cpx     cl
         sta     ZP0
         lda     exrh,x
         sta     ZP0+1
-        lda     (ZP0),y
+        lda     (ZP0),y         ; sprite mark m (0: none) -> $80 | min(m, c2l + 1); fixed colour (c2l = $FF): $80 | m
+        clc
+        sbc     #0              ; m - 1 (m = 0: $FF)
+        cmp     c2l
+        bcc     :+
+        lda     c2l
+:       clc
+        adc     #1
         ora     #$80
         sta     (ZP0),y
         jsr     xext

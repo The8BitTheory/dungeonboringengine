@@ -57,6 +57,7 @@ export function parseWire(text) {
     aspect: num(vp, 'pixel_aspect', mode === MODE_HIRES ? 0.4167 : 0.8333, 0.1, 4),
     near: num(vp, 'near', 0.25, 0.05, 0.45),
     depth: num(vp, 'depth', 6, 1, 12),
+    thick: num(vp, 'thick_edges', 0, 0, 12),            // vertical edges 2 columns wide where Z < thick_edges (0 = off)
     turn: num(an, 'turn_steps', 4, 1, 8),
     steps: num(an, 'step_steps', 4, 1, 8),
     adapt: num(an, 'adapt_sprites', 0, 0, 255),
@@ -73,8 +74,9 @@ export function parseWire(text) {
 }
 
 /**
- * W5: [color] ramp = [c0, c1, ...] (1 ... 8 RGBI colours 0 ... 15, nearest first), layer2 = c (optional, W4 cells inside an
- * opening) -> {ramp, layer2 (null = none)}.
+ * W5: [color] ramp = [c0, c1, ...] (1 ... 8 RGBI colours 0 ... 15, nearest first), layer2 (optional, W4 cells inside an
+ * opening): a colour c (fixed) or "depth" (ramp colour of the surface behind the opening, 2026-11-29) -> {ramp, layer2
+ * (null = none, 0 ... 15 or 'depth')}. DWG colour table byte 1: $FF none, $FE "depth", else the colour.
  */
 export function parseColor(c) {
   const ramp = c.ramp;
@@ -82,7 +84,7 @@ export function parseColor(c) {
     throw new WireError('[color] ramp: 1 ... 8 colours 0 ... 15');
   }
   const l2 = c.layer2 === undefined ? null : c.layer2;
-  if (l2 !== null && !(Number.isInteger(l2) && l2 >= 0 && l2 <= 15)) throw new WireError('[color] layer2: colour 0 ... 15');
+  if (l2 !== null && l2 !== 'depth' && !(Number.isInteger(l2) && l2 >= 0 && l2 <= 15)) throw new WireError('[color] layer2: colour 0 ... 15 or "depth"');
   return { ramp: ramp.slice(), layer2: l2 };
 }
 
@@ -290,7 +292,7 @@ export function bakeDwg(cfg) {
     cfg.turn, cfg.steps, npose, cfg.adapt, ...le16(oYT), ...le16(oYB), ...le16(oDir), ...le16(total), ...le16(cam.k),
     ...le16(oSty), ...le16(hz256 & 0xFFFF),
     ...le16(Math.round(cam.fx * 64)), ...le16(Math.round(cam.fy * cfg.wallHeight / cam.k * 1048576 * cfg.eye)),
-    Math.round(cfg.near * 256), 0, ...le16(oCol)]);
+    Math.round(cfg.near * 256), cfg.thick ? Math.max(1, Math.min(255, Math.round(cam.k / (cfg.thick * 256)))) : 0, ...le16(oCol)]);
   if (sty) c.set(sty, oSty);
   if (col) c.set(col, oCol);
   c.set(yt, oYT);
@@ -321,13 +323,13 @@ export const colorThresholds = (k, n) => Array.from({ length: n - 1 }, (_, j) =>
 
 /**
  * W5 colour table (docs/specs/W1-wireframe.md "Depth colours (W5)"), followed by the work area of VW * AH zero bytes:
- * 0 n (ramp length 1 ... 8), 1 layer-2 colour ($FF = none), 2-3 attribute offset of the origin, 4 AH (cell rows),
+ * 0 n (ramp length 1 ... 8), 1 layer-2 colour ($FF = none, $FE = "depth"), 2-3 attribute offset of the origin, 4 AH (cell rows),
  * 5-11 thresholds t_1 ... t_7 (W high bytes), 12-19 ramp (8 bytes).
  */
 function colorTable(cfg, k) {
   const C = cfg.color, n = C.ramp.length;
   const t = new Uint8Array(CTAB + cfg.vw * cellRows(cfg.height));
-  t.set([n, C.layer2 === null ? 0xFF : C.layer2, ...le16(attrOffset(cfg.origin, cfg.stride)), cellRows(cfg.height)]);
+  t.set([n, C.layer2 === null ? 0xFF : C.layer2 === 'depth' ? 0xFE : C.layer2, ...le16(attrOffset(cfg.origin, cfg.stride)), cellRows(cfg.height)]);
   colorThresholds(k, n).forEach((v, j) => { t[5 + j] = v; });
   C.ramp.forEach((v, i) => { t[12 + i] = v; });
   return t;
@@ -343,9 +345,10 @@ export function colorIndex(C, w) {
 /**
  * Attribute bytes of a frame (VW x AH, row by row; low nibble = colour of the 1 bits, high nibble 0 = black).
  * Per cell (r, c): base = ramp index of the largest W of its columns (no surface: n - 1); W4 cells whose pixels all lie
- * inside an opening (L.in for all columns and rows of the cell) have base = n (colour layer2); sprite cells (marks: ramp
- * index of the nearest sprite that wrote a pixel of the cell, 255 = none): index = min(base, mark). Colour = ramp[index],
- * index n = layer2.
+ * inside an opening (L.in for all columns and rows of the cell) have base = n (fixed colour layer2) or, with layer2 =
+ * "depth", base = ramp index of the largest layer-2 W (L.w2) of the cell's columns (no surface behind: n - 1); sprite cells
+ * (marks: ramp index of the nearest sprite that wrote a pixel of the cell, 255 = none): index = min(base, mark).
+ * Colour = ramp[index], index n = layer2.
  */
 function colorize(d, wbuf, L, marks) {
   const C = d.color, vw = d.vw, vh = d.vh, ah = cellRows(vh), ppc = d.mode === MODE_HIRES ? 8 : 4;
@@ -354,6 +357,8 @@ function colorize(d, wbuf, L, marks) {
     let w = 0;
     for (let x = ppc * c; x < ppc * c + ppc; x++) w = Math.max(w, wbuf[x]);
     const ci = colorIndex(C, w);
+    let w2 = 0;                                       // layer2 = "depth": largest layer-2 W of the cell column
+    if (L && C.l2 === 'depth') for (let x = ppc * c; x < ppc * c + ppc; x++) if (L.cell[x]) w2 = Math.max(w2, L.w2[x]);
     for (let r = 0; r < ah; r++) {
       let base = ci;
       if (L && C.l2 !== null) {
@@ -361,7 +366,7 @@ function colorize(d, wbuf, L, marks) {
         for (let x = ppc * c; x < ppc * c + ppc && inside; x++) {
           for (let y = 8 * r; y < Math.min(8 * r + 8, vh); y++) if (!L.in(x, y)) { inside = false; break; }
         }
-        if (inside) base = C.n;
+        if (inside) base = C.l2 === 'depth' ? colorIndex(C, w2) : C.n;
       }
       const idx = Math.min(base, marks ? marks[r * vw + c] : 255);
       attr[r * vw + c] = idx === C.n ? C.l2 : C.ramp[idx];
@@ -393,7 +398,7 @@ export function parseDwg(c) {
   };
   d.yt = c.subarray(u16(16), u16(16) + 512);
   d.hz256 = s16(c[28], c[29]);
-  d.fx64 = u16(30); d.cfloor = s16(c[32], c[33]); d.near256 = c[34];
+  d.fx64 = u16(30); d.cfloor = s16(c[32], c[33]); d.near256 = c[34]; d.thick = c[35];
   d.styles = null;
   if (u16(26)) {
     const o = u16(26), n = c[o];
@@ -418,7 +423,7 @@ export function parseDwg(c) {
   d.color = null;
   if (u16(36)) {                                      // W5: colour table, work area behind it
     const o = u16(36), n = c[o];
-    d.color = { n, l2: c[o + 1] === 0xFF ? null : c[o + 1], aoff: u16(o + 2), ah: c[o + 4], thr: [...c.subarray(o + 5, o + 4 + n)],
+    d.color = { n, l2: c[o + 1] === 0xFF ? null : c[o + 1] === 0xFE ? 'depth' : c[o + 1], aoff: u16(o + 2), ah: c[o + 4], thr: [...c.subarray(o + 5, o + 4 + n)],
       ramp: [...c.subarray(o + 12, o + 12 + n)], work: o + CTAB };
   }
   d.yb = c.subarray(u16(18), u16(18) + 512);
@@ -631,6 +636,10 @@ function edges(d, wbuf, idb, bm, st, L = null) {
       const te = T(xe), be = B(xe);
       const y0 = te === NOEDGE ? 0 : te, y1 = be === NOEDGE ? vh - 1 : be;
       for (let y = y0; y <= y1; y++) plot(xe, y);
+      // thick edges (DWG byte 35; layer 2 too, clipped to the opening): near surface (W high byte >= thick), second
+      // column inside the nearer surface
+      const xs = xe === x ? x - 1 : x + 2;
+      if (d.thick && (wbuf[xe] >> 8) >= d.thick && xs >= 0 && xs < nc) for (let y = y0; y <= y1; y++) plot(xs, y);
     }
   }
 }

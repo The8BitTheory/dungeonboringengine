@@ -405,7 +405,8 @@ for (const C of CONFIGS) {
 // all other parity tests: the demo views mostly have gyb = VH, and a white sprite line on the outline row changes nothing).
 // Views facing an arch with gyb < VH, the object behind it.
 {
-  const cases = [['demo-styled-col-spr', [[13, 8, 0]], [2, 3]], ['hires-styled-col-spr', [[13, 7, 0], [13, 8, 0]], [1, 2, 3]]];
+  const cases = [['demo-styled-col-spr', [[13, 8, 0]], [2, 3]], ['hires-styled-col-spr', [[13, 7, 0], [13, 8, 0]], [1, 2, 3]],
+    ['hires-styled-dep-spr', [[13, 7, 0], [13, 8, 0]], [1, 2, 3]]];
   for (const [name, posl, js] of cases) {
     const cfg = W.parseWire(viewOf(name));
     const dw = W.bakeDwg(cfg).content, d = W.parseDwg(dw);

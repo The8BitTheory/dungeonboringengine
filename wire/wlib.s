@@ -440,6 +440,7 @@ w_geomset:
         sta     rgm_h-1,x
         dex
         bne     :-
+        jsr     thgeo           ; thick vertical edges on / off (DWG byte 35)
         jsr     clgeo           ; W5: colour table, chi, blit sites (ZP0 = DWG)
         jsr     qsinit          ; W2 quarter-square tables ($F500-$F8FF)
         lda     #1

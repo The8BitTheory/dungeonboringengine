@@ -5,6 +5,14 @@
 .macro  EPIX
 .endmacro
 PMSTART0 = $80                  ; mask of the first column of a byte
+PMLAST0 = $01                   ; mask of the last column of a byte
+; THKL / THKR (thick edges): A = column mask -> mask of the column to the left / right (0: in the next byte)
+.macro  THKL
+        asl
+.endmacro
+.macro  THKR
+        lsr
+.endmacro
 PMSTART = pmh                   ; column mask by its pixel index & 7 (run start / end)
 PMEND   = pmh
 

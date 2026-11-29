@@ -664,20 +664,11 @@ re2_d:  lda     o_id            ; other plane: vertical edge in the column with 
         inx
 :       stx     o_xe
         jsr     cls2
-        lda     o_t             ; rows te (255: 0) ... be (255: VH - 1)
-        cmp     #255
-        bne     :+
-        lda     #0
-:       sta     o_a
-        lda     o_b
-        cmp     #255
-        bne     :+
-        ldx     d_vh
-        dex
-        txa
-:       sta     o_bv
+        jsr     r2rows
         ldx     o_xe
         jsr     vr2
+thj2 = *                        ; thick edges (thgeo): jmp thk2; off: jmp re2_n
+        jmp     re2_n
 re2_n:  ldx     o_x
         cpx     cmax
         beq     re2_e
@@ -863,3 +854,4 @@ cls2:   stx     c2x
         rts
 
         .segment XFERXSEG
+

@@ -8,6 +8,16 @@
         rol
 .endmacro
 PMSTART0 = $C0                  ; mask of the first column of a byte
+PMLAST0 = $03                   ; mask of the last column of a byte
+; THKL / THKR (thick edges): A = column mask -> mask of the column to the left / right (0: in the next byte)
+.macro  THKL
+        asl
+        asl
+.endmacro
+.macro  THKR
+        lsr
+        lsr
+.endmacro
 PMSTART = pmd                   ; column mask by its left pixel index & 7 (even entries: run start)
 PMEND   = pmde                  ; column mask by its right pixel index & 7 (odd entries: run end)
 

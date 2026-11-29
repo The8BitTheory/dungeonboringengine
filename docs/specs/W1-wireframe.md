@@ -57,6 +57,7 @@ horizon    = 72        # line of the horizon (default height / 2)
 pixel_aspect = 0.4167  # width / height of a column (hires 0.4167, double 0.8333)
 near       = 0.25      # near plane in cells; K = floor(65535 · near), W = round(K / Z)
 depth      = 6         # draw distance in cells
+thick_edges = 0        # vertical edges 2 columns wide where the surface is nearer than this (cells; 0 = off, since 2026-11-29)
 [anim]
 turn_steps = 4         # poses per 90° (T)
 step_steps = 4         # frames per step (S)
@@ -74,6 +75,8 @@ PRG file, default load address `$6000` (bank 1, up to `$7FFF`). Words little end
 Header (32 bytes): 0–1 `"D" "W"`, 2 version 1, 3 mode (0 hires, 1 double), 4 VW (bytes), 5 VH (lines), 6–7 NC
 (columns), 8–9 stride, 10–11 origin, 12 T, 13 S, 14 number of poses (T + 2 (S − 1)), 15 adapt_sprites N (0 = off, since 2026-11-29), 16–17 offset YT,
 18–19 offset YB, 20–21 offset pose directory, 22–23 total length, 24–25 K, 26–31 0.
+Later extensions: 26–27 style table (W2), 28–29 hz256, 30–31 fx · 64, 32–33 floor class, 34 near · 256 (W3), 35 thick-edge
+threshold (W high byte, 0 = off; "Grey ramp, layer-2 depth colour, thick edges"), 36–37 colour table (W5).
 
 YT, YB (512 bytes each): row of the top / bottom edge for the class k = W >> 7; 255 = outside the viewport (YT: above,
 YB: below).
@@ -1132,15 +1135,19 @@ Reverted (2026-11-29, user): P1, P2, P4 and P5 only speed up sprites and gained 
 User decisions (approved): the VDC bitmap with attributes colours the wireframe by distance. One attribute cell = one
 byte (8 native pixels: 4 logical columns in double, 8 in hires) × 8 lines (R9 = 7), background black (high nibble 0), the
 foreground (1 bits = low nibble) is the colour. Colour of a cell column = ramp colour of the nearest surface in that
-column; sprite cells take the colour of the sprite if it is nearer; W4 cells inside an opening are dark blue. Optional
+column; sprite cells take the colour of the sprite if it is nearer; W4 cells inside an opening are dark blue (since 2026-11-29:
+the demo uses `layer2 = "depth"`, the colour of the surface behind the opening, and a grey ramp; see "Grey ramp, layer-2 depth
+colour, thick edges"). Optional
 and data-driven: a DWG without `[color]` renders exactly as before (monochrome, no attribute work).
 
 ### view.toml and model (normative: `colorize`, `colorIndex`, the marks of `blit` in `wire.js`)
 
 ```toml
 [color]
-ramp   = [15, 7, 3, 6, 2, 2]  # 1 ... 8 RGBI colours, nearest first (demo: white, light cyan, light blue, dark cyan, dark blue)
-layer2 = 2                    # optional: colour of the W4 cells inside an opening
+ramp   = [15, 7, 3, 6, 2, 2]  # 1 ... 8 RGBI colours, nearest first (demo until 2026-11-29: white, light cyan, light blue,
+                              # dark cyan, dark blue; since then [15, 15, 14, 14, 1, 1]: white, light grey, dark grey)
+layer2 = 2                    # optional: colour of the W4 cells inside an opening, or "depth" (since 2026-11-29: ramp colour of
+                              # the surface behind the opening, rule 3)
 ```
 
 Limits (`bakeDwg`): NC ≤ 256 (colour RAM of the lib, a column index fits in X) and the origin on a cell row (origin line
@@ -1156,7 +1163,8 @@ multiple of 8; the attribute cells are aligned to the screen rows). `render()` r
    a threshold) costs ≈ 110 more bytes of code, which the lib does not have.
 2. base = colorIndex(max W of the cell's columns) (layer 1, `wbuf`).
 3. W4: if the frame has clip columns, `layer2` is set and every pixel of the cell lies inside an opening
-   (`L.in(x, y)` for all its columns and rows): base = n (the layer-2 "index", farther than every ramp entry).
+   (`L.in(x, y)` for all its columns and rows): base = n (the layer-2 "index", farther than every ramp entry); with
+   `layer2 = "depth"` base = colorIndex(largest layer-2 W `L.w2` of the cell's columns) instead (no surface behind: n − 1).
 4. Sprites: every pixel a blit writes (mask bit 1, inside the viewport, visibility test passed, set or cleared) marks its
    cell with colorIndex(W of the sprite); per cell the smallest mark counts (nearest sprite).
 5. index = min(base, mark); colour = ramp[index], index n = layer2.
@@ -1168,7 +1176,8 @@ window, which then is dark blue, its frame not).
 
 ### DWG and VRAM
 
-Header 36–37 = offset of the colour table (0 = none). Colour table (20 bytes): 0 n, 1 layer-2 colour ($FF = none), 2–3
+Header 36–37 = offset of the colour table (0 = none). Colour table (20 bytes): 0 n, 1 layer-2 colour ($FF = none, $FE =
+"depth"), 2–3
 attribute offset of the origin `(origin div (8 stride)) · stride + origin mod stride`, 4 AH, 5–11 thresholds t_1 … t_7
 (W high bytes), 12–19 ramp (8 bytes). Directly behind the table the **work area** of VW · AH zero bytes (part of the DWG
 file and its length; the CLI's $6000–$7FFF check includes it): the lib keeps the sprite / opening marks there.
@@ -1187,6 +1196,7 @@ view origin 1 282 (line 16, byte 2), frame `vdr 14,14,292,148,1` / `vdr 12,12,29
 - **GEOMSET** (`clgeo`, `clexr`, color.s): copies the table to `clt` (WBSS), work area address `clwk`, builds `chi`
   (256 bytes: ramp index per W high byte) and the work area row pointers `exrl/exrh`, patches the blit sites on (jsr,
   branch offset 0) or off (bit abs, branch over the mark store). `cl_on` bit 7 = colour.
+- (`layer2 = "depth"`, `rcol2` per cell instead of n: see "Grey ramp, layer-2 depth colour, thick edges".)
 - **Render** (sim65-tested): `rcol0` after `rspr`: mark ranges `elo/ehi` (per cell row: cells [lo, hi) that may hold
   marks) empty, `colc[c]` = chi[largest W high byte of the cell's columns] (`CMAXH` per mode). Blit (mode files): per
   sprite `spc` = chi[W high] + 1 and the mark ranges of its cell rows (visible bytes b_bf … b_bl), per line the row pointer
@@ -1491,3 +1501,108 @@ Free bytes after A–F (normal build; counter builds `-DXCOUNT` in parentheses w
 | WBSS ($E000–$E7FF) | 25 (23) | 5 (3) |
 | LDR ($8000–$9F3F, dbew.ini) | 6 301 | 6 348 |
 
+## Grey ramp, layer-2 depth colour, thick edges (2026-11-29, on top of 40d09e7)
+
+User decisions 2026-11-29 (approved look; the model is normative, `colorize` and `edges` in `wire.js`):
+
+1. Colours only white / light grey / dark grey: `demo/wire/view.toml` `[color] ramp = [15, 15, 14, 14, 1, 1]` (Z < 2.5
+   white, < 4.5 light grey, else dark grey).
+2. `[color] layer2 = "depth"` (DWG colour table byte 1 = `$FE`): a W4 cell completely inside an opening (rule 3 of W5) gets
+   base = colorIndex(largest layer-2 W `L.w2` of the cell's columns) instead of the fixed index n; no surface behind
+   (`L.w2` = 0): n − 1. Sprites as before: index = min(base, mark). A numeric `layer2` (fixed colour, index n) and no
+   `layer2` work as before.
+3. Window cross removed (`[styles.3]` lines: frame only; data only).
+4. Thick vertical edges: `[viewport] thick_edges = 2.5` (cells) → DWG header byte 35 = round(K / (thick_edges · 256)),
+   a W high-byte threshold (0 = off). In `edges()`, at a vertical edge between two planes (`else if (id || id2)`, edge
+   column xe = the one with the larger W) with (W[xe] >> 8) ≥ byte 35, a second column xs = xe − 1 (edge in x) or
+   xe + 1 (edge in x + 1), i.e. inside the nearer surface, gets the same rows y0 … y1 when 0 ≤ xs < NC. This applies to
+   the main pass and to the W4 layer-2 pass (W = `L.w2`, pixels clipped by `L.in` like every layer-2 pixel). Pattern
+   lines, opening outlines and the floor / ceiling edges stay one column wide.
+
+### Lib
+
+- **GEOMSET** (`thgeo`, loader, before `clgeo`): byte 35 → immediate of `cmp #thick` at `thc0`, `thc1`, `thc2`; the jumps
+  `thj0` / `thj1` (render.s `escan_xe0` / `escan_xe1`, after `vedge`) and `thj2` (w4.s `re2_d`, after `vr2`) point to
+  `thk0` / `thk1` / `thk2`, or with byte 35 = 0 to the normal continuation (`escan_new`, `re2_n`). The decision is made
+  once per GEOMSET; a DWG without thick edges pays one `jmp` per vertical edge (`escan_xe0` had that jmp already).
+- **Main pass** (`thk0`, `thk1`, XFERX): the W high byte of the edge column comes from the run class (`ccl8:ccl` for x,
+  `ncl8:ncl` for x + 1, class = W >> 7) as `lda ccl8 / lsr / lda ccl / ror`, no extra table reads or patched sites.
+  The column x − 1 / x + 2 is derived from `zxb` / `zmsk` of the edge column (`THKL` / `THKR` of the mode file: mask
+  shifted by one column; 0 → previous byte with `PMLAST0` / next byte with `PMSTART0`); bounds: byte 0 for x − 1, byte VW
+  for x + 2 (NC = PPC · VW). Rows: `vedge` again with the same top / bottom (`ct`/`cb` or `nt`/`nb`); `vrun` keeps the
+  row group masks.
+- **Layer 2** (`thk2`, XFERX): OW2H of the edge column ≥ thick → column o_x − 1 (edge in o_x; none at 0) or o_x + 2
+  (none at 256), only if OCEL ≠ 0 (a non-clip column has OCEL = 0, also beyond NC), rows again from o_t / o_b
+  (`r2rows`, now a subroutine shared with the edge itself; `vr2` clips them to the opening).
+- **Colour** (`rcol2`, color.s): byte `$FE` no longer counts as "no layer-2 colour" (the test is `cmp #$FF`). Per frame
+  `c2l` (W3V+86, was free) = `$FF`; with "depth", per cell that passed the all-clip-columns test, `c2l` = chi[largest OW2H
+  of its columns] (one `bit cl_l2` per cell; a fixed colour skips the loop). Mostly-inside cell columns (audit B):
+  colc = min(n, c2l) (fixed: n, as before; depth: c2l). Inside rows of the other cells: mark = $80 | min(m, c2l + 1)
+  computed as (m − 1 mod 256) vs c2l, i.e. a fixed colour still stores $80 | m ($80 without a sprite = layer-2 colour)
+  and "depth" stores $80 | (c2l + 1) or the nearer sprite. `xattr` (transfer) and the mark encoding are unchanged.
+
+### Tests
+
+- `sim_view.js`: the `demo*` configs follow `demo/wire/view.toml` (grey ramp, `layer2 = "depth"`, thick edges 2.5, no
+  window cross). New: `hires-styled-dep-spr` (hires 256 × 148 colour view with the grey ramp, "depth", thick edges 2.5)
+  and `demo-styled-l2-spr` (demo view with the old fixed layer-2 colour 2 and old ramp, no thick edges). Fixed layer2 +
+  thick 0: `hires-styled-col-spr`, `demo-styled-l2-spr`; thick 0 without colour: hires, double, hires-styled,
+  double-styled (+ -spr). All 17 configurations byte-identical (bitmap, masks, attributes, nbl). The boundary test
+  ("sprite lines at the opening rows") also runs on `hires-styled-dep-spr` (111/111). `--full --no-cycles`:
+  demo-styled-col 3 024 direct + 8 196 VIEW frames, demo-styled-col-spr 3 024, hires-styled-dep-spr 3 528, all equal.
+  Loader check, E_MODE / limit checks unchanged and green.
+- Mutation checks (each must fail): `thk2` off → demo-styled-col and hires-styled-dep-spr fail (layer-2 thick pixels);
+  `thk0`/`thk1` off → demo and hires-styled-dep-spr fail; "depth" loop skipped → attribute failures in both colour
+  configs.
+- VICE `vice_wire.js --mode full --plain`: hires, double, small 67/67 equal (100.5 / 84.8 / 90.9 ms per VIEW, CIA
+  100.8 / 85.0 / 91.2 ms; before 100.7 / 85.0 / 91.2 ms CIA). The counter builds (`-DXCOUNT`) link.
+- VICE `vice_demo.js --blitz --sprites --styles`: all 72 prompts equal incl. attributes.
+- Z64K (`vice_demo.js --sprites --styles --z64k --at 0,7,13,22,29`): start room (window frame without cross, near corner
+  with a thick white edge), corridor (light grey end wall), the arch at 13,7 N with the goblin behind it (goblin, far wall and
+  windows behind the opening light grey by depth, arch edges thick white), the goblin close (white). PNGs in the session
+  scratchpad `greyz/` (not kept).
+- `dbe0.2.lib` byte-identical (md5 2757b277…).
+
+### Measurements (2026-11-29, 40d09e7 + working tree)
+
+sim65, `sim_view.js` default subset, avg cycles per render. "A–F" = the recorded numbers of "Audit A–F built" (the demo
+configs there use the old view: cyan ramp, fixed layer 2, window cross, no thick edges, so they are not the same scene);
+"no thick" = the same lib and view with `thick_edges` removed (temporary configs, measured once):
+
+| config | A–F (old view) | now | no thick | thick cost |
+|---|---|---|---|---|
+| demo | 72 985 | 75 944 | 72 989 | +2 955 (+4.0 %) |
+| demo-styled | 118 513 | 113 898 | 111 857 | +2 041 (+1.8 %) |
+| demo-styled-spr | 260 765 | 256 087 | – | – |
+| demo-col | 75 605 | 78 530 | – | – |
+| demo-styled-col | 122 622 | 118 352 | 116 311 | +2 041 (+1.8 %) |
+| demo-styled-col-spr | 272 315 | **267 985** | 265 944 | +2 041 (+0.8 %) |
+| demo-styled-l2-spr (fixed layer 2, no thick) | – | 265 684 | | |
+| hires / double | 101 038 / 90 365 | 101 048 / 90 371 | | |
+| hires-styled / double-styled | 178 479 / 156 024 | 178 466 / 156 025 | | |
+| hires-spr / double-spr | 489 212 / 301 084 | 488 748 / 300 981 | | |
+| hires-styled-spr / double-styled-spr | 578 427 / 374 273 | 577 986 / 374 170 | | |
+| hires-styled-col-spr (fixed layer 2) | 618 021 | 617 638 | | |
+| hires-styled-dep-spr | – | 619 483 | 618 021 | +1 462 (+0.2 %) |
+
+The removed window cross saves ≈ 6 700 cycles per styled demo frame (demo-styled 118 513 → 111 857 without thick edges).
+Cost of "depth" against a fixed layer-2 colour: demo-styled-col-nt-spr 265 944 vs demo-styled-l2-spr 265 684 (+260), hires
+618 021 vs 617 638 (+383). The configurations without thick edges and colour are unchanged (±0.1 %, code layout); the
+thick code lies at the end of XFERX so that the blit code does not move (a first placement before `w4.s` shifted it and
+cost ≈ +1 100 cycles in the hires sprite configs).
+
+VICE `vice_demo.js --blitz --sprites --styles`: **mean 266 ms per animated key (steps 275, turns 239)**; baseline 40d09e7
+268 ms (277 / 241). Slowest keys 590 / 558 / 554 ms (keys 29 S, 22 W, 33 W, at 13,7 N through the arch with goblins), before
+608 / 557 / 552; then 510, 487, 467 ms (6,12 E; 10,11 N; 7,12 E), before 498, 476, 465. The thick edges (≈ +1 ms per frame)
+and the removed cross (≈ −3 ms per styled frame) roughly cancel.
+
+Free bytes (normal build; counter builds `-DXCOUNT` in parentheses where different):
+
+| segment | double (dbew.lib) | hires (dbew-h.lib) |
+|---|---|---|
+| XFERX ($9F40–$AFFF) | 1 014 → 793 (1 118) | 1 018 → 799 (1 124) |
+| XFER ($B000–$B3FF) | 168 | 158 |
+| CODE ($B400–$DFFF) | 118 → 136 (`r2rows` shared) | 194 → 212 |
+| LOW ($1300–$1BFF) | 49 | 49 |
+| WBSS ($E000–$E7FF) | 25 (23) | 5 (3) |
+| LDR ($8000–$9F3F, dbew.ini) | 6 301 → 6 229 (`thgeo`) | 6 348 → 6 276 |

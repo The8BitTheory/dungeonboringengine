@@ -1836,12 +1836,15 @@ escan_xe0:
         lda     ct
         ldx     cb
         jsr     vedge
+thj0 = *                        ; thick edges (thgeo, GEOMSET): jmp thk0; off (DWG byte 35 = 0): jmp escan_new
         jmp     escan_new
 escan_xe1:
         jsr     ecolx1
         lda     nt
         ldx     nb
         jsr     vedge
+thj1 = *                        ; thick edges: jmp thk1; off: jmp escan_new
+        jmp     escan_new
 escan_new:                      ; the next run starts at x + 1
         lda     ncl
         sta     ccl
@@ -5123,6 +5126,33 @@ qset:   sta     qb
         sta     QP2+1
         rts
 
+        .segment LDRSEG
+; GEOMSET (loader; ZP0 = DWG): thick threshold into thc0 / thc1 / thc2, jumps thj0 / thj1 / thj2 on or off
+thgeo:  ldy     #35
+        lda     (ZP0),y
+        ldx     #0
+        tay
+        beq     :+
+        sta     thc0+1
+        sta     thc1+1
+        sta     thc2+1
+        ldx     #6
+:       lda     thgt,x
+        sta     thj0+1
+        lda     thgt+1,x
+        sta     thj0+2
+        lda     thgt+2,x
+        sta     thj1+1
+        lda     thgt+3,x
+        sta     thj1+2
+        lda     thgt+4,x
+        sta     thj2+1
+        lda     thgt+5,x
+        sta     thj2+2
+        rts
+thgt:   .word   escan_new, escan_new, re2_n     ; off
+        .word   thk0, thk1, thk2                ; on
+
         .segment XFERXSEG       ; bank 1 RAM $9F40-$AFFF (lib file; runs with I/O on or off)
         .include "w4.s"         ; W4: openings
 .ifdef HIRES
@@ -5131,4 +5161,88 @@ qset:   sta     qb
         .include "mode_d.s"
 .endif
         .include "color.s"      ; W5: depth colours
+
+; ---------------------------------------------------------------- thick vertical edges (DWG header byte 35; model: edges())
+; A vertical edge whose surface has W high byte >= thick (byte 35) gets a second column inside that surface: x - 1 for
+; the edge in column x, x + 2 for the edge in x + 1, over the same rows, if it lies inside 0 ... NC - 1. Byte 35 = 0: thgeo
+; points thj0 / thj1 (render), thj2 (redges2) to the normal continuation, so a DWG without thick edges pays nothing.
+        .segment XFERXSEG
+thk0:   lda     ccl8            ; W high byte of column x = class (ccl8:ccl = W >> 7) >> 1
+        lsr
+        lda     ccl
+        ror
+thc0 = *
+        cmp     #0              ; thick (thgeo)
+        bcc     thk_e
+        lda     zmsk            ; column x - 1 (zxb / zmsk = column x, kept by vedge)
+        THKL
+        bne     :+
+        lda     zxb
+        beq     thk_e           ; x = 0
+        dec     zxb
+        lda     #PMLAST0
+:       sta     zmsk
+        lda     ct
+        ldx     cb
+        jsr     vedge
+thk_e:  jmp     escan_new
+thk1:   lda     ncl8            ; W high byte of column x + 1
+        lsr
+        lda     ncl
+        ror
+thc1 = *
+        cmp     #0
+        bcc     thk_e
+        lda     zmsk            ; column x + 2
+        THKR
+        bne     :+
+        ldx     zxb
+        inx
+        cpx     d_vw
+        bcs     thk_e           ; x + 2 >= NC (NC = PPC VW)
+        stx     zxb
+        lda     #PMSTART0
+:       sta     zmsk
+        lda     nt
+        ldx     nb
+        jsr     vedge
+        jmp     escan_new
+
+; rows te (o_t, 255: 0) ... be (o_b, 255: VH - 1) of a vertical edge -> o_a, o_bv (uses Y)
+r2rows: lda     o_t
+        cmp     #255
+        bne     :+
+        lda     #0
+:       sta     o_a
+        lda     o_b
+        cmp     #255
+        bne     :+
+        ldy     d_vh
+        dey
+        tya
+:       sta     o_bv
+        rts
+
+; thick edges in layer 2 (thgeo; model edges() with L): W2 high byte of the edge column o_xe >= thick -> the same rows in
+; column o_x - 1 (edge in o_x) or o_x + 2 (edge in o_x + 1), if that is a clip column; clipped to its opening by vr2
+thk2:   ldx     o_xe
+        lda     OW2H,x
+thc2 = *
+        cmp     #0              ; thick (thgeo)
+        bcc     thk2_e
+        cpx     o_x
+        bne     :+
+        dex                     ; column x - 1 (x = 0: none)
+        cpx     #$FF
+        bne     thk2_c
+        beq     thk2_e
+:       inx                     ; column x + 2 (256: none; OCEL = 0 at and beyond NC)
+        beq     thk2_e
+thk2_c: lda     OCEL,x
+        beq     thk2_e
+        stx     o_xe
+        jsr     r2rows          ; (vr2 clipped o_a / o_bv; o_t / o_b are still those of the edge column)
+        ldx     o_xe
+        jsr     vr2
+thk2_e: jmp     re2_n
         .segment LIBSEG
