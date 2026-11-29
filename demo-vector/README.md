@@ -10,7 +10,7 @@ the model `tools/js/core/wire.js` (sim65 parity, see [AGENTS.md](../AGENTS.md)),
 | `build.js` | builds `build/demo-vector/vector-demo[-blitz]-NNN.d81` (`--blitz`, `--nosprites`, `--nostyles`, `--nocolor`, `--keys S`); NNN = build index, counter in `.build-index` (not in git), also in the disk name |
 | `demo.bas` | the game program (BASIC 7 + VDC-BASIC v3, calls the lib with `sys 3331,f,x,y`; `@S:` lines only with sprites) |
 | `map.toml` | the map (copy of `demo/demo.toml` with the abyss as walkable floor) |
-| `view.toml` | wireframe view: viewport, depth 4, camera_back 0.35, animation, wall styles, grey depth colours, thick edges, floor dots (`[floor]`, 4 dots per cell up to 3 cells ahead), `tile_seams` off |
+| `view.toml` | wireframe view: viewport, depth 4, camera_back 0.45, wall height 1.0, animation, wall styles, grey depth colours, thick edges, floor dots (`[floor]`, 4 dots per cell up to 3 cells ahead), `tile_seams` off |
 | `goblin.toml` | goblin sprite set (image from `demo/build.js` `makeGoblinPng`) |
 
 Build: `node demo-vector/build.js --blitz` (every build from the command line gets the next index; always hand over a
@@ -20,4 +20,4 @@ The test's goblin model reads the routes from `demo.bas` (DATA lines 620–630);
 map at run time needs the test model extended along with it.
 
 Known constraints so far: at most 2 monsters; the look of the demo view (grey depth colours, thick near edges, depth 4,
-camera 0.35 cells behind the cell centre); Blitz! compiled BASIC.
+camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASIC.

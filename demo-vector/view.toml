@@ -7,9 +7,9 @@ height   = 144
 origin   = 1282          # line 16 (attribute cell row 2), byte 2: 16 * 80 + 2
 stride   = 80
 fov      = 65
-wall_height = 1.25
+wall_height = 1.0    # 2026-11-29 (was 1.25): the wall ahead fits the view, more floor and ceiling visible
 depth    = 4
-camera_back = 0.35     # camera 0.35 cells behind the cell centre: the wall ahead at Z 0.85 fills the view with its edges
+camera_back = 0.45     # camera 0.45 cells behind the cell centre (max; 2026-11-29, was 0.35): the wall ahead at Z 0.95
 thick_edges = 2.5      # vertical wall edges 2 columns wide where the nearer surface is closer than 2.5 cells
 tile_seams = false     # vertical edge between neighbouring wall tiles of the same plane (off since 2026-11-29: floor dots instead)
 
