@@ -1063,3 +1063,19 @@ Measured (VICE, `vice_demo.js --sprites --styles --blitz`, styled + goblins, 72/
 User: frames with goblins are too slow → one animation step less: `[anim] turn_steps = 3, step_steps = 3` (2 intermediate frames per step/turn, 5 for turn-around; DWG 5 623 → 4 253 bytes). The abyss of the chamber (x 14-17, y 8-9) looked like free floor (the view draws no floor) but was solid: the wire demo build maps `":"` to corridor (demo/wire/build.js), the DBE demo map is unchanged; the render tests (sim_view, prof_view, vice_wire) keep the original map.
 
 Measured (VICE, `vice_demo.js --sprites --styles --blitz`, 72/72 equal to the model): 3 steps with the old map 313 ms per animated key (steps 291, turns 385); with the walkable abyss the goblin tour takes a different path, 328 ms (steps 310, turns 385; not comparable with the 392 ms of 4 steps, other path).
+
+### Sprite path analysis (2026-11-29, sim65 prototypes on f0f65bc + 3 steps, 896 cases per demo config; not built)
+
+Measured on demo-styled-spr (every 4th case): per frame `one()` 15 calls ≈ 57 500 cycles (≈ 4 530 per listed sprite, two udiv16 ≈ 17 500 + products ≈ 16 000), blits 69 788 (off-screen 330, occluded 1 418, visible 21 186 each; visible byte loop 70 cycles per byte, ≈ 20 % of it on bytes outside the viewport, zero-mask or occluded bytes). Prototypes, each byte-identical to the model (`sim_view --full` demo-styled-spr 3528/3528, default configs 1280/1280):
+
+| # | Change | demo-styled-spr | other | Bytes |
+|---|---|---|---|---|
+| P2 | off-screen reject in `one()` before the W division (bound uq ≥ NC/2 + 1 + E[set], E from SPRITESET) | −14 119 | double-spr −10 971, hires-spr ≈ −14 500 | CODE +45, XFER +40…74, WBSS +16 |
+| P1 | blit inner loops clipped to the visible byte range + zero mask fast path (double) | −7 072 | double-spr −16 181 | XFERX +66 |
+| P5 | cheaper blit line loop (no rgm_h for VW ≤ 64, row pointer + d_vw, W4 trampoline) | −2 520 | double-spr −4 533 | XFERX +43 |
+| P4 | opaque byte ($FF mask) fast path | −1 326 | double-spr −2 525 | XFERX +47 |
+| P3 | skip W2 pattern lines without visible column | −254 | demo-styled −705 | ≈ 106 (does not fit) |
+| P6 | exact x0 test before rowof (estimated) | ≈ −600 | | ≈ 25 |
+| P7 | conservative occlusion pre-test before the W division (estimated, not recommended) | ≈ −4 000 net | | ≈ 80 |
+
+P1–P5 combined: demo-styled-spr 271 930 → 246 639 (−9.3 %), visible sprite blit 21 186 → ≈ 17 500. P1+P2+P4+P5 fit if `blsinit` moves to CODE. Rejected: index cache (phases differ), pre-shifted line buffer (≈ 96 vs 78 cycles per byte), skipping bytes covered by nearer sprites (not exact), per-line mask extents (SW v3 format change, user decision).
