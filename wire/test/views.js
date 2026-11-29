@@ -27,6 +27,12 @@ const HDEP = HCOL.replace(/^ramp = .*$/m, 'ramp = [15, 15, 14, 14, 1, 1]').repla
 const DL2 = DEMO.replace(/^ramp\s*=.*$/m, 'ramp   = [15, 7, 3, 6, 2, 2]').replace(/^layer2\s*=.*$/m, 'layer2 = 2')
   .replace(/^thick_edges\s*=.*$/m, '');
 
+// vector demo game view (demo-vector/view.toml, tile_seams); `hires-styled-seam`: hires reference with tile seams
+const VEC = readFileSync(join(HERE, '..', '..', 'demo-vector', 'view.toml'), 'utf8');
+const HSEAM = REF.replace(/^depth\s*=.*$/m, (l) => `${l}\ntile_seams = true`);
+// hires reference with floor dots (the demo-vector [floor] dots, depth 2; fov 80, view depth 4: pose rectangle <= 16 cells wide, DWG <= $2000)
+const HFLOOR = REF.replace(/^fov\s*=.*$/m, 'fov = 80').replace(/^depth\s*=.*$/m, 'depth = 4') + VEC.slice(VEC.indexOf('\n[floor]')).replace(/^depth\s*=.*$/m, 'depth = 2');
+
 export const VIEWS = {
   hires: noStyles(REF),
   double: noStyles(dbl(REF)),
@@ -39,9 +45,13 @@ export const VIEWS = {
   'hires-styled-col': HCOL,
   'hires-styled-dep': HDEP,
   'demo-styled-l2': DL2,
+  vector: noColor(noStyles(VEC)),
+  'vector-styled-col': VEC,
+  'hires-styled-seam': HSEAM,
+  'hires-styled-floor': HFLOOR,
 };
 /** Config name (with optional -spr) -> view.toml text. */
 export const viewOf = (name) => VIEWS[name.replace(/-spr$/, '')];
 export const CONFIG_NAMES = ['hires', 'double', 'hires-styled', 'double-styled', 'hires-spr', 'double-spr', 'hires-styled-spr',
   'double-styled-spr', 'demo', 'demo-styled', 'demo-styled-spr', 'demo-col', 'demo-styled-col', 'demo-styled-col-spr', 'hires-styled-col-spr',
-  'hires-styled-dep-spr', 'demo-styled-l2-spr'];
+  'hires-styled-dep-spr', 'demo-styled-l2-spr', 'vector', 'vector-styled-col-spr', 'hires-styled-seam', 'hires-styled-floor-spr'];

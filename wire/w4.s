@@ -387,7 +387,7 @@ osave:  ldx     #2
         rts
 
         .segment LIBSEG         ; (render only, I/O off; was XFERX until the set-up loader freed CODE)
-; columns o_x0 ... o_x1 with idb[x] = fid: OCEL, layer 2 empty, OYT = clamp(top + 1), OYB = clamp(bottom); both lines
+; columns o_x0 ... o_x1 without the frame columns xa, xb (2026-11-29) with idb[x] = fid: OCEL, layer 2 empty, OYT = clamp(top + 1), OYB = clamp(bottom); both lines
 ; step per column (top: lr, lst, o_y, ldd; bottom: ob_*; same 2n = lD)
 .macro  OCLAMP  vlo, vhi        ; A = clamp(vhi:vlo, 0 ... VH)
         .local  c0, ch, ce
@@ -465,7 +465,21 @@ odda:   lda     ob_s            ; both opening lines horizontal (2d = 0): no DDA
         bne     :++
 :       lda     #$4C            ; jmp: skip the steps
 :       sta     odj
-        ldx     o_x0
+        lda     o_xb+1          ; frame columns xa, xb (outline) are no clip columns: xb inside -> end at xb - 1
+        bne     odda_1
+        lda     o_xb
+        cmp     o_x1
+        bne     odda_1
+        cmp     o_x0
+        beq     odda_r          ; only column xb
+        dec     o_x1
+odda_1: ldx     o_x0
+        lda     o_xa+1          ; xa < 0: column 0 lies inside
+        bne     odda_l
+        cpx     o_x1
+        beq     odda_r          ; only column xa
+        jmp     odj             ; xa >= 0: skip column xa, DDA step
+odda_r: rts
 odda_l: lda     idb,x
         cmp     fid
         bne     odda_s

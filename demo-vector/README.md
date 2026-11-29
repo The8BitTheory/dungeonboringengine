@@ -7,13 +7,14 @@ the model `tools/js/core/wire.js` (sim65 parity, see [AGENTS.md](../AGENTS.md)),
 
 | File | Content |
 |---|---|
-| `build.js` | builds `build/demo-vector/vector-demo[-blitz].d81` (`--blitz`, `--nosprites`, `--nostyles`, `--nocolor`, `--keys S`) |
+| `build.js` | builds `build/demo-vector/vector-demo[-blitz]-NNN.d81` (`--blitz`, `--nosprites`, `--nostyles`, `--nocolor`, `--keys S`); NNN = build index, counter in `.build-index` (not in git), also in the disk name |
 | `demo.bas` | the game program (BASIC 7 + VDC-BASIC v3, calls the lib with `sys 3331,f,x,y`; `@S:` lines only with sprites) |
 | `map.toml` | the map (copy of `demo/demo.toml` with the abyss as walkable floor) |
-| `view.toml` | wireframe view: viewport, depth 4, camera_back 0.35, animation, wall styles, grey depth colours, thick edges |
+| `view.toml` | wireframe view: viewport, depth 4, camera_back 0.35, animation, wall styles, grey depth colours, thick edges, floor dots (`[floor]`, 4 dots per cell up to 3 cells ahead), `tile_seams` off |
 | `goblin.toml` | goblin sprite set (image from `demo/build.js` `makeGoblinPng`) |
 
-Build: `node demo-vector/build.js --blitz`. Test: `node wire/test/vice_demo.js --game demo-vector --blitz --sprites --styles`
+Build: `node demo-vector/build.js --blitz` (every build from the command line gets the next index; always hand over a
+runnable d81 with the index in its name). Test: `node wire/test/vice_demo.js --game demo-vector --blitz --sprites --styles`
 (key tour, both VRAM pages compared with the model, ms per animated key; `--z64k --shots DIR --at 0,11,22` for screenshots).
 The test's goblin model reads the routes from `demo.bas` (DATA lines 620–630); game logic that changes the goblins or the
 map at run time needs the test model extended along with it.

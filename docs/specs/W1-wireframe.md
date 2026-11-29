@@ -76,7 +76,7 @@ Header (32 bytes): 0–1 `"D" "W"`, 2 version 1, 3 mode (0 hires, 1 double), 4 V
 (columns), 8–9 stride, 10–11 origin, 12 T, 13 S, 14 number of poses (T + 2 (S − 1)), 15 adapt_sprites N (0 = off, since 2026-11-29), 16–17 offset YT,
 18–19 offset YB, 20–21 offset pose directory, 22–23 total length, 24–25 K, 26–31 0.
 Later extensions: 26–27 style table (W2), 28–29 hz256, 30–31 fx · 64, 32–33 floor class, 34 near · 256 (W3), 35 thick-edge
-threshold (W high byte, 0 = off; "Grey ramp, layer-2 depth colour, thick edges"), 36–37 colour table (W5).
+threshold (W high byte, 0 = off; "Grey ramp, layer-2 depth colour, thick edges"), 36–37 colour table (W5), 38 tile seams (id bit 5 mask: $20 on, 0 off; "Tile seams").
 
 YT, YB (512 bytes each): row of the top / bottom edge for the class k = W >> 7; 255 = outside the viewport (YT: above,
 YB: below).
@@ -84,7 +84,7 @@ YB: below).
 Pose directory: one word per pose (offset of the pose block). Order: turn k = 0 … T − 1 (k = 0 is the cardinal view),
 forward f = 1 … S − 1 (camera at (0, f/S)), strafe right f = 1 … S − 1 (camera at (f/S, 0)).
 
-Pose block: 0 amin, 1 amax, 2 bmin, 3 bmax (signed; corner rectangle, the cells are i = amin … amax − 1,
+Pose block (14–15: offset of the floor block since "Floor dots", 0 = none): 0 amin, 1 amax, 2 bmin, 3 bmax (signed; corner rectangle, the cells are i = amin … amax − 1,
 j = bmin … bmax − 1), 4 jn (near face visible if j ≥ jn), 5 jf (far face visible if j ≤ jf), 6 il (left face
 visible if i ≥ il), 7 ir (right face visible if i ≤ ir), 8 number of near entries, 9 na = amax − amin + 1,
 10–11 offset corners, 12–13 offset near table (relative to the pose block), 14–15 0.
@@ -1632,3 +1632,67 @@ frames now show the near walls of the own cell, more transfer), slowest keys 508
 Z64K (prompts 0, 11, 22, 29): wall ahead with its edges, corner with thick edge, arch with goblin far / near. Open: the
 Z64K shot after 22 keys (13,7 N) shows bottom rows that differ from the model (floor line higher, short ticks) although
 VICE compares that prompt equal; the same was visible in the shot of 40d09e7, so not new.
+
+## Tile seams (2026-11-29, on top of 3bed604, working tree)
+
+User request (vector demo): every wall tile visibly separated, i.e. a wall of 3 tiles in a row shows the two inner
+boundaries as vertical edges, not only the outer ones.
+
+- `[viewport] tile_seams = true` → DWG header byte 38 = `$20` (0 = off; `demo/wire` off; `demo-vector` on until the
+  floor dots replaced it the same day, now off: user wants to try the dots in play first).
+- Model (`render` in `wire.js`): plane id = `$40 | (b & $1F)` (near / far) or `$80 | (a & $1F)` (left / right), was
+  `& $3F` (same ids for the small ranges of a, b); with seams bit 5 = parity of the cell along the plane (i for near / far,
+  j for left / right). Neighbouring coplanar faces then differ in id, so the edge pass draws the boundary as an ordinary
+  vertical edge (incl. the thick-edge rule); faces with equal id still never overlap (W4 clip columns, W2 visibility).
+- Lib: `fidx` (render.s, LIBSEG, 11 bytes) builds the id bits for the four sides of `cellfaces`; `thgeo` patches byte 38
+  into its `ora #` (`seamm`).
+- Tests: `wire/test/views.js` new configs `vector`, `vector-styled-col-spr` (demo-vector/view.toml), `hires-styled-seam`;
+  sim65 parity all ok (`vector-styled-col-spr` also `--full`), `demo-styled-col-spr` unchanged.
+- Measurements (sim65, 768 cases): `vector-styled-col-spr` 252 341 cycles per render vs `demo-styled-col-spr` 241 755
+  (+4.4 %); set row groups 273.5 vs 214.3 per frame (full set, +28 % transfer rows). VICE tour
+  `vice_demo.js --game demo-vector --blitz --sprites --styles` 72/72 equal: mean **303 ms** per animated key (steps 302,
+  turns 306), without seams 260 ms (steps 256, turns 270).
+
+## Floor dots (2026-11-29, on top of the tile seams, working tree)
+
+User request: anchor points for the eye while moving (long corridors), instead of the tile seams; like Dungeon Master's
+alternating floor, but fixed to the floor cells so they move with the animation frames. User decisions: **dots only, up
+to 3 cells ahead**, seams off for now.
+
+Prototype (model only, `wire/proto/floor.js`, VDC accesses with page extents over all floor cells x 4 directions x all
+poses of demo-vector): base 831 (turn) / 537 (step); tile seams 1 259 / 820; dots (4 per cell, all depths) 885 / 596;
+4 dots + 1 stroke 919 / 623; 2 dots + 2 strokes 926 / 624. Forecast for the lib: +5 ms per frame, +12–15 ms per animated key.
+
+- `[floor] dots = [[u, w], ...]` (1–8 points of a cell in view coordinates, u right, w ahead, −0.5 … 0.5 from the cell
+  centre), `depth` (rows j ≤ depth, default 3). Variant 1 (map cells with (x + y) odd) = variant 0 mirrored (u → −u).
+- DWG: pose header 14–15 = offset of the floor block: nfj (rows bmin … bmin + nfj − 1), grid ni × nfj words (offset of the
+  cell's lists from the block, 0 = none), lists n0, n0 × (column, row), n1, n1 × (column, row). Dots outside the viewport or
+  behind the near plane are dropped at bake time; row = YB formula of `edgeTables` at the dot's Z. Limits: NC ≤ 256,
+  ni ≤ 16, nfj ≤ 8 (MAXFJ).
+- Model (`floorDots` in `wire.js`, after both edge passes, before patterns / sprites): cells of the block inside the map
+  with floor style ≠ 0 and no wall; dot (x, y) drawn unless idb[x] ≠ 0 and YB[wbuf[x] >> 7] ≥ y (255 = hidden). Floor seen
+  through an opening (W4 layer 2) gets no dots (the opening face hides it).
+- Lib (render.s; code and variables in XFERX): `rflinit` (from rpose: block pointer, row limit, cell masks), `rflrow` (per
+  row of rfaces: flrow, flr), `rflrec` (rfaces, cell without faces in a floor row: tile record byte 4 = floor, tsm bit 7
+  = no wall → bit i − amin in flm_l / flm_h), `rfloor` (after redges2: grid word → list, variant by bit 0 of
+  amin + bmin + x + y + r + c, visibility by the YB class of the column, `plot`). CODE +17 bytes (rfaces branch, calls),
+  XFERX now $F92 of $10C0.
+- Tests: `views.js` configs `vector`, `vector-styled-col-spr` (demo-vector/view.toml with `[floor]`) and
+  `hires-styled-floor-spr` (reference, fov 80, depth 4, floor depth 2); full sim65 set all ok.
+- Measurements (sim65, avg cycles per render): `vector-styled-col-spr` 248 984 vs `demo-styled-col-spr` 242 495 (+6 489, +2.7 %);
+  floor off costs 740 cycles (`demo-styled-col-spr` 241 755 before). VICE tour `vice_demo.js --game demo-vector --blitz
+  --sprites --styles` 72/72 equal: mean **275 ms** per animated key (steps 271, turns 286), without dots 260 ms (forecast
+  +12–15 ms, actual +15 ms). DWG 3 651 → 5 089 bytes.
+- Build index (same day): `demo-vector/build.js` from the command line numbers its disks (`vector-demo-blitz-NNN.d81`,
+  disk name "vector demo NNN", counter `demo-vector/.build-index`).
+
+## Opening frame columns (2026-11-29, on top of "Floor dots", working tree)
+
+User report (Z64K/VICE screenshot): dark lines from behind a window cover the window frame. Cause: the frame columns
+xa = colOf(u0) and xb = colOf(u1) were clip columns; an attribute cell whose columns and rows all lay inside the opening
+took the layer-2 colour (rule 3 of W5, dark grey with `layer2 = "depth"`), so the frame line in it turned dark, and
+layer-2 pixels could land in the frame column itself. Fix (model `openings`, lib `odda` in w4.s): clip columns only
+strictly between xa and xb; the frame columns belong to the face. Cost: a few instructions per opening face, no per-column
+code; sim65 `vector-styled-col-spr` 248 984 → 248 338 cycles per render (fewer clip columns). Tests: full sim65 set all
+ok, `vice_wire.js --mode full --plain` all equal, `vice_demo.js --game demo-vector --blitz --sprites --styles` 72/72
+equal, mean 274 ms per animated key (steps 270, turns 285). Disk `build/demo-vector/vector-demo-blitz-002.d81`.

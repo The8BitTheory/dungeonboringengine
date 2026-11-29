@@ -17,7 +17,7 @@ import { parseToml } from './io/toml.js';
 
 export const MODE_HIRES = 0, MODE_DOUBLE = 1;
 export const SIDE_NEAR = 0, SIDE_FAR = 1, SIDE_LEFT = 2, SIDE_RIGHT = 3;
-export const HDR = 40, POSEHDR = 24, NEARLEN = 12;
+export const HDR = 40, POSEHDR = 24, NEARLEN = 12, MAXFJ = 8;
 export const NOEDGE = 255;
 export const MAXZF = 48;                               // W4: depth-pass faces that take part in openings / layer 2
 export const W4_FB = 0x1600, W4_NC = 256;              // W4: with openings VW * VH <= $1600, NC <= 256 (buffers $9600)
@@ -59,6 +59,7 @@ export function parseWire(text) {
     depth: num(vp, 'depth', 6, 1, 12),
     thick: num(vp, 'thick_edges', 0, 0, 12),
     back: num(vp, 'camera_back', 0, 0, 0.45),           // camera this far behind the cell centre (along the view direction)            // vertical edges 2 columns wide where Z < thick_edges (0 = off)
+    seams: !!vp.tile_seams,                             // vertical edge between coplanar faces of neighbouring cells (DWG byte 38)
     turn: num(an, 'turn_steps', 4, 1, 8),
     steps: num(an, 'step_steps', 4, 1, 8),
     adapt: num(an, 'adapt_sprites', 0, 0, 255),
@@ -68,6 +69,7 @@ export function parseWire(text) {
     styles: d.styles === undefined ? null : parseStyles(d.styles),
     openings: d.styles === undefined ? null : parseOpenings(d.styles),
     color: d.color === undefined ? null : parseColor(d.color),
+    floor: d.floor === undefined ? null : parseFloor(d.floor),
   };
   if (cfg.vw > cfg.stride) throw new WireError(`width ${cfg.vw} bytes > stride ${cfg.stride}`);
   if (cfg.adapt && cfg.steps < 3) throw new WireError(`adapt_sprites = ${cfg.adapt} needs step_steps >= 3`);
@@ -87,6 +89,22 @@ export function parseColor(c) {
   const l2 = c.layer2 === undefined ? null : c.layer2;
   if (l2 !== null && l2 !== 'depth' && !(Number.isInteger(l2) && l2 >= 0 && l2 <= 15)) throw new WireError('[color] layer2: colour 0 ... 15 or "depth"');
   return { ramp: ramp.slice(), layer2: l2 };
+}
+
+/**
+ * Floor dots (2026-11-29): [floor] dots = [[u, w], ...] (1 ... 8 points of a floor cell in view coordinates, u to the
+ * right, w ahead, -0.5 ... 0.5 from the cell centre), depth = d (cells j <= d ahead of the base cell, default 3). Variant 1
+ * (cells with (x + y) odd) is variant 0 mirrored: u -> -u. -> {dots, depth}.
+ */
+export function parseFloor(f) {
+  const dots = f.dots;
+  if (!Array.isArray(dots) || dots.length < 1 || dots.length > 8
+    || !dots.every((q) => Array.isArray(q) && q.length === 2 && q.every((v) => typeof v === 'number' && v >= -0.5 && v <= 0.5))) {
+    throw new WireError('[floor] dots: 1 ... 8 points [u, w] with -0.5 <= u, w <= 0.5');
+  }
+  const depth = f.depth === undefined ? 3 : f.depth;
+  if (!Number.isInteger(depth) || depth < 0 || depth > 12) throw new WireError('[floor] depth: 0 ... 12');
+  return { dots: dots.map((q) => q.slice()), depth };
 }
 
 /**
@@ -185,6 +203,45 @@ function cellRelevant(cfg, pose, i, j) {
   return hit && minZ <= cfg.depth + 0.5 + (cfg.back || 0);   // depth counts cells from the cell centre
 }
 
+/** Floor dot of the view point (X0 lateral, Z0 ahead, cells from the base cell centre) -> [column, row] inside the
+ *  viewport or null; the row follows the YB formula of edgeTables (floor line at depth Z). */
+function floorDot(cfg, cam, pose, X0, Z0) {
+  const [X, Z] = view(pose, X0, Z0);
+  if (Z < cfg.near) return null;
+  const sx = Math.round(cam.cx + cam.fx * X / Z);
+  const y = Math.round(cfg.horizon + cam.fy * cfg.wallHeight * cfg.eye / Z - 0.5);
+  return sx >= 0 && sx < cfg.nc && y >= 0 && y < cfg.height ? [sx, y] : null;
+}
+
+/**
+ * Floor block of a pose (pose header 14-15, 0 = none): byte 0 nfj = rows j = bmin ... bmin + nfj - 1 (j <= depth), then
+ * the grid of ni * nfj words (row by row, i = amin ... amax - 1): offset of the cell's dot lists from the block start
+ * (0 = no dot of either variant), then per cell n0, n0 x (column, row), n1, n1 x (column, row) (variant 0, variant 1).
+ * Limits of the lib: NC <= 256, ni <= 16, nfj <= 8.
+ */
+function floorBlock(cfg, cam, pose, amin, amax, bmin, bmax) {
+  const F = cfg.floor;
+  if (!F) return null;
+  const ni = amax - amin, nfj = Math.min(bmax, F.depth + 1) - bmin;
+  if (nfj <= 0) return null;
+  if (cfg.nc > 256) throw new WireError(`[floor] needs NC <= 256 (NC = ${cfg.nc})`);
+  if (ni > 16 || nfj > MAXFJ) throw new WireError(`[floor]: pose rectangle ${ni} x ${nfj} cells (at most 16 x ${MAXFJ})`);
+  const grid = new Array(ni * nfj).fill(0), lists = [];
+  let off = 1 + 2 * ni * nfj;
+  for (let r = 0; r < nfj; r++) {
+    for (let c = 0; c < ni; c++) {
+      const i = amin + c, j = bmin + r;
+      const v = [1, -1].map((m) => F.dots.map(([u, w]) => floorDot(cfg, cam, pose, i + m * u, j + w)).filter((q) => q));
+      if (!v[0].length && !v[1].length) continue;
+      const e = [v[0].length, ...v[0].flat(), v[1].length, ...v[1].flat()];
+      grid[r * ni + c] = off;
+      lists.push(...e);
+      off += e.length;
+    }
+  }
+  return Uint8Array.from([nfj, ...grid.flatMap(le16), ...lists]);
+}
+
 /** DWG v1 (docs/specs/W1-wireframe.md 4). Returns {bytes (with 2-byte load address), content, info}. */
 export function bakeDwg(cfg) {
   if (cfg.color) {                                    // W5 limits (colour RAM of the lib, attribute cells)
@@ -235,17 +292,20 @@ export function bakeDwg(cfg) {
         }
       }
     }
+    const flo = floorBlock(cfg, cam, pose, amin, amax, bmin, bmax);
     const ox = pose.ox, oz = pose.oz;
     const cull = [Math.floor(oz + 0.5) + 1, Math.ceil(oz - 0.5) - 1, Math.floor(ox + 0.5) + 1, Math.ceil(ox - 0.5) - 1];
-    const len = POSEHDR + corners.length + near.length * NEARLEN;
+    const oFlo = POSEHDR + corners.length + near.length * NEARLEN;
+    const len = oFlo + (flo ? flo.length : 0);
     const blk = new Uint8Array(len);
     blk.set([amin & 255, amax & 255, bmin & 255, bmax & 255, ...cull.map((c) => c & 255), near.length, na,
-      ...le16(POSEHDR), ...le16(POSEHDR + corners.length), 0, 0,
+      ...le16(POSEHDR), ...le16(POSEHDR + corners.length), ...le16(flo ? oFlo : 0),
       ...le16(Math.round(Math.cos(pose.theta) * 16384) & 0xFFFF), ...le16(Math.round(Math.sin(pose.theta) * 16384) & 0xFFFF),
       ...[Math.round(pose.ox * 256), Math.round(pose.oz * 256)].map((v) => v & 255),
       ...[Math.round(pose.ox * 256), Math.round(pose.oz * 256)].map((v) => (v >> 8) & 255)]);   // 20/22 ox, 21/23 oz (signed 16)
     blk.set(corners, POSEHDR);
     near.forEach((e, n) => blk.set(e, POSEHDR + corners.length + n * NEARLEN));
+    if (flo) blk.set(flo, oFlo);
     blocks.push(blk);
     info.poses.push({ kind: pose.kind, k: pose.k, amin, amax, bmin, bmax, near: near.length, bytes: len });
   }
@@ -299,7 +359,8 @@ export function bakeDwg(cfg) {
     cfg.turn, cfg.steps, npose, cfg.adapt, ...le16(oYT), ...le16(oYB), ...le16(oDir), ...le16(total), ...le16(cam.k),
     ...le16(oSty), ...le16(hz256 & 0xFFFF),
     ...le16(Math.round(cam.fx * 64)), ...le16(Math.round(cam.fy * cfg.wallHeight / cam.k * 1048576 * cfg.eye)),
-    Math.round(cfg.near * 256), cfg.thick ? Math.max(1, Math.min(255, Math.round(cam.k / (cfg.thick * 256)))) : 0, ...le16(oCol)]);
+    Math.round(cfg.near * 256), cfg.thick ? Math.max(1, Math.min(255, Math.round(cam.k / (cfg.thick * 256)))) : 0, ...le16(oCol),
+    cfg.seams ? 0x20 : 0]);
   if (sty) c.set(sty, oSty);
   if (col) c.set(col, oCol);
   c.set(yt, oYT);
@@ -405,7 +466,7 @@ export function parseDwg(c) {
   };
   d.yt = c.subarray(u16(16), u16(16) + 512);
   d.hz256 = s16(c[28], c[29]);
-  d.fx64 = u16(30); d.cfloor = s16(c[32], c[33]); d.near256 = c[34]; d.thick = c[35];
+  d.fx64 = u16(30); d.cfloor = s16(c[32], c[33]); d.near256 = c[34]; d.thick = c[35]; d.seams = c[38];
   d.styles = null;
   if (u16(26)) {
     const o = u16(26), n = c[o];
@@ -443,6 +504,7 @@ export function parseDwg(c) {
       c14: s16(c[o + 16], c[o + 17]), s14: s16(c[o + 18], c[o + 19]), ox256: s16(c[o + 20], c[o + 22]), oz256: s16(c[o + 21], c[o + 23]),
     };
     const oc = o + u16(o + 10), on = o + u16(o + 12);
+    p.floor = u16(o + 14) ? c.subarray(o + u16(o + 14)) : null;   // floor block (floor dots)
     p.corner = (a, b) => {
       const q = oc + ((b - p.bmin) * p.na + (a - p.amin)) * 4;
       return [s16(c[q], c[q + 1]), u16(q + 2)];
@@ -463,10 +525,12 @@ export function parseDwg(c) {
  * Returns tile(x, y) -> {walls[4], flags}.
  */
 export function mapAccess(m) {
-  return (x, y) => {
+  const acc = (x, y) => {
     const t = x < 0 || y < 0 || x >= m.width || y >= m.height ? m.outside : m.cells[y * m.width + x];
     return m.tiles[t];
   };
+  acc.inside = (x, y) => x >= 0 && y >= 0 && x < m.width && y < m.height;   // floor dots: cells of the map only
+  return acc;
 }
 
 /** Pose index for (kind, k) in DWG order. */
@@ -518,7 +582,9 @@ export function render(d, tile, pos, scene = null) {
         }
         if (e0[0] > e1[0]) [e0, e1] = [e1, e0];
         if (e0[0] === e1[0] || e1[0] <= 0 || e0[0] >= nc) continue;
-        const id = side <= SIDE_FAR ? 0x40 | ((side === SIDE_NEAR ? b0 : b0) & 0x3F) : 0x80 | (a0 & 0x3F);
+        // plane id: $40 | b (near / far) or $80 | a (left / right), bits 0-4; tile seams (DWG byte 38 = $20): bit 5 =
+        // parity of the cell along the plane (i for near / far, j for left / right), so neighbouring coplanar faces differ
+        const id = (side <= SIDE_FAR ? 0x40 | (b0 & 0x1F) : 0x80 | (a0 & 0x1F)) | ((side <= SIDE_FAR ? i : j) & 1 ? d.seams : 0);
         const style = t.walls[sideFace[side]];
         const op = OP && OP[style];                   // W4: a face with an opening is occluding (depth pass)
         const zocc = occ || !!op;
@@ -535,6 +601,7 @@ export function render(d, tile, pos, scene = null) {
   const L = openings(d, zf.filter((g) => g.cell), zf, wbuf, idb);
   edges(d, wbuf, idb, bm, st);
   if (L) edges(d, L.w2, L.id2, bm, st, L);
+  if (p.floor) floorDots(d, p, tile, pos, wbuf, idb, bm, st);
   const spr = scene ? sprites(d, p, pos, scene) : [];
   const marks = d.color && spr.length ? new Uint8Array(vw * d.color.ah).fill(255) : null;   // W5: sprite cells
   if (!spr.length) {
@@ -552,6 +619,36 @@ export function render(d, tile, pos, scene = null) {
   return { bitmap: bm, wbuf, idb, stats: st, layer2: L, attr };
 }
 
+/**
+ * Floor dots (spec "Floor dots"): cells (i, j) of the floor block's rows inside the map with floor style <> 0 and no wall;
+ * variant (x + y) & 1 of the map cell; a dot (column x, row y) is drawn unless column x has a surface (idb[x] <> 0)
+ * whose bottom edge row YB[wbuf[x] >> 7] is >= y (255 = below the viewport: hidden). After the edge passes.
+ */
+function floorDots(d, p, tile, pos, wbuf, idb, bm, st) {
+  const f = p.floor, nfj = f[0], ni = p.amax - p.amin;
+  const v = pos.v, fx = DX[v], fy = DY[v], rx = DX[(v + 1) & 3], ry = DY[(v + 1) & 3];
+  for (let r = 0; r < nfj; r++) {
+    for (let c = 0; c < ni; c++) {
+      const q = 1 + 2 * (r * ni + c);
+      let o = f[q] | (f[q + 1] << 8);
+      if (!o) continue;
+      const i = p.amin + c, j = p.bmin + r;
+      const x = pos.x + i * rx + j * fx, y = pos.y + i * ry + j * fy;
+      if (tile.inside && !tile.inside(x, y)) continue;
+      const t = tile(x, y);
+      if (!t.floor || t.walls[0] | t.walls[1] | t.walls[2] | t.walls[3]) continue;
+      if ((x + y) & 1) o += 1 + 2 * f[o];
+      for (let n = 0, cnt = f[o]; n < cnt; n++) {
+        const sx = f[o + 1 + 2 * n], sy = f[o + 2 + 2 * n];
+        if (idb[sx] && d.yb[wbuf[sx] >> 7] >= sy) continue;
+        if (d.mode === MODE_HIRES) bm[sy * d.vw + (sx >> 3)] |= 0x80 >> (sx & 7);
+        else bm[sy * d.vw + (sx >> 2)] |= 0xC0 >> (2 * (sx & 3));
+        st.pix++;
+      }
+    }
+  }
+}
+
 /** Row of the screen-space line (xa, ya) - (xb, yb) at column x (DDA formula of line(), x-major form for any slope). */
 const ddaY = (xa, ya, xb, yb, x) => {
   const n = xb - xa;
@@ -559,8 +656,8 @@ const ddaY = (xa, ya, xb, yb, x) => {
 };
 
 /**
- * W4 (spec "Openings (W4)"). Per opening face f (face order): columns xa = colOf(u0) ... xb = colOf(u1) (inside the
- * viewport) whose nearest surface is f (idb[x] = id of f; faces with the same id do not overlap) are clip columns with the
+ * W4 (spec "Openings (W4)"). Per opening face f (face order): columns xa = colOf(u0) < x < xb = colOf(u1) (inside the
+ * viewport; xa and xb carry the outline, since 2026-11-29) whose nearest surface is f (idb[x] = id of f; faces with the same id do not overlap) are clip columns with the
  * rows yt < y < yb strictly between the top line c(v1) and the bottom line c(v0) of the opening (screen-space lines
  * between the rows at xa and xb, as the pattern lines). Layer 2 of a clip column: the nearest surface among all faces
  * of the depth pass except the opening faces of the same cell (they are see-through there, the hole through a window or
@@ -575,7 +672,8 @@ function openings(d, opf, zf, wbuf, idb) {
     const xa = colOf(f.e0, f.e1, f.op.u0), xb = colOf(f.e0, f.e1, f.op.u1);
     const ta = rowOf(d, faceW(f.e0, f.e1, xa), f.op.ct), tb = rowOf(d, faceW(f.e0, f.e1, xb), f.op.ct);
     const ba = rowOf(d, faceW(f.e0, f.e1, xa), f.op.cb), bb = rowOf(d, faceW(f.e0, f.e1, xb), f.op.cb);
-    for (let x = Math.max(xa, 0); x <= Math.min(xb, nc - 1); x++) {
+    // the frame columns xa and xb belong to the face (its outline; 2026-11-29): clip columns only strictly between them
+    for (let x = Math.max(xa + 1, 0); x <= Math.min(xb - 1, nc - 1); x++) {
       if (idb[x] !== f.id) continue;
       cell[x] = f.cell; yt[x] = ddaY(xa, ta, xb, tb, x); yb[x] = ddaY(xa, ba, xb, bb, x);
       any = true;

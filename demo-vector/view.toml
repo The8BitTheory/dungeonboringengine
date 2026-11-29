@@ -11,6 +11,7 @@ wall_height = 1.25
 depth    = 4
 camera_back = 0.35     # camera 0.35 cells behind the cell centre: the wall ahead at Z 0.85 fills the view with its edges
 thick_edges = 2.5      # vertical wall edges 2 columns wide where the nearer surface is closer than 2.5 cells
+tile_seams = false     # vertical edge between neighbouring wall tiles of the same plane (off since 2026-11-29: floor dots instead)
 
 [anim]
 turn_steps = 2         # 1 intermediate frame per turn (45°), 3 for the turn-around
@@ -41,3 +42,9 @@ opening = [0.2, 0.8, 0.3, 0.85]        # W4: only through the opening (inside th
 [styles.4]
 lines = [["v", 0.2, 0, 0.8], ["v", 0.8, 0, 0.8], ["h", 0.8, 0.2, 0.8]]
 opening = [0.2, 0.8, 0.0, 0.8]
+
+# Floor dots (2026-11-29, user decision: dots only, up to 3 cells ahead): anchor points on the floor for the eye while
+# moving; 4 dots per floor cell (u right, w ahead, from the cell centre), cells with (x + y) odd mirrored (u -> -u)
+[floor]
+dots  = [[-0.30, -0.25], [0.12, -0.35], [0.32, 0.12], [-0.15, 0.30]]
+depth = 3

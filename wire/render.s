@@ -191,6 +191,7 @@ rfb_r:  jsr     rclear
         jsr     ropen           ; W4: clip columns of the openings, layer 2
         jsr     redges
         jsr     redges2         ; W4: edge pass of layer 2 (clip columns)
+        jsr     rfloor          ; floor dots (pose floor block)
         jsr     rspr            ; W3: sprite list (objects, items)
         jsr     rcol0           ; W5: colour of the cell columns, mark ranges
         jsr     rdraw
@@ -278,6 +279,7 @@ rpose_c:     lda     (zrec),y
         sta     ph,y
         dey
         bpl     rpose_c
+        jsr     rflinit         ; floor dots: block pointer, row limit, cell masks cleared
         clc                     ; corners, near table
         lda     zrec
         adc     ph+10
@@ -619,7 +621,8 @@ rfaces: jsr     itmset          ; W3: items recorded by the cell loop?
         lda     #0
         rol
         sta     orel
-rfaces_row:   lda     #0              ; near faces visible if j >= jn, far faces if j <= jf
+rfaces_row:   jsr     rflrow          ; floor dots: flrow, flr of this row
+        lda     #0              ; near faces visible if j >= jn, far faces if j <= jf
         ldx     jb
         cpx     jnb
         rol
@@ -674,7 +677,11 @@ rmk1 = *
         and     #$84
 rmk2 = *
         cmp     #$84
-        bne     rfaces_next
+        beq     rfaces_cf
+        bit     flrow           ; floor dots: row j <= depth -> floor cell?
+        bpl     rfaces_next
+        jmp     rflrec
+rfaces_cf:
         jsr     cellfaces
 rfaces_next:
         clc
@@ -964,14 +971,15 @@ cellfaces:
         sta     zrec
         lda     tph,x
         sta     zrec+1
-        lda     nok             ; near: corners (i, j), (i+1, j); id $40 | j
+        lda     nok             ; near: corners (i, j), (i+1, j); id $40 | j (+ seam bit)
         beq     cellfaces_f
         ldy     wsn
         lda     (zrec),y
         beq     cellfaces_f
         sta     fsty
         lda     jb
-        and     #$3F
+        ldx     ib
+        jsr     fidx
         ora     #$40
         sta     fid
         lda     #0
@@ -987,7 +995,8 @@ cellfaces_f:     lda     fok             ; far: (i+1, j+1), (i, j+1); id $40 | (
         ldx     jb
         inx
         txa
-        and     #$3F
+        ldx     ib
+        jsr     fidx
         ora     #$40
         sta     fid
         lda     #1
@@ -1003,7 +1012,8 @@ cellfaces_l:     lda     ib              ; left if i >= il: (i, j+1), (i, j); id
         beq     cellfaces_r
         sta     fsty
         lda     ib
-        and     #$3F
+        ldx     jb
+        jsr     fidx
         ora     #$80
         sta     fid
         lda     #2
@@ -1021,7 +1031,8 @@ cellfaces_r:     lda     irb             ; right if i <= ir: (i+1, j), (i+1, j+1
         ldx     ib
         inx
         txa
-        and     #$3F
+        ldx     jb
+        jsr     fidx
         ora     #$80
         sta     fid
         lda     #3
@@ -1030,6 +1041,18 @@ cellfaces_r:     lda     irb             ; right if i <= ir: (i+1, j), (i+1, j+1
         ldx     o11
         jmp     face
 cellfaces_e:     rts
+
+; plane id bits: A = plane coordinate (biased), X = cross cell coordinate (biased, $80 even) -> A = (A & $1F) | seam bit
+; (DWG byte 38 = $20, patched into seamm by thgeo) if X is odd (model: render(), tile seams)
+fidx:   and     #$1F
+        pha
+        txa
+        lsr
+        pla
+        bcc     :+
+seamm = * + 1
+        ora     #0
+:       rts
 
 ; A = corner offset of e0, X = of e1 (relative to zc); fside, fid set
 face:
@@ -5128,7 +5151,10 @@ qset:   sta     qb
 
         .segment LDRSEG
 ; GEOMSET (loader; ZP0 = DWG): thick threshold into thc0 / thc1 / thc2, jumps thj0 / thj1 / thj2 on or off
-thgeo:  ldy     #35
+thgeo:  ldy     #38             ; tile seams: id bit 5 mask
+        lda     (ZP0),y
+        sta     seamm
+        ldy     #35
         lda     (ZP0),y
         ldx     #0
         tay
@@ -5161,6 +5187,237 @@ thgt:   .word   escan_new, escan_new, re2_n     ; off
         .include "mode_d.s"
 .endif
         .include "color.s"      ; W5: depth colours
+
+; ---------------------------------------------------------------- floor dots (spec "Floor dots"; model: floorDots() in wire.js)
+; Pose header 14-15 = offset of the floor block (0 = none): nfj, grid ni x nfj words (offset of the cell's lists), lists
+; n0, n0 x (column, row), n1, n1 x (column, row). The cell loop (rfaces) marks floor cells without walls of the rows
+; j < bmin + nfj in flm_l / flm_h (bit i - amin); rfloor (after the edge passes) draws their dots of variant (x + y) & 1
+; where the column has no surface or the bottom edge row YB[class] of its surface lies above the dot.
+        .segment XFERXSEG
+MAXFJ   = 8                       ; = MAXFJ of wire.js
+flm_l:  .res    MAXFJ           ; cell masks per row (bits 0-7 / 8-15 = i - amin)
+flm_h:  .res    MAXFJ
+flon:   .res    1               ; floor block present (<> 0)
+flb:    .res    2               ; floor block address
+fnj:    .res    1               ; rows of the block
+fjb0:   .res    1               ; bmin (biased)
+fjlim:  .res    1               ; bmin + nfj (biased; 0 = no floor rows)
+flrow:  .res    1               ; bit 7: the current row of rfaces has floor dots
+flr:    .res    1               ; row index j - bmin of rfaces
+fpar0:  .res    1               ; parity of amin + bmin + x + y
+fni2:   .res    1               ; 2 ni (grid row length)
+frc:    .res    1               ; rfloor: row
+fgi:    .res    1               ;   grid offset of the row
+fci:    .res    1               ;   grid offset of the cell
+fcp:    .res    1               ;   bit 0: variant of the cell
+fml:    .res    1               ;   remaining cell mask
+fmh:    .res    1
+fcnt:   .res    1               ;   dots left
+fdi:    .res    1               ;   list index
+ftmp:   .res    1
+
+; rpose (zrec = pose block, ph copied): floor block, row limit; cell masks cleared
+rflinit:
+        lda     #0
+        sta     fjlim
+        ldx     #MAXFJ-1
+:       sta     flm_l,x
+        sta     flm_h,x
+        dex
+        bpl     :-
+        lda     ph+14
+        ora     ph+15
+        sta     flon
+        beq     rflinit_e
+        clc
+        lda     zrec
+        adc     ph+14
+        sta     flb
+        sta     ZP0
+        lda     zrec+1
+        adc     ph+15
+        sta     flb+1
+        sta     ZP0+1
+        ldy     #0
+        lda     (ZP0),y
+        sta     fnj
+        lda     ph+2
+        eor     #$80
+        sta     fjb0
+        clc
+        adc     fnj
+        sta     fjlim
+rflinit_e:
+        rts
+
+; rfaces, start of a row (jb): flrow bit 7 = jb < fjlim, flr = jb - bmin
+rflrow: lda     jb
+        cmp     fjlim
+        ror
+        eor     #$80
+        sta     flrow
+        sec
+        lda     jb
+        sbc     fjb0
+        sta     flr
+        rts
+
+; rfaces, cell without faces in a floor row (X = tile): mark it if it has a floor style and no wall
+rflrec: lda     tsm,x           ; bit 7: a wall <> 0
+        bmi     rflrec_n
+        lda     tpl,x
+        sta     zrec
+        lda     tph,x
+        sta     zrec+1
+        ldy     #4              ; tile record byte 4: floor style
+        lda     (zrec),y
+        beq     rflrec_n
+        sec
+        lda     ib
+        sbc     ib0
+        tay
+        ldx     flr
+        lda     gbit,y
+        cpy     #8
+        bcs     :+
+        ora     flm_l,x
+        sta     flm_l,x
+        jmp     rfaces_next
+:       ora     flm_h,x
+        sta     flm_h,x
+rflrec_n:
+        jmp     rfaces_next
+
+; after the edge passes: dots of the marked cells
+rfloor: lda     flon
+        bne     :+
+        rts
+:       lda     flb
+        sta     ZP0
+        lda     flb+1
+        sta     ZP0+1
+        lda     d_yb            ; YB classes 0-255 / 256-511
+        sta     fyb0+1
+        sta     fyb1+1
+        lda     d_yb+1
+        sta     fyb0+2
+        clc
+        adc     #1
+        sta     fyb1+2
+        sec
+        lda     ph+1
+        sbc     ph+0
+        asl
+        sta     fni2
+        lda     ph+0            ; bit 0 of amin + bmin + x + y
+        eor     ph+2
+        eor     rb_x
+        eor     rb_y
+        and     #1
+        sta     fpar0
+        lda     #0
+        sta     frc
+        sta     ax+1
+        lda     #1
+        sta     fgi
+rfloor_row:
+        ldx     frc
+        cpx     fnj
+        jcs     rfloor_e
+        lda     flm_l,x
+        sta     fml
+        lda     flm_h,x
+        sta     fmh
+        ora     fml
+        jeq     rfloor_nr
+        lda     fgi
+        sta     fci
+        txa
+        eor     fpar0
+        sta     fcp
+rfloor_cell:
+        lsr     fmh
+        ror     fml
+        jcc     rfloor_nx
+        ldy     fci             ; list address = block + grid word
+        lda     (ZP0),y
+        sta     ftmp
+        iny
+        lda     (ZP0),y
+        tax
+        ora     ftmp
+        beq     rfloor_nx
+        clc
+        lda     ftmp
+        adc     ZP0
+        sta     fl1+1
+        sta     fl2+1
+        sta     fl3+1
+        sta     fl4+1
+        txa
+        adc     ZP0+1
+        sta     fl1+2
+        sta     fl2+2
+        sta     fl3+2
+        sta     fl4+2
+        ldy     #0
+        lda     fcp
+        lsr
+        bcc     fl2
+fl1:    lda     $FFFF           ; variant 1: skip n0 dots
+        asl
+        ora     #1
+        tay
+fl2:    lda     $FFFF,y
+        beq     rfloor_nx
+        sta     fcnt
+rfloor_dot:
+        iny
+fl3:    lda     $FFFF,y
+        sta     ax
+        iny
+fl4:    lda     $FFFF,y
+        sta     ay
+        sty     fdi
+        ldx     ax
+        lda     idb,x           ; no surface: visible
+        beq     rfloor_vis
+        lda     wl,x            ; class = W >> 7
+        asl
+        lda     wh,x
+        rol
+        tay
+        bcs     fyb1
+fyb0:   lda     $FFFF,y
+        bcc     rfloor_cmp      ; (C = 0)
+fyb1:   lda     $FFFF,y
+rfloor_cmp:
+        cmp     ay              ; bottom edge row >= dot row (255: below the viewport): hidden
+        bcs     rfloor_hid
+rfloor_vis:
+        jsr     plot
+rfloor_hid:
+        ldy     fdi
+        dec     fcnt
+        bne     rfloor_dot
+rfloor_nx:
+        inc     fci
+        inc     fci
+        lda     fcp
+        eor     #1
+        sta     fcp
+        lda     fml
+        ora     fmh
+        jne     rfloor_cell
+rfloor_nr:
+        clc
+        lda     fgi
+        adc     fni2
+        sta     fgi
+        inc     frc
+        jmp     rfloor_row
+rfloor_e:
+        rts
 
 ; ---------------------------------------------------------------- thick vertical edges (DWG header byte 35; model: edges())
 ; A vertical edge whose surface has W high byte >= thick (byte 35) gets a second column inside that surface: x - 1 for
