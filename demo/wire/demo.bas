@@ -22,20 +22,19 @@
 205 w=x:pc=peek(3072)+256*peek(3073)
 210 f=12:x=0:y=0:p0=24576:p1=65535:gosub 9500:if a<>0 then 9100
 220 poke 3076,0:poke 3077,128:poke 3078,0:poke 3079,136:f=15:x=0:y=0:p0=0:p1=16384:gosub 9500:if a<>0 then 9100
-# SPRITESET (set 0 = goblin at $4800; 255 = not in the lib yet: go on), 3 goblins with fixed routes (data 620-640) and the object
+# SPRITESET (set 0 = goblin at $4800; 255 = not in the lib yet: go on), 2 goblins (design: at most 2 monsters) with fixed routes (data 620-640) and the object
 # list ($0C50: count, $0C51: 6 bytes each: cell, set 0, direction $FF, phase (fc + g) and 3, sub-position centre) as in demo/demo.bas
 @S:221 f=9:x=0:y=0:p0=18432:p1=0:gosub 9500:if a<>0 and a<>255 then 9100
-@S:222 ng=3:dim rl(2),rt(2,15),gi(2)
+@S:222 ng=2:dim rl(1),rt(1,15),gi(1)
 @S:223 for g=0 to ng-1:read rl(g):for i=0 to rl(g)-1:read x,y:rt(g,i)=y*w+x:next:next
 # route cells as low / high bytes once (rv, rh), the constant fields of the object list (set 0, direction $FF, sub-position 4)
 # once; per step only cell and phase change
-@S:224 dim rv(2,15),rh(2,15):for g=0 to ng-1:for i=0 to rl(g)-1:t=rt(g,i):rh(g,i)=int(t/256):rv(g,i)=t-256*rh(g,i):next
+@S:224 dim rv(1,15),rh(1,15):for g=0 to ng-1:for i=0 to rl(g)-1:t=rt(g,i):rh(g,i)=int(t/256):rv(g,i)=t-256*rh(g,i):next
 @S:225 b=3153+6*g:poke b+2,0:poke b+3,255:poke b+5,4:next:poke 3152,ng:fc=0:gosub 3100
 230 sys 3331,4,0,0:rreg a,x,y:if a<>0 then 9100
 # Routes (closed paths of the goblins, one step per key)
 620 data 10, 13,2, 13,3, 13,4, 13,5, 13,6, 13,7, 13,6, 13,5, 13,4, 13,3
 630 data 6, 15,5, 16,5, 17,5, 18,5, 17,5, 16,5
-640 data 10, 12,1, 13,1, 14,1, 15,1, 16,1, 17,1, 16,1, 15,1, 14,1, 13,1
 # Main loop: one key = one move, intermediate frames K = 1 ... P3, then the final view (K = 0). Keys typed ahead stay in the
 # Kernal keyboard buffer (10 keys, $0A20); a blocked move (X <> 0, e.g. against a wall) empties it
 2000 getkey k$
