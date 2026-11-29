@@ -1,9 +1,22 @@
 # Vector demo (game)
 
 Demo game on top of the wireframe view `dbew` (`wire/`, spec [docs/specs/W1-wireframe.md](../docs/specs/W1-wireframe.md)).
-Starting point: tag `dbew-0.1`. Game and engine are developed in parallel: engine changes go into `wire/` and the model
-`tools/js/core/wire.js` (sim65 parity, see [AGENTS.md](../AGENTS.md)), the game into this folder.
+Starting point: tag `dbew-0.1`; the files here started on 2026-11-29 as a copy of [demo/wire/](../demo/wire/) (the wireframe
+demo stays as the engine's reference demo). Game and engine are developed in parallel: engine changes go into `wire/` and
+the model `tools/js/core/wire.js` (sim65 parity, see [AGENTS.md](../AGENTS.md)), the game into this folder.
 
-Template: [demo/wire/](../demo/wire/) (`build.js`, `demo.bas`, `view.toml`, `goblin.toml`). Known constraints so far: at
-most 2 monsters; the look of the demo view (grey depth colours, thick near edges, depth 4, camera 0.35 cells behind the
-cell centre); Blitz! compiled BASIC calling the lib through the stub (`sys 3331,f,x,y`).
+| File | Content |
+|---|---|
+| `build.js` | builds `build/demo-vector/vector-demo[-blitz].d81` (`--blitz`, `--nosprites`, `--nostyles`, `--nocolor`, `--keys S`) |
+| `demo.bas` | the game program (BASIC 7 + VDC-BASIC v3, calls the lib with `sys 3331,f,x,y`; `@S:` lines only with sprites) |
+| `map.toml` | the map (copy of `demo/demo.toml` with the abyss as walkable floor) |
+| `view.toml` | wireframe view: viewport, depth 4, camera_back 0.35, animation, wall styles, grey depth colours, thick edges |
+| `goblin.toml` | goblin sprite set (image from `demo/build.js` `makeGoblinPng`) |
+
+Build: `node demo-vector/build.js --blitz`. Test: `node wire/test/vice_demo.js --game demo-vector --blitz --sprites --styles`
+(key tour, both VRAM pages compared with the model, ms per animated key; `--z64k --shots DIR --at 0,11,22` for screenshots).
+The test's goblin model reads the routes from `demo.bas` (DATA lines 620–630); game logic that changes the goblins or the
+map at run time needs the test model extended along with it.
+
+Known constraints so far: at most 2 monsters; the look of the demo view (grey depth colours, thick near edges, depth 4,
+camera 0.35 cells behind the cell centre); Blitz! compiled BASIC.

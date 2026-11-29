@@ -10,7 +10,7 @@
 | `tools/js/cli/dbe.js` | command line for all tools (`node tools/js/cli/dbe.js <tool> …`, e.g. `wire build|info|sprite`); `tools/web/` browser editors |
 | `demo/` | DBE demo (`build.js`, `demo.bas`, `demo.toml` = the demo map, used by both demos) |
 | `demo/wire/` | wireframe demo: `build.js`, `demo.bas` (`@S:` lines only with goblins), `view.toml` (viewport, animation, styles, colours), `goblin.toml` (sprite set) |
-| `demo-vector/` | vector demo game on top of `dbew` (started 2026-11-29 from tag `dbew-0.1`; template `demo/wire/`) |
+| `demo-vector/` | vector demo game on top of `dbew` (copy of `demo/wire/` at tag `dbew-0.1`, 2026-11-29): `build.js`, `demo.bas`, `map.toml`, `view.toml`, `goblin.toml`; see its README |
 | `test/` | DBE engine tests (sim65 in `test/sim/`, VICE scripts) |
 | `docs/specs/` | specs with all results and measurements; `W1-wireframe.md` for `dbew` (W1–W5, demo view, audits, loader, grey ramp, camera_back) |
 
@@ -34,6 +34,7 @@ Tags: `v0.1` (engine 0.1), **`dbew-0.1`** (wireframe view as starting point for 
 - `node wire/test/sim_view.js` — sim65 parity with `wire.js` (bitmap, row masks, attributes, sprite count) for 17 configs (`wire/test/views.js`; `demo*` follow `demo/wire/view.toml`), plus boundary, loader and limit checks; prints cycles per render. `--only <config>`, `--full --no-cycles`, `--max`, `--phases`.
 - `node wire/test/vice_wire.js --mode full --plain` — the lib in VICE (VRAM, registers, transfer extents, accesses) for hires, double, small.
 - `node wire/test/vice_demo.js --blitz --sprites --styles` — key tour of the demo, both VRAM pages compared with the model at every prompt, ms per animated key; `--z64k --shots DIR --at 0,11,22,29` for Z64K screenshots (visual checks only there).
+- Vector demo game: `node demo-vector/build.js --blitz`; test `node wire/test/vice_demo.js --game demo-vector --blitz --sprites --styles`.
 - `node wire/test/prof_view.js <config>` — cycle profile per routine.
 - VICE monitor ports 6640–6644 (`--port`, `DBE_VICE_PORT`), never 6510; event driven, no sleeps; kill only own PIDs.
 - Record new timings in the spec section of the change (with commit and date); baselines come from there.

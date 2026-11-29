@@ -3,7 +3,7 @@
 // (VDC-BASIC boot -> demo.bas -> stub, dbew.lib), drives a key tour and compares both VRAM pages with the model at every prompt.
 //
 // Usage: node wire/test/vice_demo.js [--keys WSAD...] [--styles] [--blitz] [--port N] [--timeout S] [--no-build]
-//                                    [--z64k [--shots DIR] [--at 0,1,3]]
+//                                    [--z64k [--shots DIR] [--at 0,1,3]] [--game DIR (default demo/wire; demo-vector)]
 //   Default: DWG without [styles] (--styles: styled DWG of demo/wire/view.toml, W2) and without goblins (--sprites: W3, the 3 goblins
 //   (--nodraw: goblins move and block in the model but are not drawn: checks demo.bas and the object list against a lib without
 //   sprite drawing) of demo.bas with SW set at $4800: the model draws them (render(..., scene)), a blocked MOVE also steps them and redraws).
@@ -28,11 +28,13 @@ import * as W from '../../tools/js/core/wire.js';
 import { move } from '../../tools/js/core/move.js';
 import { encodePng } from '../../tools/js/core/io/png.js';
 import * as vs from '../../test/lib/vice.js';
-import * as db from '../../demo/wire/build.js';
+// --game DIR: the demo folder (build.js, demo.bas; default demo/wire, e.g. demo-vector for the vector demo game)
+const GAME = process.argv.includes('--game') ? process.argv[process.argv.indexOf('--game') + 1] : join('demo', 'wire');
+const db = await import(new URL(`../../${GAME}/build.js`, import.meta.url).href);
 import { GoblinSim } from '../../test/vice_demo.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = dirname(dirname(HERE));
+const ROOT = dirname(dirname(HERE));   // (also used by GAME above through import.meta.url)
 const GETIN = 0xFFE4;
 const PAGES = [0x0000, 0x4000];
 const ATTRS = [0x8000, 0x8800];                         // W5: attribute areas of the pages (demo.bas: SCREENSET P2 / P3)
@@ -89,7 +91,7 @@ function frame(vram, base) {
 }
 
 let SWSET = null;                                      // parsed goblin set (W3)
-const DEMO_BAS = join(ROOT, 'demo', 'wire', 'demo.bas');
+const DEMO_BAS = join(ROOT, GAME, 'demo.bas');
 const toObjs = (bytes) => bytes.map((b) => ({ cell: b[0] | (b[1] << 8), set: b[2], dir: b[3], phase: b[4], flags: b[5], hidden: false, noblock: false }));
 
 class Model {
@@ -308,14 +310,14 @@ async function main() {
   for (let a = 0; a < KEYS.length; a += BURST) GROUPS.push(KEYS.slice(a, a + BURST));
   console.log(`demo disk ${build.disk}: DWG ${build.dwg.info.total} bytes, ${build.cfg.widthPx} x ${build.cfg.height}${STYLES ? ' (with styles)' : ' (no styles)'}${build.cfg.color ? ', colours' : ''}${SPRITES ? ', goblins' : ', no sprites'}, ${KEYS.length} keys`);
   if (flag('z64k')) {
-    const shots = opt('shots', join(ROOT, 'build', 'demo', 'wire', 'shots'));
+    const shots = opt('shots', join(db.OUT, 'shots'));
     mkdirSync(shots, { recursive: true });
     const at = (opt('at', '0,1,5')).split(',').map(Number);
     let fail = 0;
     for (const n of at) {
       const keys = KEYS.slice(0, n);
       const png = join(shots, `demo_${String(n).padStart(2, '0')}${keys ? '_' + keys.slice(-1) : ''}.png`);
-      const dir = join(ROOT, 'build', 'demo', 'wire', `z${n}`);
+      const dir = join(db.OUT, `z${n}`);
       mkdirSync(dir, { recursive: true });
       const r = z64kShot(keys, png, dir);
       if (r.rc !== 0 || !existsSync(r.raw)) { console.log(`Z64K ${n} keys: exit ${r.rc}\n${r.out.split('\n').slice(-6).join('\n')}`); fail++; continue; }
@@ -325,7 +327,7 @@ async function main() {
     process.exit(fail ? 1 : 0);
   }
   const port = await pickPort();
-  const dir = join(ROOT, 'build', 'demo', 'wire');
+  const dir = db.OUT;
   const res = await runVice(build.disk, join(dir, 'boot.prg'), port, dir);
   if (res.errors.length) console.log(`BASIC error ${JSON.stringify(res.errors)}`);
   const exp = GROUPS.length + 1;
