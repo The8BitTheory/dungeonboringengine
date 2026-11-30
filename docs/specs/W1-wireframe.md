@@ -1968,3 +1968,39 @@ model again (restore checked). `--tour levels` now answers Y everywhere and N on
 until the question shows: ≈ 0.29 s (Blitz). Note: Blitz! sorts lines, the interpreter does not: DATA lines must stay in
 ascending order in demo.bas (the interpreted key-hook build read text DATA as route numbers: ?type mismatch in 223).
 Disk build 018 (after removing the horizontal-line prototype).
+
+### Pre-rendered pattern faces via VMC / VCL (research, 2026-11-30; not built)
+
+User idea: draw frequent vertical-line combinations (stairs, doors, windows) from pre-rendered parts in VRAM with VMC;
+then refined: compose a frontal pattern face from its unique rows plus runs of equal rows (a run = one row copied and
+replicated downwards from the screen row above, `VMC dst,dst+80,w,n,80,80`), as a command list (VCL); then: pre-bake
+all of it in the editor (DWG baker). Scripts (wire/proto/vmc/, all model / profiler based; timing assumptions: lib
+cycles at 2 MHz from wire/test/prof_view.js (`--map FILE`, new), transfer = encodeVdc accesses x 15 us, one VMC row
+136-200 us after docs/13-speed-and-limits.md of VDC-BASIC):
+
+- `compare.mjs hall.toml [us] [--all]`: test hall (hall.toml, stairs down in the north wall). Approach (3 steps, 9
+  frames) now 791 ms; with blocks for the 3 standing distances only −10 % (709 ms; the intermediate sizes are not
+  covered); with all 9 sizes (`--all`) −28 % (567 ms; −31 % at 136 us per row). Strafe into the frontal position at
+  distances 3 / 2 / 1 (9 frames, same sizes, 4 pixel phases): 809 -> 579 ms (−28 %; −32 % at 136 us). Per frame: the
+  stairs lines cost 23-44 ms of render, the copy 4-16 ms (26-79 rows).
+- `blockrows.mjs`: a stairs block has few distinct rows: distance 3: 6 x 26 bytes, 8 distinct rows (48 bytes VRAM, 8
+  VCL commands); distance 2: 10 x 39, 11 (110 bytes); distance 1: 18 x 79, 20 (360 bytes). Rows equal to the row above
+  only save VRAM, not time (the copy still runs row by row).
+- `prebake.mjs`: pre-bake per pattern style every frontal face position of the non-turn poses (standing, forward and
+  strafe frames) that lies fully on screen: 67 variants per style; VRAM of the distinct rows: grating 1.8 KB, window
+  1.7 KB, arch 1.7 KB, stairs down 5.4 KB, stairs up 5.2 KB (total ≈ 16 KB of ≈ 26 KB free VRAM); 3-12 VCL commands, 17-28
+  copied rows per face. Frequency in the demo-vector map (3 528 views: every walkable cell x 4 directions x 7 poses):
+  14.1 % of the views show a fully visible frontal pattern face (windows 596, arch 29, stairs up 17, stairs down 4;
+  gratings 0 is an artefact: non-occluding faces fail the idb test of the script). Estimated gain: window ≈ 8 ms,
+  stairs ≈ 25 ms, arch ≈ 4 ms per face; ≈ 11 ms (≈ 12 %) in a frame with such a face; ≈ 1.5 ms (≈ 2 %) averaged over all
+  views of this map.
+- `equalrows.mjs`: generalised transfer variant (rows equal to the row above as a block copy, independent of patterns):
+  34.7 % of the non-empty rows; transfer accesses 449 -> 376 per view (−16 %, ≈ 1 ms per frame); one copy per run −33 %
+  but only with full 80-byte rows (it would overwrite anything right of the view).
+- `patterncost.mjs`: transfer cost of the pattern lines per view (table in "Pattern line cost, copyable patterns, fast
+  horizontal lines").
+- Open points if it is ever built: runtime check per face (fully visible, all its columns idb = its id; non-occluding
+  faces by W); sprites in front of a face would be overwritten (copy before the sprites or take the drawn path); the
+  page clearing of the next frame must include the copied areas; shades / attributes pre-baked too; a new VRAM asset
+  written by the editor; lib code space. Decision (user, 2026-11-30): results kept, not built; worthwhile only if the
+  level design shows frontal pattern faces often (long corridors ending in doors, windows, stairs).

@@ -56,6 +56,13 @@ camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASI
   ladder in view costs ≈ 45 000 cycles per frame (rails and rungs as plain runs); VICE sprite tour 378 ms per animated
   key (the ladder at 9,8 is in view on the tour).
   A level change in VICE 400-550 ms (stairs) / 900-1230 ms (ladder: the step's frames too), disk loads included.
+- Level question popup before every level change (Y/N, saved / restored by VDC block copies; spec "Level question
+  popup"). Performance research of the same day, not built (spec "Pattern line cost, copyable patterns, fast
+  horizontal lines" and "Pre-rendered pattern faces via VMC / VCL"): a fast horizontal line path (prototype, rejected),
+  pre-rendered pattern faces composed by VMC / VCL (≈ −28 % on frontal stairs, ≈ 2 % averaged over this map's views);
+  scripts in wire/proto/vmc/, popup / journal mockups wire/proto/mockups.mjs.
+- Rules: all screen texts and docs in English (user, 2026-11-30); Blitz! sorts BASIC lines, the interpreter (key hook
+  builds for Z64K) does not: keep demo.bas lines in ascending order.
 - Open: floor seen through openings gets no dots; gratings still cost ≈ 31 000 cycles per frame (pixel work); the user
   is judging the floor dots and the new turns in play.
 - All numbers and decisions: spec sections "Tile seams", "Floor dots", "Opening frame columns", "Camera 0.45, wall height

@@ -1,0 +1,36 @@
+format  = "dbemap"
+version = 1
+
+[map]
+name    = "hall"
+start   = [3, 4]
+dir     = "N"
+outside = "wall"
+
+[tiles.wall]
+walls   = 1
+flags   = ["solid", "blocksight", "occluding", "automap"]
+
+[tiles.corridor]
+floor   = 1
+ceiling = 1
+
+[tiles.stairsdown]
+walls   = 5
+flags   = ["solid", "blocksight", "occluding", "automap"]
+
+[legend]
+"#" = "wall"
+"." = "corridor"
+">" = "stairsdown"
+
+[layers]
+tiles = """
+###>###
+#.....#
+#.....#
+#.....#
+#.....#
+#.....#
+#######
+"""

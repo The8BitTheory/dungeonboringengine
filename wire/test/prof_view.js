@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Cycle profile of wv_render per routine label (JS 6502 interpreter wire/test/prof6502.js on the sim65 build image
 // build/wire/sim/wsim.prg of wire/test/sim_view.js).
-// Usage: node wire/test/prof_view.js [hires|double|hires-styled|double-styled|demo|demo-styled|demo-col|demo-styled-col|hires-styled-col][-spr] [--case x,y,v,pose] [--every n] [--top n]
+// Usage: node wire/test/prof_view.js [hires|double|hires-styled|double-styled|demo|demo-styled|demo-col|demo-styled-col|hires-styled-col][-spr] [--case x,y,v,pose] [--every n] [--top n] [--map FILE]
 //   -spr: W3 sprites as in sim_view.js (goblin set at $4800, 10 test objects per frame, items in every fifth cell)
 // Checks the frame buffer of every profiled frame against render(); totals agree with sim65 (same cycle rules).
 import { readFileSync } from 'node:fs';
@@ -28,7 +28,9 @@ if (vp === undefined) throw new Error(`unknown config ${cfgName}`);
 const cfg = W.parseWire(vp);
 const dwg = W.bakeDwg(cfg);
 const d = W.parseDwg(dwg.content);
-const m = addLadders(M.loadsToml(readFileSync(join(ROOT, 'demo', 'demo.toml'), 'utf8'), 'demo.toml'));   // ladders as sim_view.js
+const mapf = opt('--map', null);                       // --map FILE: another map (TOML) instead of the test map
+const m = mapf ? M.loadsToml(readFileSync(mapf, 'utf8'), mapf)
+  : addLadders(M.loadsToml(readFileSync(join(ROOT, 'demo', 'demo.toml'), 'utf8'), 'demo.toml'));   // ladders as sim_view.js
 const tile0 = W.mapAccess(m);
 // W3 (as sim_view.js): map copy with items, goblin set, objects relative to the view
 const mi = m.clone();
