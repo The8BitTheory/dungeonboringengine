@@ -191,10 +191,10 @@ rfb_r:  jsr     rclear
         jsr     ropen           ; W4: clip columns of the openings, layer 2
         jsr     redges
         jsr     redges2         ; W4: edge pass of layer 2 (clip columns)
+        jsr     rcol0           ; W5: colour of the cell columns, mark ranges (before the floor marks)
         jsr     rfloor          ; floor dots (pose floor block)
         jsr     rpits           ; abyss (pit.s)
         jsr     rspr            ; W3: sprite list (objects, items)
-        jsr     rcol0           ; W5: colour of the cell columns, mark ranges
         jsr     rdraw
         jmp     rcol2           ; W5: cells inside an opening
 .endif
@@ -3048,6 +3048,10 @@ lxvh = *
         bcc     :++
 :       ora     rgm_h,x
         sta     rgm_h,x
+:       lda     focc            ; abyss lines: W5 floor mark of the cell (color.s)
+        cmp     #$10
+        bne     :+
+        jsr     pfmk_x
 :       ldy     zys
 lxflush_z:
         lda     #0
@@ -5060,6 +5064,7 @@ rfloor_cmp:
         bcs     rfloor_hid
 rfloor_vis:
         jsr     plot
+        jsr     pfmk_a          ; W5 floor mark of the dot's cell (color.s)
 rfloor_hid:
         ldy     fdi
         dec     fcnt

@@ -26,16 +26,15 @@ character set packed to 8 rows at VRAM 40960 (VCS/VMP), only changed fields rewr
 Known constraints so far: at most 2 monsters; the look of the demo view (grey depth colours, thick near edges, depth 4,
 camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASIC.
 
-## State (2026-11-30, build 007)
+## State (2026-11-30, build 012)
 
 - View: camera_back 0.45, wall height 1.0, floor dots on, tile seams off; turns in 3 steps (2 intermediate frames, fast
   turns with one 60° frame while keys wait, decided by the lib); all faces flat (gratings, windows, arches: no
-  perspective inside a face); panels (window, grating) without reveal faces. VICE tour 286 ms per animated key
-  (with the position line).
+  perspective inside a face); panels (window, grating) without reveal faces. VICE tour 340 ms per animated key
+  (with the position line, abyss in view on the tour).
 - Abyss: simplified look "C" (rim + short strokes at the far corners, `[abyss] stroke = 0.3`; spec "Abyss"), lib code
   in dbew.x at bank 1 $3800 (demo.bas ends the BASIC variables at $3800). Views at the pit ~210 000-230 000 cycles
-  per frame (normal ~120 000). Open: colours of floor-area cells follow the wall behind (rims and dots near the viewer
-  turn grey); proposal: colour by the floor distance of the row.
+  per frame (normal ~120 000). Floor pixels (dots, abyss lines) are coloured by their floor distance (spec "Floor colours").
 - Open: floor seen through openings gets no dots; gratings still cost ≈ 31 000 cycles per frame (pixel work); the user
   is judging the floor dots and the new turns in play.
 - All numbers and decisions: spec sections "Tile seams", "Floor dots", "Opening frame columns", "Camera 0.45, wall height

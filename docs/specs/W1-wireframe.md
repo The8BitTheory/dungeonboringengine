@@ -1827,3 +1827,21 @@ the bottom 1.5 below the eye at Z 5.85, the far rim is at 5.95, beyond the view 
 - Measurements (lib cycles per render, JS profiler, demo map): 13,8 E 226 134 (rpits 117 859; full look 381 590, first
   version 588 926), 12,8 E 209 127 (326 081), 11,8 E 204 378 (284 845), hidden pits ~0. vice_demo demo-vector mean
   **331 ms** per animated key (full look 361, before the abyss 286); demo/wire unchanged. Disk build 011.
+
+## Floor colours (2026-11-30, on top of 99e9774)
+
+User report: the left and the right rim of the abyss had different colours (the W5 colour of a cell column follows the
+nearest surface of the column, i.e. the wall behind the floor). Rule (model `floorMark` / `colorize`, lib color.s): a
+floor pixel (floor dot, abyss rim or stroke) marks its attribute cell with min(mark, fmk[r]), fmk[r] = ramp index of the
+floor W at the bottom row y = min(8 r + 7, VH - 1) of the cell row, W = ((y << 8) - hz256) * 4096 / c_floor (floor
+division, <= 65535; none above the horizon). Sprites then overwrite the marks of the cells they write (painter order,
+the last wins; the model used min before, equivalent for sprites alone). Colour = ramp[min(base, mark)] as before.
+
+- Lib: fmk computed by GEOMSET (clfmk, loader; udiv), pfmk / pfmk_x / pfmk_a (XFERX) write the marks with min and widen
+  the row's mark range (zpp low byte kept 0, the plot convention); hooks: lxflush (focc = $10, abyss lines x-major), pvis
+  (abyss lines y-major), rfloor (dots). rcol0 (colc, mark ranges reset) now runs before the floor dots instead of after
+  rspr. CODE $2BFF of $2C00 (1 byte free), XFERX $1021.
+- Tests: sim65 full set all ok, `--full --no-cycles` vector-styled-col-spr / hires-styled-floor-spr all ok; vice_wire
+  all equal; vice_demo demo-vector and demo/wire 72/72 equal; Z64K 10,12 E, 13,8 E.
+- Measurements: vice_demo demo-vector mean **340 ms** per animated key (331 before; floor dots and abyss lines mark
+  their cells), demo/wire 259 ms unchanged. Disk build 012.

@@ -417,8 +417,9 @@ export function colorIndex(C, w) {
  * Attribute bytes of a frame (VW x AH, row by row; low nibble = colour of the 1 bits, high nibble 0 = black).
  * Per cell (r, c): base = ramp index of the largest W of its columns (no surface: n - 1); W4 cells whose pixels all lie
  * inside an opening (L.in for all columns and rows of the cell) have base = n (fixed colour layer2) or, with layer2 =
- * "depth", base = ramp index of the largest layer-2 W (L.w2) of the cell's columns (no surface behind: n - 1); sprite cells
- * (marks: ramp index of the nearest sprite that wrote a pixel of the cell, 255 = none): index = min(base, mark).
+ * "depth", base = ramp index of the largest layer-2 W (L.w2) of the cell's columns (no surface behind: n - 1); marked cells
+ * (marks, 255 = none: floor pixels set min(mark, floor ramp index of the cell row) first, see floorMark; then every sprite
+ * that writes a pixel of the cell sets its ramp index, painter order, the last one wins): index = min(base, mark).
  * Colour = ramp[index], index n = layer2.
  */
 function colorize(d, wbuf, L, marks) {
@@ -496,6 +497,14 @@ export function parseDwg(c) {
     const o = u16(36), n = c[o];
     d.color = { n, l2: c[o + 1] === 0xFF ? null : c[o + 1] === 0xFE ? 'depth' : c[o + 1], aoff: u16(o + 2), ah: c[o + 4], thr: [...c.subarray(o + 5, o + 4 + n)],
       ramp: [...c.subarray(o + 12, o + 12 + n)], work: o + CTAB };
+    // floor marks per attribute row: ramp index of the floor W at the bottom row of the cell (W = ((y << 8) - hz256)
+    // * 4096 / c_floor, floor division, <= 65535); 255 = row above the horizon
+    const hz = s16(c[28], c[29]), cf = s16(c[32], c[33]);
+    d.color.fmk = [];
+    for (let r = 0; r < d.color.ah; r++) {
+      const y = Math.min(8 * r + 7, d.vh - 1), num = y * 256 - hz;
+      d.color.fmk.push(num <= 0 || cf <= 0 ? 255 : colorIndex(d.color, Math.min(65535, Math.floor((num * 4096) / cf))));
+    }
   }
   d.yb = c.subarray(u16(18), u16(18) + 512);
   d.poses = [];
@@ -607,10 +616,11 @@ export function render(d, tile, pos, scene = null) {
   const L = openings(d, zf.filter((g) => g.cell), zf, wbuf, idb);
   edges(d, wbuf, idb, bm, st);
   if (L) edges(d, L.w2, L.id2, bm, st, L);
-  if (p.floor) floorDots(d, p, tile, pos, wbuf, idb, bm, st);
-  if (d.pit && d.styles) pits(d, p, tile, pos, wbuf, idb, bm, st);
+  // W5 marks (ramp index per attribute cell, 255 = none): floor pixels (dots, abyss lines) first, sprites overwrite them
+  const marks = d.color ? new Uint8Array(vw * d.color.ah).fill(255) : null;
+  if (p.floor) floorDots(d, p, tile, pos, wbuf, idb, bm, st, marks);
+  if (d.pit && d.styles) pits(d, p, tile, pos, wbuf, idb, bm, st, marks);
   const spr = scene ? sprites(d, p, pos, scene) : [];
-  const marks = d.color && spr.length ? new Uint8Array(vw * d.color.ah).fill(255) : null;   // W5: sprite cells
   if (!spr.length) {
     for (const f of deco) decorate(d, f, wbuf, idb, bm, st, L);
   } else {                                            // W3: back to front, faces before sprites on equal keys
@@ -631,7 +641,7 @@ export function render(d, tile, pos, scene = null) {
  * variant (x + y) & 1 of the map cell; a dot (column x, row y) is drawn unless column x has a surface (idb[x] <> 0)
  * whose bottom edge row YB[wbuf[x] >> 7] is >= y (255 = below the viewport: hidden). After the edge passes.
  */
-function floorDots(d, p, tile, pos, wbuf, idb, bm, st) {
+function floorDots(d, p, tile, pos, wbuf, idb, bm, st, marks = null) {
   const f = p.floor, nfj = f[0], ni = p.amax - p.amin;
   const v = pos.v, fx = DX[v], fy = DY[v], rx = DX[(v + 1) & 3], ry = DY[(v + 1) & 3];
   for (let r = 0; r < nfj; r++) {
@@ -650,10 +660,23 @@ function floorDots(d, p, tile, pos, wbuf, idb, bm, st) {
         if (idb[sx] && d.yb[wbuf[sx] >> 7] >= sy) continue;
         if (d.mode === MODE_HIRES) bm[sy * d.vw + (sx >> 3)] |= 0x80 >> (sx & 7);
         else bm[sy * d.vw + (sx >> 2)] |= 0xC0 >> (2 * (sx & 3));
+        floorMark(d, marks, sx, sy);
         st.pix++;
       }
     }
   }
+}
+
+/**
+ * W5 floor mark (spec "Floor colours"): a floor pixel (x, y) (floor dot, abyss rim or stroke) marks its attribute cell
+ * with the ramp index of the floor distance of the cell row (d.color.fmk[r], from the bottom row of the cell; 255: none,
+ * row above the horizon): marks[k] = min(marks[k], fmk[r]).
+ */
+function floorMark(d, marks, x, y) {
+  if (!marks) return;
+  const r = y >> 3, v = d.color.fmk[r];
+  const k = r * d.vw + (d.mode === MODE_HIRES ? x >> 3 : x >> 2);
+  if (v < marks[k]) marks[k] = v;
 }
 
 /**
@@ -669,7 +692,7 @@ function floorDots(d, p, tile, pos, wbuf, idb, bm, st) {
  *   lateral boundary; > if right): vertical line from c_bot down to cs = c_bot +
  *   floor((c_bot - c_top) s / 16) (s = DWG byte 39), W = 0 corners and corners behind a nearer surface skipped.
  */
-function pits(d, p, tile, pos, wbuf, idb, bm, st) {
+function pits(d, p, tile, pos, wbuf, idb, bm, st, marks = null) {
   const S = d.styles, nc = d.nc;
   const cs = S.cbot + Math.floor(((S.cbot - S.ctop) * d.pit) / 16);
   const v = pos.v, fx = DX[v], fy = DY[v], rx = DX[(v + 1) & 3], ry = DY[(v + 1) & 3];
@@ -701,8 +724,8 @@ function pits(d, p, tile, pos, wbuf, idb, bm, st) {
   };
   const fv = (x, y) => !(idb[x] && d.yb[wbuf[x] >> 7] >= y);
   const plot = d.mode === MODE_HIRES
-    ? (x, y) => { bm[y * d.vw + (x >> 3)] |= 0x80 >> (x & 7); st.pix++; }
-    : (x, y) => { bm[y * d.vw + (x >> 2)] |= 0xC0 >> (2 * (x & 3)); st.pix++; };
+    ? (x, y) => { bm[y * d.vw + (x >> 3)] |= 0x80 >> (x & 7); st.pix++; floorMark(d, marks, x, y); }
+    : (x, y) => { bm[y * d.vw + (x >> 2)] |= 0xC0 >> (2 * (x & 3)); st.pix++; floorMark(d, marks, x, y); };
   let any = false;
   for (let j = p.bmin; j < p.bmax; j++) {
     for (let i = p.amin; i < p.amax; i++) {
@@ -1104,7 +1127,7 @@ function blit(d, o, wbuf, bm, st, L = null, marks = null) {
       }
       if (marks) {
         const k = (y >> 3) * d.vw + (d.mode === MODE_HIRES ? x >> 3 : x >> 2);
-        if (si < marks[k]) marks[k] = si;
+        marks[k] = si;                                // painter order: the last sprite wins (also over floor marks)
       }
       st.pix++;
     }

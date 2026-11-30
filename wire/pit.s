@@ -549,6 +549,7 @@ pvis:   ldx     ax
         sbc     PFL,x
         cmp     PFN,x
         bcs     :+
+        jsr     pfmk_a          ; visible: W5 floor mark (the y-major loop plots it next)
         sec
         rts
 :       clc

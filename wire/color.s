@@ -67,6 +67,7 @@ clg_h:  ldy     #0
         inx
         bne     clg_h
         jsr     clexr           ; row pointers of the work area
+        jsr     clfmk           ; floor marks per cell row
         dec     cl_on           ; $FF: colour on
         ldx     #$20            ; blit sites of the mode file on: jsr, branch offset 0
         lda     #0
@@ -78,15 +79,9 @@ clg_w:  CLSITES
 
 ; ---------------------------------------------------------------- per frame, before rdraw
         .segment XFERSEG        ; (code space)
-rcol0:  bit     cl_on
+rcol0:  bit     cl_on           ; (before the floor dots: their marks need the ranges reset first)
         bpl     rc0_r
-        ldx     cl_ah           ; mark ranges empty
-rc0_l:  lda     #$FF
-        sta     elo-1,x
-        lda     #0
-        sta     ehi-1,x
-        dex
-        bne     rc0_l
+        jsr     clrng           ; mark ranges empty
         ldy     #0              ; colc[c] = chi[largest W high byte of the columns PPC c ... PPC c + PPC - 1]
 rc0_c:  CMAXH                   ; A = largest high byte, X = first column of the next cell (mode file)
         stx     cx0
@@ -98,6 +93,75 @@ rc0_c:  CMAXH                   ; A = largest high byte, X = first column of the
         cpy     d_vw
         bne     rc0_c
 rc0_r:  rts
+
+; ---------------------------------------------------------------- W5 floor marks (spec "Floor colours"; model floorMark)
+        .segment XFERXSEG
+fmk:    .res    MAXAH           ; per cell row: ramp index + 1 of the floor W at the bottom row of the cell (0: none)
+pmc:    .res    1
+pmv:    .res    1
+
+; start of the frame (rflinit): mark ranges empty
+clrng:  bit     cl_on
+        bpl     clrng_r
+        ldx     cl_ah
+:       lda     #$FF
+        sta     elo-1,x
+        lda     #0
+        sta     ehi-1,x
+        dex
+        bne     :-
+clrng_r:rts
+
+; floor pixel (ax, ay): pfmk_a; byte column zxb, row zly: pfmk_x (lxflush); A = cell column, Y = row: pfmk
+; mark = min(mark, fmk[row >> 3]) (marks hold ramp index + 1, 0 = none), mark range of the row; ZP0 / ZP1 kept, zpp+1
+; used (its low byte stays 0)
+pfmk_a: lda     ax
+        lsr
+        lsr
+.if !LIBMODE
+        lsr                     ; hires: 8 columns per cell
+.endif
+        ldy     ay
+        jmp     pfmk
+pfmk_x: lda     zxb
+        ldy     zly
+pfmk:   bit     cl_on
+        bpl     pfmk_r
+        sta     pmc
+        tya
+        lsr
+        lsr
+        lsr
+        tax
+        lda     fmk,x
+        beq     pfmk_r
+        sta     pmv
+        lda     exrh,x          ; (zpp low byte stays 0, as plot expects: Y = row low + column)
+        sta     zpp+1
+        lda     exrl,x
+        clc
+        adc     pmc
+        tay
+        bcc     :+
+        inc     zpp+1
+:       lda     (zpp),y
+        beq     :+
+        cmp     pmv
+        bcc     pfmk_r
+        beq     pfmk_r
+:       lda     pmv
+        sta     (zpp),y
+        lda     pmc
+        cmp     elo,x
+        bcs     :+
+        sta     elo,x
+:       ldy     pmc
+        iny
+        tya
+        cmp     ehi,x
+        bcc     pfmk_r
+        sta     ehi,x
+pfmk_r: rts
 
 ; X = cell row: mark range of the row includes the cells b_bf ... b_bl; keeps X, Y
         .segment LOWSEG         ; (code space; bank 0, common RAM)
@@ -113,6 +177,91 @@ xext:   lda     b_bf
 :       rts
 
         .segment LDRSEG
+; GEOMSET (ZP0 = DWG): fmk[r] = chi[W >> 8] + 1, W = ((y << 8) - hz256) * 4096 / c_floor (floor division, <= 65535),
+; y = min(8 r + 7, VH - 1); 0 if (y << 8) <= hz256 (row above the horizon)
+clfmk:  ldx     #0
+clf_l:  stx     cx0
+        txa
+        asl
+        asl
+        asl
+        ora     #7
+        cmp     d_vh
+        bcc     :+
+        lda     d_vh
+        sbc     #1              ; (C = 1)
+:       sta     cc              ; y
+        ldy     #28             ; num = y * 256 - hz256
+        sec
+        lda     #0
+        sbc     (ZP0),y
+        sta     pmc             ; num low
+        iny
+        lda     cc
+        sbc     (ZP0),y
+        sta     pmv             ; num high
+        bmi     clf_0
+        ora     pmc
+        beq     clf_0
+        lda     #0              ; un = num * 4096 (40 bit)
+        sta     un
+        sta     un+4
+        lda     pmc
+        asl
+        asl
+        asl
+        asl
+        sta     un+1
+        lda     pmc
+        lsr
+        lsr
+        lsr
+        lsr
+        sta     un+2
+        lda     pmv
+        asl
+        asl
+        asl
+        asl
+        ora     un+2
+        sta     un+2
+        lda     pmv
+        lsr
+        lsr
+        lsr
+        lsr
+        sta     un+3
+        ldy     #32             ; ud = c_floor
+        lda     (ZP0),y
+        sta     ud
+        iny
+        lda     (ZP0),y
+        sta     ud+1
+        lda     #0
+        sta     ud+2
+        lda     un+2            ; quotient >= 65536 (un >> 16 >= ud): W = 65535
+        cmp     ud
+        lda     un+3
+        sbc     ud+1
+        lda     un+4
+        sbc     ud+2
+        bcs     clf_m
+        jsr     udiv
+        ldx     uq+1
+        jmp     clf_c
+clf_m:  ldx     #$FF
+clf_c:  lda     chi,x
+        clc
+        adc     #1
+        bne     :+
+clf_0:  lda     #0
+:       ldx     cx0
+        sta     fmk,x
+        inx
+        cpx     cl_ah
+        jne     clf_l
+        rts
+
 ; GEOMSET: row pointers exrl/exrh of the work area (clwk + r * VW, r < AH)
 clexr:  ldx     #0
         lda     clwk
