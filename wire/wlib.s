@@ -226,7 +226,9 @@ e_mode: lda     #E_MODE
 
 ; ---------------------------------------------------------------- 3 MOVE with animation state
 ; Before the move: position and direction kept in an_ox/an_oy/an_ov; after a successful move (X = 0) an_act =
-; action and P3 = number of intermediate frames (animFrames), otherwise P3 = 0 and an_n = 0.
+; action and P3 = number of intermediate frames (animFrames), otherwise P3 = 0 and an_n = 0. Turns while keys wait in the
+; Kernal keyboard buffer (NDX = $D0 <> 0) show every second frame (P3 = (T - 1) / 2 or (2T - 1) / 2, frame k = pose 2k).
+NDX     = $D0                  ; Kernal: number of keys in the keyboard buffer (zero page, visible in every bank)
 w_move: lda     px
         sta     an_ox
         lda     py
@@ -250,16 +252,29 @@ w_move: lda     px
         bcc     @s
         cmp     #6
         lda     d_turn
-        bcc     @n
-        asl
-        bcc     @n              ; C = 0 (T <= 8)
+        bcc     @t
+        asl                     ; 2T (T <= 8)
+@t:     sec
+        sbc     #1
+        sta     t0
+        lda     NDX             ; turns: keys waiting in the Kernal keyboard buffer and T >= 3 -> every second frame
+        beq     @t1             ; (an_fast = 1, n / 2); X stays 0
+        lda     d_turn
+        cmp     #3
+        lda     #0
+        bcc     @t1
+        lda     #1
+        lsr     t0
+@t1:    sta     an_fast
+        lda     t0
+        bpl     @w              ; always
 @s:     lda     d_adapt         ; expensive last view: nbl (sprites blitted, VIEW) > N - 1 -> C = 0
         cmp     nbl
         lda     d_steps
         sbc     #0
-@n:     sec
+        sec
         sbc     #1
-        sta     an_n
+@w:     sta     an_n
         sta     P3
         pla
 @r:     rts
@@ -590,6 +605,10 @@ animpose:
 @st:    sta     rb_pose
         rts
 @turn:  tax                     ; turns stay on the cell (rb_x/y = px/py = old cell)
+        lda     an_fast         ; fast turn (keys waiting at MOVE): frame k shows turn pose 2k
+        beq     @tk
+        asl     argx
+@tk:
         cpx     #5
         beq     @tr
         bcs     @ta
@@ -716,6 +735,7 @@ an_n:   .res 1
 an_ox:  .res 1
 an_oy:  .res 1
 an_ov:  .res 1
+an_fast:.res 1                  ; last turn MOVE saw keys waiting (NDX <> 0): half the frames, pose 2k
 nbl:    .res 1                  ; sprites whose blit reached the line loop in the last VIEW (blit, mode_d.s / mode_h.s)
 ; render input
 rb_x:   .res 1

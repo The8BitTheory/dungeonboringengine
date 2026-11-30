@@ -1713,3 +1713,36 @@ Measurements (C): sim65 `vector-styled-col-spr` 252 488 cycles per render (turn 
 248 338), all ok; `vice_demo.js --game demo-vector --blitz --sprites --styles` 72/72 equal, mean **259 ms** per animated
 key (steps 255, turns 272; was 274 / 270 / 285: shorter lines, less transfer). Z64K prompts 0, 4, 11, 22 checked. Disk
 `build/demo-vector/vector-demo-blitz-003.d81`. Goblin scales and colour classes unchanged per cell distance (Z = d − 0.05).
+
+## Turns in 3 steps, fast turns while keys wait (demo-vector, 2026-11-30, on top of 74862d4)
+
+User report: with one 45° intermediate frame a turn sometimes looks like turning the other way (the 45° image is symmetric
+between start and end). User request: one more frame for a single turn, the short variant when the turn is part of a
+longer key buffer.
+
+- demo-vector `turn_steps = 3` (poses 30°, 60°; turn-around 5 frames). DWG 5 153 → 5 840 bytes.
+- MOVE (lib, no BASIC parameter; like the adaptive step frames the lib decides itself): turns while keys wait in the Kernal
+  keyboard buffer (NDX `$D0` ≠ 0, read at MOVE after GETKEY took the current key) and T ≥ 3 show every second frame:
+  P3 = (T − 1) / 2 or (2T − 1) / 2, frame k = turn pose 2k (T = 3: single turn 60°, around 60° / 120°). T = 2 (demo/wire)
+  unchanged. Model `animFrames` / `animPose` with argument `fast`; lib `an_fast` (WBSS), CODE now $2BEF of $2C00 (17 free).
+- Tests: sim65 full set all ok, VIEW path with NDX = 0 and 3 for every move (harness `wsim.c` allows writing `$D0`);
+  vice_wire full all equal; vice_demo (demo-vector) 72/72 equal and `--burst 3` (type-ahead, fast turns) 25/25 equal.
+- Measurements (vice_demo demo-vector, single keys): mean 286 ms per animated key (was 259), steps 255, turns **385 ms**
+  (was 272: 3 frames instead of 2). Disk `build/demo-vector/vector-demo-blitz-004.d81`.
+
+## Grating cost: scene computation vs. drawing (prototype, 2026-11-30, `wire/proto/grating.js`, not built)
+
+Question: do gratings (style 2, non-occluding, 4 bars) slow down the scene computation or only the drawing? All 372 frames
+(all poses) of demo-vector that see a grating, lib cycles (JS 6502 profiler, sim build) and VDC accesses (model, no
+previous extents); A = normal map, B = grating tiles without walls (open cell):
+
+| variant | cycles A − B per frame | accesses A − B |
+|---|---|---|
+| 4 bars (current) | +41 369 (≈ 41 ms; A 149 325, B 107 956) | +144 (≈ 2.2 ms) |
+| 2 bars | +31 846 | +105 |
+| no bars (outline only) | +21 633 | +21 |
+
+So ≈ 22 000 cycles come from the grating faces themselves (faces that do not occlude: everything behind them is processed
+too, plus their outline, the far grating face of the cell), ≈ 20 000 from rasterising the 4 bars into the frame buffer;
+the transfer adds only ≈ 2 ms. Even a barely visible grating costs ≈ 30 000 cycles. Top routines of the difference:
+vrun_l 7 800, qpart 3 300, lx_s 2 200, udiv_l 1 800, lxflush 1 700, cof_m 1 400, qset 1 200.

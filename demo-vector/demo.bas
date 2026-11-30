@@ -37,7 +37,7 @@
 620 data 10, 13,2, 13,3, 13,4, 13,5, 13,6, 13,7, 13,6, 13,5, 13,4, 13,3
 630 data 6, 15,5, 16,5, 17,5, 18,5, 17,5, 16,5
 # Main loop: one key = one move, intermediate frames K = 1 ... P3, then the final view (K = 0). Keys typed ahead stay in the
-# Kernal keyboard buffer (10 keys, $0A20); a blocked move (X <> 0, e.g. against a wall) empties it
+# Kernal keyboard buffer (10 keys, $0A20); a blocked move (X <> 0, e.g. against a wall) empties it; while keys wait, MOVE (the lib) makes a turn show every second frame
 2000 getkey k$
 2010 if k$="X" then 8990
 2020 ac=instr("WSADQET",k$)-1

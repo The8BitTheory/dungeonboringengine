@@ -786,19 +786,20 @@ export function encodeVdc(bm, vw, vh, stride, prev = null, base = 0) {
  * Animation frames of a move (docs/specs/W1-wireframe.md 6). act = MOVE action 0-6, old/neu = {x, y, v} before and
  * after the move, k = 1 .. frames(act) - 1. Returns {x, y, v, pose} for render().
  */
-export function animFrames(d, act, nspr = 0) {
+export function animFrames(d, act, nspr = 0, fast = 0) {
   if (act <= 3) return d.steps - 1 - (adaptive(d, nspr) ? 1 : 0);
-  if (act <= 5) return d.turn - 1;
-  return 2 * d.turn - 1;
+  const n = act <= 5 ? d.turn - 1 : 2 * d.turn - 1;
+  return fast && d.turn >= 3 ? n >> 1 : n;            // fast turn (keys waiting at MOVE, NDX $D0 <> 0; T >= 3): every second frame
 }
 
 /** Adaptive step frames: nspr = stats.blits of the last final view (VIEW k = 0) >= adapt_sprites (DWG byte 15, 0 = off). */
 export const adaptive = (d, nspr) => d.adapt > 0 && nspr >= d.adapt;
 
 /** nspr as for animFrames: a reduced step (S - 2 frames) skips the first intermediate pose (k -> k + 1). */
-export function animPose(d, act, old, neu, k, nspr = 0) {
+export function animPose(d, act, old, neu, k, nspr = 0, fast = 0) {
   const T = d.turn, S = d.steps;
   if (act <= 3 && adaptive(d, nspr)) k++;
+  if (act >= 4 && fast && T >= 3) k *= 2;             // fast turn: frame k = turn pose 2k
   switch (act) {
     case 0: return { x: old.x, y: old.y, v: old.v, pose: poseIndex(d, 'fwd', k) };
     case 1: return { x: neu.x, y: neu.y, v: old.v, pose: poseIndex(d, 'fwd', S - k) };

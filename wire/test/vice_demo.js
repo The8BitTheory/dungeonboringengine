@@ -140,8 +140,8 @@ class Model {
   /** demo.bas line 230: first view. */
   start() { const p = this.xy(this.pos); this.view(...this.render(p.x, p.y, this.dir, 0, true)); }
 
-  /** One key (lines 2020-2140). Returns {moved, frames}. */
-  key(k) {
+  /** One key (lines 2020-2140); fast = keys still in the buffer at MOVE (fast turn). Returns {moved, frames}. */
+  key(k, fast = 0) {
     const act = ACTION[k];
     const old = { ...this.xy(this.pos), v: this.dir };
     const mv = move(this.map, this.pos, this.dir, this.objs, act);   // MOVE sees the object list of the previous step
@@ -159,10 +159,10 @@ class Model {
     }
     const neu = { ...this.xy(this.pos), v: this.dir };
     const nb = this.nbl;                                // MOVE: count of the last final view
-    const n = W.animFrames(this.d, act, nb);
+    const n = W.animFrames(this.d, act, nb, fast);
     if (act <= 3) { this.steps++; if (W.adaptive(this.d, nb)) this.reduced++; }
     for (let k1 = 1; k1 <= n; k1++) {
-      const p = W.animPose(this.d, act, old, neu, k1, nb);
+      const p = W.animPose(this.d, act, old, neu, k1, nb, fast);
       this.view(...this.render(p.x, p.y, p.v, p.pose));
     }
     this.view(...this.render(neu.x, neu.y, neu.v, 0, true));
@@ -249,8 +249,10 @@ function compare(r, d, map) {
   for (const p of r.prompts) {
     let note = '', frames = 0;
     if (p.i >= 0) {
-      for (const k of GROUPS[p.i]) {                    // demo.bas 2110: a blocked move empties the buffer (rest of the group)
-        const o = model.key(k);
+      const g = GROUPS[p.i];
+      for (let gi = 0; gi < g.length; gi++) {            // demo.bas 2110: a blocked move empties the buffer (rest of the group)
+        const k = g[gi];
+        const o = model.key(k, gi < g.length - 1 ? 1 : 0);   // keys still waiting at MOVE: fast turn
         frames += o.frames;
         if (o.moved) { moved++; seen.moved.add(k); } else { blocked++; seen.blocked.add(k); break; }
       }

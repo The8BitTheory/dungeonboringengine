@@ -315,31 +315,32 @@ for (const C of CONFIGS) {
   fails += nbad + mst.miss + mst.extra;
 
   // 2. VIEW path: SETPOS, VIEW 0; MOVE act, VIEW 1 ... P3 against animPose (configurations without sprites). Adaptive step
-  //    frames: before MOVE nbl is set to a count below / at the DWG threshold (alternating), frames and poses as the model
+  //    frames: before MOVE nbl is set to a count below / at the DWG threshold (alternating), frames and poses as the model;
+//    every move with an empty and a non-empty Kernal keyboard buffer (NDX $D0 = 0 / 3: fast turn)
   const vjobs = (C.spr ? [] : viewCells).map(([x, y]) => async () => {
     const sc = setup.clone();
     const plan = [];
     for (let v = 0; v < 4; v++) {
-      for (let act = 0; act < 7; act++) {
+      for (let act = 0; act < 7; act++) for (const fast of [0, 1]) {   // keys waiting (NDX $D0): fast turn (steps ignore it)
         colDump(sc.call(2, v, 0, [y * m.width + x, 0, 0, 0]).call(4, 0, 1).dump(FB, fbLen).clear(FB, fbLen).dump(lb.rgm_l, 400).clear(lb.rgm_l, 400));
         const cnt = (v + act) & 1 ? (d.adapt || 3) : Math.max(0, d.adapt - 1);
-        sc.seg(lb.nbl, [cnt]).call(3, act).dump(lb.px, 2).dump(lb.vdir, 1);
-        const nf = W.animFrames(d, act, cnt);
+        sc.seg(lb.nbl, [cnt]).seg(0xD0, [fast ? 3 : 0]).call(3, act).dump(lb.px, 2).dump(lb.vdir, 1);
+        const nf = W.animFrames(d, act, cnt, fast);
         for (let k = 1; k <= nf; k++) colDump(sc.call(4, k, 1).dump(FB, fbLen).clear(FB, fbLen).dump(lb.rgm_l, 400).clear(lb.rgm_l, 400));
-        plan.push({ v, act, nf, cnt });
+        plan.push({ v, act, nf, cnt, fast });
       }
     }
     const r = await run(prg, sc, fbLen);
     checkSetup(r.items);
     let i = nSetup, ok = 0, bad = 0;
     const vst = { miss: 0, set: 0, nz: 0, extra: 0 };
-    for (const { v, act, nf, cnt } of plan) {
+    for (const { v, act, nf, cnt, fast } of plan) {
       const chk = (got, gm, pos, what) => {
         maskCheck(got, gm.subarray(0, d.vh), gm.subarray(200, 200 + d.vh), d.vw, d.vh, vst, `VIEW ${what} ${x},${y},${v}`);
         const ref = W.render(d, tile, pos);
         if (COL) { attrCheck(r.items.slice(i, i + NCD), ref.attr, `VIEW ${what} ${x},${y},${v}`); i += NCD; }
         const e = firstDiff(got, ref.bitmap, d.vw);
-        if (e) { if (bad++ < 5) console.log(`FAIL ${C.name} VIEW ${what} cell ${x},${y} v=${v} act=${act}: ${e}`); } else ok++;
+        if (e) { if (bad++ < 5) console.log(`FAIL ${C.name} VIEW ${what} fast ${fast} cell ${x},${y} v=${v} act=${act}: ${e}`); } else ok++;
       };
       const sp = r.items[i++], v0 = r.items[i++], fb0 = r.items[i++], gm0 = r.items[i++];
       if (sp.a !== 0 || v0.a !== 0) throw new Error(`SETPOS/VIEW A=${sp.a}/${v0.a}`);
@@ -347,13 +348,13 @@ for (const C of CONFIGS) {
       const mv = r.items[i++], pxy = r.items[i++].data, vd = r.items[i++].data[0];
       const moved = mv.a === 0 && mv.x === 0;
       const n = mv.p[3];
-      if (n !== (moved ? nf : 0)) { bad++; console.log(`FAIL ${C.name} MOVE ${act} at ${x},${y},${v}: P3 = ${n}`); }
+      if (n !== (moved ? nf : 0)) { bad++; console.log(`FAIL ${C.name} MOVE ${act} fast ${fast} at ${x},${y},${v}: P3 = ${n}, expected ${moved ? nf : 0}`); }
       const neu = { x: pxy[0], y: pxy[1], v: vd };
       for (let k = 1; k <= nf; k++) {
         const vk = r.items[i++], fbk = r.items[i++], gmk = r.items[i++];
         if (k > n) { if (vk.a !== 6) { bad++; console.log(`FAIL VIEW ${k} > P3: A = ${vk.a}`); } i += NCD; continue; }
         if (vk.a !== 0) { bad++; console.log(`FAIL VIEW ${k}: A = ${vk.a}`); i += NCD; continue; }
-        chk(fbk.data, gmk.data, W.animPose(d, act, { x, y, v }, neu, k, cnt), `k=${k}`);
+        chk(fbk.data, gmk.data, W.animPose(d, act, { x, y, v }, neu, k, cnt, fast), `k=${k}${fast ? ' fast' : ''}`);
       }
     }
     return [ok, bad + vst.miss + vst.extra];

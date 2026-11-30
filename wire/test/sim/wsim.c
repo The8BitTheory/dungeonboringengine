@@ -49,6 +49,10 @@ int main(int argc, char **argv)
         switch (t) {
         case 1:
             a = rd16(); n = rd16();
+            if (a == 0x00D0 && n == 1) {      /* Kernal NDX (keys waiting): MOVE fast turns */
+                if (fread((void *)a, 1, 1, in) != 1) return 2;
+                break;
+            }
             if (a < 0x0200 || (a < 0x2E00 && a + n > 0x1300) || (a < 0xE000 && a + n > 0x9F40)
                 || (unsigned long)a + n > 0x10000UL) return 3;
             if (fread((void *)a, 1, n, in) != n) return 2;

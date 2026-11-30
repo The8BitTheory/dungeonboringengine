@@ -14,7 +14,7 @@ thick_edges = 2.5      # vertical wall edges 2 columns wide where the nearer sur
 tile_seams = false     # vertical edge between neighbouring wall tiles of the same plane (off since 2026-11-29: floor dots instead)
 
 [anim]
-turn_steps = 2         # 1 intermediate frame per turn (45°), 3 for the turn-around
+turn_steps = 3         # 2 intermediate frames per turn (30°, 60°; 2026-11-30, was 2: one 45° frame looked like turning the wrong way); 5 for the turn-around; keys waiting at MOVE (Kernal buffer): every second frame (60°; around 60°, 120°)
 step_steps = 3
 adapt_sprites = 1      # step after a final view with >= 1 drawn sprite: 1 intermediate frame (2/3) instead of 2
 
