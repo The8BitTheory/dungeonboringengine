@@ -2349,25 +2349,10 @@ rdeco_l:                        ; entries dk ... dlim - 1 (W3: single entries fr
         lda     dsty,x
         sta     fsty
         jsr     ddw
+        jsr     fpre            ; flat geometry of the face (spec "Flat faces")
         lda     focc
         bne     rdeco_p
-        ldx     #0              ; outline: top, bottom, left, right
-        jsr     outh
-        ldx     #2
-        jsr     outh
-        lda     e0
-        sta     vx
-        lda     e0+1
-        sta     vx+1
-        jsr     outv
-        sec
-        lda     e1
-        sbc     #1
-        sta     vx
-        lda     e1+1
-        sbc     #0
-        sta     vx+1
-        jsr     outv
+        jsr     rflat           ; non-occluding: outline
 rdeco_p:
         lda     fsty            ; pattern lines
         jsr     haspat
@@ -2379,7 +2364,6 @@ rdeco_p:
         sta     dpat+1
         lda     #1
         sta     dq
-        jsr     colpre
 rdeco_pl:
         lda     dpat
         sta     ZP0
@@ -2393,42 +2377,11 @@ rdeco_pl:
         inx
         cpx     #6
         bne     :-
-        lda     pent
-        bne     rdeco_h
-        lda     pent+1          ; vertical: u, ca, cb
-        jsr     colof
-        lda     cx
-        sta     vx
-        lda     cx+1
-        sta     vx+1
-        lda     pent+2
-        sta     vca
-        lda     pent+3
-        sta     vca+1
-        lda     pent+4
-        sta     vcb
-        lda     pent+5
-        sta     vcb+1
-        jsr     vline
+        lda     pent            ; 0: vertical (u, ca, cb), else horizontal (u0, u1, c)
+        bne     :+
+        jsr     fvl
         jmp     rdeco_pn
-rdeco_h:
-        lda     pent+1          ; horizontal: u0, u1, c
-        jsr     colof
-        lda     cx
-        sta     hxa
-        lda     cx+1
-        sta     hxa+1
-        lda     pent+2
-        jsr     colof
-        lda     cx
-        sta     hxb
-        lda     cx+1
-        sta     hxb+1
-        lda     pent+3
-        sta     hc
-        lda     pent+4
-        sta     hc+1
-        jsr     hline
+:       jsr     fhl
 rdeco_pn:
         clc
         lda     dq
@@ -2440,34 +2393,6 @@ rdeco_n:
         inc     dk
         jmp     rdeco_l
 
-; outline: horizontal line X = 0 (c_top) / 2 (c_bot) from sx0 to sx1 - 1
-outh:   lda     ctop,x
-        sta     hc
-        lda     ctop+1,x
-        sta     hc+1
-        lda     e0
-        sta     hxa
-        lda     e0+1
-        sta     hxa+1
-        sec
-        lda     e1
-        sbc     #1
-        sta     hxb
-        lda     e1+1
-        sbc     #0
-        sta     hxb+1
-        jmp     hline
-
-; outline: vertical line at vx from c_top to c_bot
-outv:   lda     ctop
-        sta     vca
-        lda     ctop+1
-        sta     vca+1
-        lda     cbot
-        sta     vcb
-        lda     cbot+1
-        sta     vcb+1
-        jmp     vline
 
 ; fdw = trunc((W1 - W0) * 256 / (sx1 - sx0)) (24 bit), as in the depth pass
 ddw:    sec
@@ -2694,213 +2619,6 @@ rowof_h:                        ; (A:mp+2) >> 4, arithmetic
         sta     rwy
         rts
 
-; per face for colof: cP = (sx1 - sx0) W0 (32 bit), cB = 255 W1, cDW = W0 - W1 (24 bit signed), cw8 = dx < 256
-colpre: sec
-        lda     e1
-        sbc     e0
-        sta     ma
-        lda     e1+1
-        sbc     e0+1
-        sta     ma+1
-        sta     cw8             ; 0: dx < 256
-        lda     #0
-        sta     ma+2
-        lda     e0+2
-        sta     mb
-        lda     e0+3
-        sta     mb+1
-        jsr     qmul16
-        ldx     #3
-:       lda     mp,x
-        sta     cP,x
-        dex
-        bpl     :-
-        sec                     ; 255 W1 = 256 W1 - W1
-        lda     #0
-        sbc     e1+2
-        sta     cB
-        lda     e1+2
-        sbc     e1+3
-        sta     cB+1
-        lda     e1+3
-        sbc     #0
-        sta     cB+2
-        sec
-        lda     e0+2
-        sbc     e1+2
-        sta     cDW
-        lda     e0+3
-        sbc     e1+3
-        sta     cDW+1
-        lda     #0
-        sbc     #0
-        sta     cDW+2
-        lda     #0              ; colof cache of this face empty
-        sta     cqn
-        rts
-
-; cx = min(sx0 + floor(cP u / (cB + u cDW)), sx1 - 1), A = u (spec: (sx1 - sx0) u W0 / ((255 - u) W1 + u W0))
-colof:  sta     cu
-        cmp     #0
-        bne     :+
-        lda     e0
-        sta     cx
-        lda     e0+1
-        sta     cx+1
-        rts
-:       ldx     cqn             ; u seen on this face before (pattern lines share their ends): cached cx
-cof_s:  dex
-        bmi     cof_m
-        cmp     cqu,x
-        bne     cof_s
-        lda     cql,x
-        sta     cx
-        lda     cqh,x
-        sta     cx+1
-        rts
-cof_m:  lda     cu              ; numerator cP * u (40 bit) by quarter squares
-        jsr     qset
-        ldy     cP
-        QPART
-        sta     un+1
-        lda     qt0
-        sta     un
-        ldy     cP+1
-        QPART
-        sta     un+2
-        clc
-        lda     qt0
-        adc     un+1
-        sta     un+1
-        bcc     :+
-        inc     un+2
-:       ldy     cP+2
-        QPART
-        sta     un+3
-        clc
-        lda     qt0
-        adc     un+2
-        sta     un+2
-        bcc     :+
-        inc     un+3
-:       ldy     cP+3
-        QPART
-        sta     un+4
-        clc
-        lda     qt0
-        adc     un+3
-        sta     un+3
-        bcc     :+
-        inc     un+4
-:       lda     cDW+2           ; |cDW| * u (same factor u)
-        bpl     :+
-        sec
-        lda     #0
-        sbc     cDW
-        sta     ma
-        lda     #0
-        sbc     cDW+1
-        sta     ma+1
-        lda     #0
-        sbc     cDW+2
-        sta     ma+2
-        jmp     :++
-:       lda     cDW
-        sta     ma
-        lda     cDW+1
-        sta     ma+1
-        lda     cDW+2
-        sta     ma+2
-:       ldy     ma
-        QPART
-        sta     mp+1
-        lda     qt0
-        sta     mp
-        ldy     ma+1
-        QPART
-        sta     mp+2
-        clc
-        lda     qt0
-        adc     mp+1
-        sta     mp+1
-        bcc     :+
-        inc     mp+2
-:       ldy     ma+2
-        QPART
-        clc
-        lda     qt0
-        adc     mp+2
-        sta     mp+2
-        lda     cDW+2
-        bmi     :+
-        clc
-        lda     cB
-        adc     mp
-        sta     ud
-        lda     cB+1
-        adc     mp+1
-        sta     ud+1
-        lda     cB+2
-        adc     mp+2
-        sta     ud+2
-        jmp     :++
-:       sec
-        lda     cB
-        sbc     mp
-        sta     ud
-        lda     cB+1
-        sbc     mp+1
-        sta     ud+1
-        lda     cB+2
-        sbc     mp+2
-        sta     ud+2
-:       lda     cw8
-        bne     :+
-        jsr     udiv8           ; dx < 256: quotient < 256
-        jmp     :++
-:       jsr     udiv
-:       clc
-        lda     e0
-        adc     uq
-        sta     cx
-        lda     e0+1
-        adc     uq+1
-        sta     cx+1
-        cmp     e1+1            ; cx <= sx1; cx = sx1 -> sx1 - 1
-        bne     :+
-        lda     cx
-        cmp     e1
-        bne     :+
-        sec
-        sbc     #1
-        sta     cx
-        bcs     :+
-        dec     cx+1
-:       ldx     cqn             ; keep (u, cx), at most 3 per face
-        cpx     #3
-        bcs     :+
-        lda     cu
-        sta     cqu,x
-        lda     cx
-        sta     cql,x
-        lda     cx+1
-        sta     cqh,x
-        inc     cqn
-:       rts
-
-; uq (< 256), ur = un (32 bit) / ud (24 bit), with un < ud * 256
-udiv8:  lda     un+1
-        sta     ur
-        lda     un+2
-        sta     ur+1
-        lda     un+3
-        sta     ur+2
-        lda     un
-        sta     uq+1
-        lda     #0
-        sta     uq
-        ldx     #8
-        bne     udiv_l
 ; uq (16 bit), ur (24 bit) = un (40 bit) / ud (24 bit), with un < ud * 65536
 udiv:   lda     un+2
         sta     ur
@@ -2941,30 +2659,9 @@ udiv_n: dex
         rts
 
 ; ---------------------------------------------------------------- lines of a face
-; vertical line at vx from class vca to vcb (line() with x0 = x1: one column, visibility tested once)
-vline:  lda     vx
-        sta     ax
-        lda     vx+1
-        sta     ax+1
-        jsr     facc
-        lda     vca
-        sta     rc
-        lda     vca+1
-        sta     rc+1
-        jsr     rowof
-        lda     rwy
-        sta     ly0
-        lda     rwy+1
-        sta     ly0+1
-        lda     vcb
-        sta     rc
-        lda     vcb+1
-        sta     rc+1
-        jsr     rowof
-        lda     rwy
-        sta     ly1
-        lda     rwy+1
-        sta     ly1+1
+; vertical line in column ax = vx from row ly0 to ly1, W = lac+1/2 (line() with x0 = x1: one column, visibility tested
+; once)
+vline_r:
         lda     ly0             ; one point: line()
         cmp     ly1
         bne     :+
@@ -3054,43 +2751,6 @@ vline_v:
         jmp     vrun
 vline_e:
         rts
-
-; horizontal line from hxa to hxb at class hc
-hline:  lda     hxa
-        sta     ax
-        sta     lx0
-        lda     hxa+1
-        sta     ax+1
-        sta     lx0+1
-        lda     hc
-        sta     rc
-        lda     hc+1
-        sta     rc+1
-        jsr     facc
-        jsr     savlac0
-        jsr     rowof
-        lda     rwy
-        sta     ly0
-        lda     rwy+1
-        sta     ly0+1
-        lda     hxb
-        sta     ax
-        sta     lx1
-        lda     hxb+1
-        sta     ax+1
-        sta     lx1+1
-        jsr     facc
-        ldx     #2
-:       lda     lac,x
-        sta     llac1,x
-        dex
-        bpl     :-
-        jsr     rowof
-        lda     rwy
-        sta     ly1
-        lda     rwy+1
-        sta     ly1+1
-        jmp     line
 
 ; llac0 = lac (faceW acc at lx0, reused at the line start)
 savlac0:
@@ -4008,10 +3668,6 @@ s_dx    = W3V+18
 s_dz    = W3V+20
 s_X     = W3V+22
 s_Z     = W3V+24
-cqn     = W3V+90              ; colof cache of the current face (colpre: empty): count, u, cx low / high (3 entries)
-cqu     = W3V+91
-cql     = W3V+94
-cqh     = W3V+97              ; (... W3V+99; WBSS of the hires build has no room)
 s_W     = W3V+26
 s_acc   = W3V+28
 s_sa    = W3V+32              ; smul: sa * sb -> mp (signed 32)
@@ -5503,3 +5159,338 @@ thk2_c: lda     OCEL,x
         jsr     vr2
 thk2_e: jmp     re2_n
         .segment LIBSEG
+
+; ================================================================ flat faces (spec "Flat faces"; normative: flatGeo,
+; decorate, openings in wire.js): no perspective inside a face; corner rows per class once per face (cache), points linear
+; in t (u = 0 ... 255)
+        .segment LOWSEG
+frt:    .res 12                 ; class cache rows: R0, R1 per entry (4 bytes; WBSS of the hires build is full)
+
+; per face (e0, e1 loaded): fn = sx1 - sx0, fdw2 = W1 - W0, class cache empty
+fpre:   sec
+        lda     e1
+        sbc     e0
+        sta     fn
+        lda     e1+1
+        sbc     e0+1
+        sta     fn+1
+        sec                     ; |W1 - W0| (17-bit difference), sign
+        lda     e1+2
+        sbc     e0+2
+        sta     fdw2
+        lda     e1+3
+        sbc     e0+3
+        sta     fdw2+1
+        lda     #0
+        sta     fcn
+        sbc     #0
+        sta     fdws
+        bpl     :+
+        sec
+        lda     #0
+        sbc     fdw2
+        sta     fdw2
+        lda     #0
+        sbc     fdw2+1
+        sta     fdw2+1
+:       rts
+
+; outline of a non-occluding face: top, bottom, left, right
+rflat:  lda     ctop
+        sta     rc
+        lda     ctop+1
+        sta     rc+1
+        jsr     fcls
+        stx     fxt
+        lda     cbot
+        sta     rc
+        lda     cbot+1
+        sta     rc+1
+        jsr     fcls
+        stx     fxb
+        ldx     fxt
+        jsr     fouth
+        ldx     fxb
+        jsr     fouth
+        lda     e0
+        sta     ax
+        sta     vx
+        lda     e0+1
+        sta     ax+1
+        sta     vx+1
+        jsr     fw0
+        ldx     #0
+        jsr     fvout
+        sec
+        lda     e1
+        sbc     #1
+        sta     ax
+        sta     vx
+        lda     e1+1
+        sbc     #0
+        sta     ax+1
+        sta     vx+1
+        jsr     fw1
+        ldx     #2
+fvout:  txa                     ; vertical outline: rows R(c_top) ... R(c_bot) of end X = 0 / 2
+        clc
+        adc     fxt
+        tay
+        lda     frt,y
+        sta     ly0
+        lda     frt+1,y
+        sta     ly0+1
+        txa
+        clc
+        adc     fxb
+        tay
+        lda     frt,y
+        sta     ly1
+        lda     frt+1,y
+        sta     ly1+1
+        jmp     vline_r
+fw0:    lda     e0+2            ; lac (w) = W0
+        sta     lac+1
+        lda     e0+3
+        sta     lac+2
+        rts
+fw1:    lda     e1+2            ; lac (w) = W1
+        sta     lac+1
+        lda     e1+3
+        sta     lac+2
+        rts
+
+; horizontal outline of cache entry X: (sx0, R0) - (sx1 - 1, R1)
+fouth:  lda     e0
+        sta     lx0
+        lda     e0+1
+        sta     lx0+1
+        sec
+        lda     e1
+        sbc     #1
+        sta     lx1
+        lda     e1+1
+        sbc     #0
+        sta     lx1+1
+        lda     frt,x
+        sta     ly0
+        lda     frt+1,x
+        sta     ly0+1
+        lda     frt+2,x
+        sta     ly1
+        lda     frt+3,x
+        sta     ly1+1
+; line (lx0, ly0) - (lx1, ly1) with faceW visibility: llac0 / llac1 at the end points, then line
+fhline: lda     lx0
+        sta     ax
+        lda     lx0+1
+        sta     ax+1
+        jsr     facc
+        jsr     savlac0
+        lda     lx1
+        sta     ax
+        lda     lx1+1
+        sta     ax+1
+        jsr     facc
+        ldx     #2
+:       lda     lac,x
+        sta     llac1,x
+        dex
+        bpl     :-
+        jmp     line
+
+; pattern line 'v' (pent: u, ca, cb)
+fvl:    lda     pent+1
+        jsr     fpos
+        lda     pent+2
+        ldx     pent+3
+        jsr     frow
+        sta     ly0
+        stx     ly0+1
+        lda     pent+4
+        ldx     pent+5
+        jsr     frow
+        sta     ly1
+        stx     ly1+1
+        jmp     vline_r
+
+; pattern line 'h' (pent: u0, u1, c)
+fhl:    lda     pent+1
+        jsr     fpos
+        lda     ax
+        sta     lx0
+        lda     ax+1
+        sta     lx0+1
+        lda     pent+3
+        ldx     pent+4
+        jsr     frow
+        sta     ly0
+        stx     ly0+1
+        lda     pent+2
+        jsr     fpos
+        lda     ax
+        sta     lx1
+        lda     ax+1
+        sta     lx1+1
+        lda     pent+3
+        ldx     pent+4
+        jsr     frow
+        sta     ly1
+        stx     ly1+1
+        jmp     fhline
+
+; point t = A: ax = vx = sx0 + floor(n t / 256), lac (w) = W0 + floor((W1 - W0) t / 256); qb = t
+fpos:   sta     ftt
+        jsr     qset
+        lda     fn+1
+        ldy     fn
+        jsr     fmul
+        clc
+        lda     e0
+        adc     fr
+        sta     ax
+        sta     vx
+        lda     e0+1
+        adc     fr+1
+        sta     ax+1
+        sta     vx+1
+        lda     fdw2+1          ; |W1 - W0| t / 256; negative: - ceil
+        ldy     fdw2
+        jsr     fmulu
+        bit     fdws
+        bpl     :+
+        lda     fb0
+        cmp     #1
+        lda     fr
+        adc     #0
+        tax
+        lda     fr+1
+        adc     #0
+        tay
+        sec
+        lda     #0
+        stx     fr
+        sbc     fr
+        sta     fr
+        lda     #0
+        sty     fr+1
+        sbc     fr+1
+        sta     fr+1
+:       clc
+        lda     e0+2
+        adc     fr
+        sta     lac+1
+        lda     e0+3
+        adc     fr+1
+        sta     lac+2
+        rts
+
+; class A:X -> A:X = row R0(c) + floor((R1(c) - R0(c)) t / 256) of the point t = ftt (qb); keeps lac
+frow:   sta     rc
+        stx     rc+1
+        jsr     fcls
+        sec
+        lda     frt+2,x
+        sbc     frt,x
+        tay
+        lda     frt+3,x
+        sbc     frt+1,x
+        jsr     fmul
+        clc
+        lda     frt,x
+        adc     fr
+        pha
+        lda     frt+1,x
+        adc     fr+1
+        tax
+        pla
+        rts
+
+; class rc -> X = offset of its rows R0 / R1 (rowOf at W0 / W1) in frt; computes them on a miss (3 entries; full:
+; the last one is replaced); keeps lac and the factor ftt
+fcls:   ldy     #0
+        ldx     #0
+:       cpy     fcn
+        beq     fcls_m
+        lda     rc
+        cmp     fccl,y
+        bne     :+
+        lda     rc+1
+        cmp     fcch,y
+        beq     fcls_h
+:       iny
+        inx
+        inx
+        inx
+        inx
+        bne     :--
+fcls_m: cpy     #3
+        bcc     :+
+        dey
+        dex
+        dex
+        dex
+        dex
+        dec     fcn
+:       inc     fcn
+        lda     rc
+        sta     fccl,y
+        lda     rc+1
+        sta     fcch,y
+        stx     fsx
+        lda     lac+1
+        sta     fsv
+        lda     lac+2
+        sta     fsv+1
+        jsr     fw0
+        jsr     rowof
+        ldx     fsx
+        lda     rwy
+        sta     frt,x
+        lda     rwy+1
+        sta     frt+1,x
+        jsr     fw1
+        jsr     rowof
+        ldx     fsx
+        lda     rwy
+        sta     frt+2,x
+        lda     rwy+1
+        sta     frt+3,x
+        lda     fsv
+        sta     lac+1
+        lda     fsv+1
+        sta     lac+2
+        lda     ftt             ; rowof changed the factor
+        jsr     qset
+        ldx     fsx
+fcls_h: rts
+
+; fr = floor(v t / 256), v = A:Y (signed 16 bit), t = qb (qset done); keeps X, Y
+fmul:   jsr     fmulu
+        bit     ffh             ; v < 0: - 65536 t
+        bpl     :+
+        sec
+        lda     fr+1
+        sbc     qb
+        sta     fr+1
+:       rts
+
+; fb0, fr = v t (24 bit), v = A:Y (unsigned 16 bit), t = qb; keeps X, Y
+fmulu:  stx     fsx
+        sta     ffh
+        QPART                   ; low byte * t
+        sta     fr
+        lda     qt0
+        sta     fb0
+        ldy     ffh
+        QPART                   ; high byte * t
+        tax
+        clc
+        lda     qt0
+        adc     fr
+        sta     fr
+        txa
+        adc     #0
+        sta     fr+1
+        ldx     fsx
+        rts

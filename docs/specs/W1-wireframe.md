@@ -1746,3 +1746,31 @@ So ≈ 22 000 cycles come from the grating faces themselves (faces that do not o
 too, plus their outline, the far grating face of the cell), ≈ 20 000 from rasterising the 4 bars into the frame buffer;
 the transfer adds only ≈ 2 ms. Even a barely visible grating costs ≈ 30 000 cycles. Top routines of the difference:
 vrun_l 7 800, qpart 3 300, lx_s 2 200, udiv_l 1 800, lxflush 1 700, cof_m 1 400, qset 1 200.
+
+## Flat faces (2026-11-30, on top of 962077f; supersedes colOf / perspective-correct columns in W2 and W4)
+
+User decisions: partially transparent walls as simple as possible, always flat, no perspective or depth effect inside a
+face (model preview of gratings accepted); then the same for windows and arches, so the perspective code can go
+(comparison renders of oblique windows accepted: frontal identical, oblique windows sit a little nearer and wider).
+
+- Model (normative): `flatGeo(d, e0, e1)` in `wire.js`. Corner rows R(c) = rowOf at W0 (column sx0) and W1 (column
+  sx1 − 1); a point t (u = 0 … 255; t = 256: the right end) lies at x = sx0 + floor(n t / 256) (n = sx1 − sx0),
+  W = W0 + floor((W1 − W0) t / 256), row R0(c) + floor((R1(c) − R0(c)) t / 256). `decorate`: vertical lines at t
+  with W(t) for the W tests (occluding: idb as before), horizontal lines (outline top / bottom, 'h' patterns) between
+  their end points with the per-column faceW visibility; outline of non-occluding faces top, bottom, left (t = 0),
+  right (t = 256). `openings`: xa = xAt(u0), xb = xAt(u1), rows ta / tb / ba / bb = rAt there. `colOf` removed.
+- Lib (render.s, LOWSEG): `fpre` (per face: n, |W1 − W0| and its sign, class cache empty), `fcls` (class cache, 3
+  entries per face: R0 / R1 by rowof on a miss), `frow`, `fpos` (W difference as magnitude + sign: it can exceed 16 bit
+  signed), `fmul` / `fmulu` (16 × 8 bit by quarter squares), `rflat`, `fouth`, `fhline`, `fvl`, `fhl`; `rdeco` uses
+  them for all faces; w4.s `ocol` replaces colpre / colof / orows. Removed: colpre, colof, udiv8, the old vline head,
+  hline, outh, outv (≈ 570 bytes). LOW now $88F of $900, XFERX / CODE unchanged; WBSS +2 (fdws, fb0).
+- Fixed on the way (pre-existing, first hit by the new column positions): redges2 used c2x = $FF as "no column
+  loaded", but with NC = 256 column 255 is real (hires-styled, 14,7: one layer-2 edge pixel missing); now cmin − 1.
+- Tests: sim65 full set all ok; vice_wire full all equal; vice_demo demo-vector 72/72 and `--burst 3` 25/25 equal;
+  Z64K route to the grating (start, 24, 26, 28 keys: window frontal, grating from both sides).
+- Measurements: grating prototype (`wire/proto/grating.js`, 375 frames with a grating): A − B 41 369 → **31 399** cycles
+  per frame (−10 000; B, the scene without gratings, 107 956 → 105 573 since windows got cheaper too); remaining cost is
+  pixel work (vrun, line loop of the outline) and one fpos + 2 frow (~1 100) per bar. sim65 `demo-styled-col-spr`
+  241 862 → 239 107 cycles per render (−1.1 %); `vector-styled-col-spr` 255 853 (turn 3 poses, no baseline before).
+  vice_demo demo-vector mean **283 ms** per animated key (was 286), steps 253, turns 381. Disk
+  `build/demo-vector/vector-demo-blitz-005.d81`.

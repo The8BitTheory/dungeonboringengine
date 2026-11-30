@@ -4,6 +4,8 @@ export class Cpu {
   constructor(mem) {
     this.m = mem; this.a = 0; this.x = 0; this.y = 0; this.s = 0xFF; this.p = 0x24; this.pc = 0; this.cyc = 0;
     this.prof = null;              // Float64Array(65536) of cycles per PC, or null
+    this.incl = null;              // Map(target -> [calls, inclusive cycles]) of JSR targets (set to new Map() to enable)
+    this.cs = [];
   }
   rd(a) { return this.m[a & 0xFFFF]; }
   wr(a, v) { this.m[a & 0xFFFF] = v & 255; }
@@ -226,8 +228,9 @@ export class Cpu {
       // jumps
       case 0x4C: c = 3; this.pc = w; jumped = true; break;
       case 0x6C: c = 5; this.pc = m[w] | (m[(w & 0xFF00) | ((w + 1) & 255)] << 8); jumped = true; break;
-      case 0x20: c = 6; { const r = (pc0 + 2) & 0xFFFF; this.push(r >> 8); this.push(r & 255); this.pc = w; jumped = true; } break;
-      case 0x60: c = 6; { const lo = this.pop(), hi = this.pop(); this.pc = ((lo | (hi << 8)) + 1) & 0xFFFF; jumped = true; } break;
+      case 0x20: c = 6; { const r = (pc0 + 2) & 0xFFFF; this.push(r >> 8); this.push(r & 255); this.pc = w; jumped = true; if (this.incl) this.cs.push([w, this.cyc]); } break;
+      case 0x60: c = 6; { const lo = this.pop(), hi = this.pop(); this.pc = ((lo | (hi << 8)) + 1) & 0xFFFF; jumped = true;
+        if (this.incl && this.cs.length) { const [t, c0] = this.cs.pop(); const e = this.incl.get(t) || [0, 0]; e[0]++; e[1] += this.cyc + 6 - c0; this.incl.set(t, e); } } break;
       default: throw new Error(`opcode $${op.toString(16)} at $${pc0.toString(16)}`);
     }
     if (!jumped) this.pc = (pc0 + len) & 0xFFFF;

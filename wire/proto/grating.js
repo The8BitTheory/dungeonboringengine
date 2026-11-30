@@ -61,6 +61,7 @@ function lib(m) {
   call(0); call(1, 0, 0, [0x4000, 0, 0, 0]); call(12, 0, 0, [0x6000, 0xFFFF, 0, 0]); call(15, 0, 0, [0, 0x4000, 0, 0]);
   mem.fill(0, 0x8000, 0x9F40);
   cpu.prof = new Float64Array(65536);
+  cpu.incl = new Map();
   const fbLen = d.vw * d.vh;
   return (c) => {
     mem[lbl.rb_x] = c.x; mem[lbl.rb_y] = c.y; mem[lbl.rb_v] = c.v; mem[lbl.rb_pose] = c.pose;
@@ -82,6 +83,7 @@ for (let y = 0; y < mA.height; y++) for (let x = 0; x < mA.width; x++) {
     const c = { x, y, v, pose };
     const rA = W.render(d, tA, c), rB = W.render(d, tB, c);
     if (rA.bitmap.every((b, i) => b === rB.bitmap[i])) continue;     // no grating in view
+    if (process.env.CASE && process.env.CASE !== `${x},${y},${v},${pose}`) continue;
     const cA = libA(c), cB = libB(c), aA = acc(rA.bitmap), aB = acc(rB.bitmap);
     S.n++; S.cA += cA; S.cB += cB; S.aA += aA; S.aB += aB; S.pA += pop(rA.bitmap); S.pB += pop(rB.bitmap);
     if (pose === 0) rows.push(`${x},${y} ${'NESW'[v]}: cycles ${cA} / ${cB} (${cA - cB > 0 ? '+' : ''}${cA - cB}), accesses ${aA} / ${aB} (+${aA - aB}) = +${((aA - aB) * 15 / 1000).toFixed(1)} ms`);
@@ -98,3 +100,9 @@ const names = new Set([...pA.keys(), ...pB.keys()]);
 const diff = [...names].map((n) => [n, ((pA.get(n) || 0) - (pB.get(n) || 0)) / S.n, (pA.get(n) || 0) / S.n]).sort((a, b) => b[1] - a[1]);
 console.log('routine            A - B per frame    A per frame');
 for (const [n, dv, a] of diff.slice(0, 15)) console.log(`  ${n.padEnd(16)} ${dv.toFixed(0).padStart(10)} ${a.toFixed(0).padStart(14)}`);
+// inclusive cycles per call of the W2 routines (variant A)
+const byAddr = new Map(labs.map(([a, n]) => [a, n]));
+console.log('A: routine calls/frame cycles/call');
+for (const [a, [n, c]] of [...cpus[0].incl.entries()].sort((x, y) => y[1][1] - x[1][1]).slice(0, 25)) {
+  console.log(`  ${(byAddr.get(a) || a.toString(16)).padEnd(16)} ${(n / S.n).toFixed(1).padStart(7)} ${(c / n).toFixed(0).padStart(8)}`);
+}

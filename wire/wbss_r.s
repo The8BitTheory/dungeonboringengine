@@ -183,17 +183,20 @@ lst:    .res 3
 lr:     .res 3
 lxe:    .res 2
 lcnt:   .res 2
-cP:     .res 4                  ; colof per face: dx W0, 255 W1, W0 - W1, dx < 256
-cB:     .res 3
-cDW:    .res 3
-cw8:    .res 1
-cu:     .res 1                  ; colof: u, result
-cx:     .res 2
+fn:     .res 2                  ; flat faces (spec "Flat faces"): sx1 - sx0, W1 - W0
+fdw2:   .res 2
+fsv:    .res 2                  ; fcls: W of the point
+fr:     .res 2                  ; fmul result
+ftt:    .res 1                  ; t of the point
+ffh:    .res 1                  ; fmul: high byte of the factor
+fsx:    .res 1                  ; fmul: saved X
+fcn:    .res 1                  ; class cache of the face: entries (fpre: 0)
+fxt:    .res 1                  ; rflat: cache offsets of c_top, c_bot
+fxb:    .res 1
+fdws:   .res 1                  ; sign of W1 - W0 ($FF: negative; fdw2 = |W1 - W0|)
+fb0:    .res 1                  ; fmulu: low byte of the product
 rc:     .res 2                  ; rowof: class, result
 rwy:    .res 2
-vx:     .res 2                  ; vline: column, classes
-vca:    .res 2
-vcb:    .res 2
-hxa:    .res 2                  ; hline: columns, class
-hxb:    .res 2
-hc:     .res 2
+vx:     .res 2                  ; vline: column
+fccl:   .res 3                  ; class cache: classes (rows in frt, 4 bytes per entry)
+fcch:   .res 3

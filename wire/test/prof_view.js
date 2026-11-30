@@ -105,7 +105,16 @@ for (const c of cases) {
   const cy = cpu.call(lbl.wv_render);
   total += cy; mx = Math.max(mx, cy);
   const exp = (SPRC ? W.render(d, tile, c, scene(c)) : W.render(d, tile, c)).bitmap;
-  for (let i = 0; i < fbLen; i++) if (mem[0x8000 + i] !== exp[i]) { bad++; break; }
+  if (opt('--labels', null)) for (const n of opt('--labels').split(',')) {   // --labels a,b: 16-bit words after the frame
+    const [b, o] = n.split("+"), a = (lbl[b] ?? parseInt(b, 16)) + (+o || 0);
+    console.log(`  ${n} = ${mem[a]} (word ${(mem[a] | (mem[a + 1] << 8)) << 16 >> 16})`);
+  }
+  let nd = 0;
+  for (let i = 0; i < fbLen; i++) if (mem[0x8000 + i] !== exp[i]) {
+    if (!nd) bad++;
+    if (args.includes('--diff') && nd < 20) console.log(`  diff row ${Math.floor(i / d.vw)} byte ${i % d.vw}: lib ${mem[0x8000 + i].toString(16)} model ${exp[i].toString(16)}`);
+    nd++;
+  }
   mem.fill(0, 0x8000, 0x8000 + fbLen);
   mem.fill(0, lbl.rgm_l, lbl.rgm_l + 400);
   if (d.color) mem.fill(0, 0x6000 + d.color.work, 0x6000 + d.color.work + d.vw * d.color.ah);   // W5: marks (cleared by the transfer)

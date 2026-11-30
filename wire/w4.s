@@ -228,20 +228,13 @@ oface:  jsr     zfload
         inx
         cpx     #6
         bne     :-
-        jsr     ddw
-        jsr     colpre
-        lda     o_u0            ; xa = colOf(u0), xb = colOf(u1)
-        jsr     colof
-        lda     cx
-        sta     o_xa
-        lda     cx+1
-        sta     o_xa+1
+        jsr     fpre            ; flat (spec "Flat faces"): xa = xAt(u0), xb = xAt(u1), rows of c(v1) / c(v0) there
+        lda     o_u0
+        ldx     #0
+        jsr     ocol
         lda     o_u1
-        jsr     colof
-        lda     cx
-        sta     o_xb
-        lda     cx+1
-        sta     o_xb+1
+        ldx     #2
+        jsr     ocol
         lda     o_xb+1          ; x0 = max(xa, 0), x1 = min(xb, NC - 1); nothing if x0 > x1
         bmi     oface_r
         lda     o_xa
@@ -268,18 +261,6 @@ oface:  jsr     zfload
 :       sta     o_x1
         cmp     o_x0
         bcc     oface_r
-        lda     o_xa            ; rows of the top / bottom line at xa and xb
-        sta     ax
-        lda     o_xa+1
-        sta     ax+1
-        ldx     #0
-        jsr     orows
-        lda     o_xb
-        sta     ax
-        lda     o_xb+1
-        sta     ax+1
-        ldx     #2
-        jsr     orows
         ldx     #4              ; DDA start of the bottom line -> state B (ob_*), then of the top line (lr, o_y)
         jsr     odds
         jsr     osave
@@ -289,29 +270,29 @@ oface:  jsr     zfload
 oface_r:
         rts
 
-; faceW at ax -> rows of c(v1) -> o_ta + X, c(v0) -> o_ta + 4 + X  (o_ta, o_tb, o_ba, o_bb)
-orows:  stx     o_t
-        jsr     facc
+; point t = A of the opening face: column -> o_xa + X, rows of c(v1) -> o_ta + X, c(v0) -> o_ba + X (o_xa / o_xb,
+; o_ta, o_tb, o_ba, o_bb)
+ocol:   stx     o_t
+        jsr     fpos
+        ldx     o_t
+        lda     ax
+        sta     o_xa,x
+        lda     ax+1
+        sta     o_xa+1,x
         lda     o_ct
-        sta     rc
-        lda     o_ct+1
-        sta     rc+1
-        jsr     rowof
-        ldx     o_t
-        lda     rwy
-        sta     o_ta,x
-        lda     rwy+1
-        sta     o_ta+1,x
+        ldx     o_ct+1
+        jsr     frow
+        ldy     o_t
+        sta     o_ta,y
+        txa
+        sta     o_ta+1,y
         lda     o_cb
-        sta     rc
-        lda     o_cb+1
-        sta     rc+1
-        jsr     rowof
-        ldx     o_t
-        lda     rwy
-        sta     o_ba,x
-        lda     rwy+1
-        sta     o_ba+1,x
+        ldx     o_cb+1
+        jsr     frow
+        ldy     o_t
+        sta     o_ba,y
+        txa
+        sta     o_ba+1,y
         rts
 
 ; DDA start of line X = 0 (o_ta -> o_tb) / 4 (o_ba -> o_bb) at column o_x0: y(x) = ya + floor((2 (x - xa) d + n) / 2n);
@@ -602,10 +583,10 @@ redges2:
         lda     w4f
         bne     :+
         rts
-:       lda     cmin
-        sta     o_x
-        lda     #$FF            ; no column in o_t / o_b yet
-        sta     c2x
+:       ldx     cmin
+        stx     o_x
+        dex                     ; no column in o_t / o_b yet: cmin - 1 ($FF was column 255 with NC = 256)
+        stx     c2x
 re2_l:  ldx     o_x
         lda     OCEL,x
         jeq     re2_n

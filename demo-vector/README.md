@@ -22,11 +22,12 @@ map at run time needs the test model extended along with it.
 Known constraints so far: at most 2 monsters; the look of the demo view (grey depth colours, thick near edges, depth 4,
 camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASIC.
 
-## State (2026-11-29, build 003)
+## State (2026-11-30, build 005)
 
-- View: camera_back 0.45, wall height 1.0 (user pick from 4 rendered variants), floor dots on (4 per cell, up to 3 cells
-  ahead, two mirrored variants), tile seams off, window frame columns fixed. VICE tour 259 ms per animated key.
-- Open: floor seen through openings (arch / window) gets no dots; a vertical line between a wall tile and a window tile
-  (seen in a screenshot, pre-existing, not investigated); the user is still judging the floor dots in play.
+- View: camera_back 0.45, wall height 1.0, floor dots on, tile seams off; turns in 3 steps (2 intermediate frames, fast
+  turns with one 60° frame while keys wait, decided by the lib); all faces flat (gratings, windows, arches: no
+  perspective inside a face). VICE tour 283 ms per animated key.
+- Open: floor seen through openings gets no dots; gratings still cost ≈ 31 000 cycles per frame (pixel work); the user
+  is judging the floor dots and the new turns in play.
 - All numbers and decisions: spec sections "Tile seams", "Floor dots", "Opening frame columns", "Camera 0.45, wall height
-  1.0" in [docs/specs/W1-wireframe.md](../docs/specs/W1-wireframe.md).
+  1.0", "Turns in 3 steps", "Grating cost", "Flat faces" in [docs/specs/W1-wireframe.md](../docs/specs/W1-wireframe.md).

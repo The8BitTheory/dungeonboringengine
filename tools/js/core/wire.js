@@ -656,7 +656,7 @@ const ddaY = (xa, ya, xb, yb, x) => {
 };
 
 /**
- * W4 (spec "Openings (W4)"). Per opening face f (face order): columns xa = colOf(u0) < x < xb = colOf(u1) (inside the
+ * W4 (spec "Openings (W4)"). Per opening face f (face order): columns xa = xAt(u0) < x < xb = xAt(u1) (flatGeo; inside the
  * viewport; xa and xb carry the outline, since 2026-11-29) whose nearest surface is f (idb[x] = id of f; faces with the same id do not overlap) are clip columns with the
  * rows yt < y < yb strictly between the top line c(v1) and the bottom line c(v0) of the opening (screen-space lines
  * between the rows at xa and xb, as the pattern lines). Layer 2 of a clip column: the nearest surface among all faces
@@ -669,9 +669,10 @@ function openings(d, opf, zf, wbuf, idb) {
   const cell = new Uint8Array(nc), yt = new Int16Array(nc), yb = new Int16Array(nc);
   let any = false;
   for (const f of opf) {
-    const xa = colOf(f.e0, f.e1, f.op.u0), xb = colOf(f.e0, f.e1, f.op.u1);
-    const ta = rowOf(d, faceW(f.e0, f.e1, xa), f.op.ct), tb = rowOf(d, faceW(f.e0, f.e1, xb), f.op.ct);
-    const ba = rowOf(d, faceW(f.e0, f.e1, xa), f.op.cb), bb = rowOf(d, faceW(f.e0, f.e1, xb), f.op.cb);
+    const G = flatGeo(d, f.e0, f.e1);                 // flat (2026-11-30)
+    const xa = G.xAt(f.op.u0), xb = G.xAt(f.op.u1);
+    const ta = G.rAt(f.op.u0, f.op.ct), tb = G.rAt(f.op.u1, f.op.ct);
+    const ba = G.rAt(f.op.u0, f.op.cb), bb = G.rAt(f.op.u1, f.op.cb);
     // the frame columns xa and xb belong to the face (its outline; 2026-11-29): clip columns only strictly between them
     for (let x = Math.max(xa + 1, 0); x <= Math.min(xb - 1, nc - 1); x++) {
       if (idb[x] !== f.id) continue;
@@ -823,12 +824,6 @@ export function faceW(e0, e1, x) {
 /** Row of height class c (y = horizon + G (eye - v) W, c = G (eye - v) * 2^20) at W. */
 export function rowOf(d, w, c) { return (d.hz256 + Math.floor((w * c) / 4096)) >> 8; }
 
-/** Column of the point u (0 ... 255) on the face, perspective-correct; at most sx1 - 1. */
-export function colOf(e0, e1, u) {
-  const [sx0, w0] = e0, [sx1, w1] = e1;
-  const num = (sx1 - sx0) * u * w0, den = (255 - u) * w1 + u * w0;
-  return Math.min(sx0 + Math.floor(num / den), sx1 - 1);
-}
 
 /**
  * Line (x0, y0) - (x1, y1): iterate over the longer axis (x if |dx| >= |dy|), the other coordinate
@@ -854,28 +849,57 @@ export function line(d, x0, y0, x1, y1, vis, plot) {
   }
 }
 
+/**
+ * Flat face geometry (since 2026-11-30, user decision: no perspective inside a face): corner rows R(c) = rowOf at W0
+ * (column sx0) and W1 (column sx1 - 1); a point t (u = 0 ... 255; t = 256: the right end) lies at x = sx0 + floor(n t / 256)
+ * (n = sx1 - sx0; t = 256: sx1 - 1), W = W0 + floor((W1 - W0) t / 256), row R0(c) + floor((R1(c) - R0(c)) t / 256).
+ * Used by the pattern lines and outlines (decorate) and the opening columns / rows (openings).
+ */
+export function flatGeo(d, e0, e1) {
+  const x0 = e0[0], xr = e1[0] - 1, n = e1[0] - e0[0], W0 = e0[1], W1 = e1[1];
+  return {
+    xAt: (t) => (t >= 256 ? xr : x0 + Math.floor((n * t) / 256)),
+    wAt: (t) => (t >= 256 ? W1 : W0 + Math.floor(((W1 - W0) * t) / 256)),
+    rAt: (t, c) => {
+      const r0 = rowOf(d, W0, c), r1 = rowOf(d, W1, c);
+      return t >= 256 ? r1 : r0 + Math.floor(((r1 - r0) * t) / 256);
+    },
+  };
+}
+
+/**
+ * W2 lines of a face, flat (flatGeo). Vertical lines at t: visible where (occluding: idb[x] = id; else W(t) >= wbuf[x])
+ * or (W4) inside the opening rows with (occluding without opening: id2[x] = id; else W(t) >= w2[x]). Horizontal lines:
+ * line() between their end points with the per-column faceW visibility. Non-occluding faces: outline top, bottom, left,
+ * right first, then the pattern lines.
+ */
 function decorate(d, f, wbuf, idb, bm, st, L = null) {
   const { e0, e1 } = f;
   const plot = d.mode === MODE_HIRES
     ? (x, y) => { bm[y * d.vw + (x >> 3)] |= 0x80 >> (x & 7); st.pix++; }
     : (x, y) => { bm[y * d.vw + (x >> 2)] |= 0xC0 >> (2 * (x & 3)); st.pix++; };
-  const vis1 = f.occ ? (x) => idb[x] === f.id : (x) => faceW(e0, e1, x) >= wbuf[x];
-  // W4: behind an opening only inside its rows: layer 2 by id (occluding), faceW >= w2 (opening and non-occluding faces)
-  const vis2 = !L ? null : (f.occ && !f.op ? (x) => L.id2[x] === f.id : (x) => faceW(e0, e1, x) >= L.w2[x]);
-  const vis = L ? (x, y) => vis1(x) || (L.in(x, y) && vis2(x)) : (x) => vis1(x);
-  const S = d.styles;
-  const vline = (x, ca, cb) => { const w = faceW(e0, e1, x); line(d, x, rowOf(d, w, ca), x, rowOf(d, w, cb), vis, plot); };
-  const hline = (xa, xb, c) => line(d, xa, rowOf(d, faceW(e0, e1, xa), c), xb, rowOf(d, faceW(e0, e1, xb), c), vis, plot);
-  const xl = e0[0], xr = e1[0] - 1;
+  const visOf = (wx) => {
+    const vis1 = f.occ ? (x) => idb[x] === f.id : (x) => wx(x) >= wbuf[x];
+    // W4: behind an opening only inside its rows: layer 2 by id (occluding), W >= w2 (opening and non-occluding faces)
+    const vis2 = !L ? null : (f.occ && !f.op ? (x) => L.id2[x] === f.id : (x) => wx(x) >= L.w2[x]);
+    return L ? (x, y) => vis1(x) || (L.in(x, y) && vis2(x)) : (x) => vis1(x);
+  };
+  const vis = visOf((x) => faceW(e0, e1, x));
+  const S = d.styles, G = flatGeo(d, e0, e1);
+  const fv = (t, ca, cb) => {
+    const x = G.xAt(t), w = G.wAt(t);
+    line(d, x, G.rAt(t, ca), x, G.rAt(t, cb), visOf(() => w), plot);
+  };
+  const fh = (t0, t1, c) => line(d, G.xAt(t0), G.rAt(t0, c), G.xAt(t1), G.rAt(t1, c), vis, plot);
   if (!f.occ) {                                       // outline: top, bottom, left, right
-    hline(xl, xr, S.ctop);
-    hline(xl, xr, S.cbot);
-    vline(xl, S.ctop, S.cbot);
-    vline(xr, S.ctop, S.cbot);
+    fh(0, 256, S.ctop);
+    fh(0, 256, S.cbot);
+    fv(0, S.ctop, S.cbot);
+    fv(256, S.ctop, S.cbot);
   }
   for (const l of S.pat[f.style] || []) {
-    if (l.t === 'v') vline(colOf(e0, e1, l.u), l.ca, l.cb);
-    else hline(colOf(e0, e1, l.u0), colOf(e0, e1, l.u1), l.c);
+    if (l.t === 'v') fv(l.u, l.ca, l.cb);
+    else fh(l.u0, l.u1, l.c);
   }
 }
 
