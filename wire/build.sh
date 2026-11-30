@@ -4,6 +4,7 @@
 #                     loader, bank 1 $8000), wlib.map / wlib.lbl
 #   hires (-DHIRES):  build/wire/dbew-h.lib + build/wire/dbew-h.lo + build/wire/dbew-h.ini, wlib-h.map / wlib-h.lbl
 # dbew.x (dbew-h.x): bank 1 $2C00 (XTRA, since 2026-11-30; 5 KB since the ladders and shades).
+# dbew.am (dbew-h.am): bank 1 $5800, automap module (optional; double layout, also built for hires).
 # The stub is DBE's build/dbe$VERSION.stub (engine/build.sh). ld65 writes the other memory area files as <output>.lo / <output>.ini.
 # $XDEF: extra assembler options for both builds (e.g. "-D XCOUNT"); $WMODES: "d h" (default), "d" or "h".
 set -e
@@ -16,5 +17,6 @@ for m in ${WMODES:-d h}; do
   mv ../build/wire/dbew$sfx.lib.lo ../build/wire/dbew$sfx.lo
   mv ../build/wire/dbew$sfx.lib.ini ../build/wire/dbew$sfx.ini
   mv ../build/wire/dbew$sfx.lib.x ../build/wire/dbew$sfx.x
-  ls -l ../build/wire/dbew$sfx.lib ../build/wire/dbew$sfx.lo ../build/wire/dbew$sfx.ini ../build/wire/dbew$sfx.x
+  mv ../build/wire/dbew$sfx.lib.am ../build/wire/dbew$sfx.am
+  ls -l ../build/wire/dbew$sfx.lib ../build/wire/dbew$sfx.lo ../build/wire/dbew$sfx.ini ../build/wire/dbew$sfx.x ../build/wire/dbew$sfx.am
 done

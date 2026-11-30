@@ -12,7 +12,7 @@
 // ("vector demo NNN"). Test builds (build() from vice_demo.js: key hook, trap exit) keep their fixed names.
 //   --keys S    key hook build for tests: demo.bas takes the keys from S (W S A D Q E T, no X) instead of GETKEY and ends
 //               with the debug cartridge ($D7FF = 0) when they are used up (disk vector-demo-keys.d81)
-// Files: boot (VDC-BASIC v3 boot loader with RUN"DEMO"), vdcbasic3, dbe0.2.stub, dbew.lib, dbew.lo, dbew.ini (set-up loader), dbew.x (bank 1 $2C00), demo (demo.bas
+// Files: boot (VDC-BASIC v3 boot loader with RUN"DEMO"), vdcbasic3, dbe0.2.stub, dbew.lib, dbew.lo, dbew.ini (set-up loader), dbew.x (bank 1 $2C00), dbew.am (automap module, bank 1 $5800), demo (demo.bas
 // tokenized from $4001), demo.dmp / up.dmp / down.dmp (the levels, map.toml / map-up.toml / map-down.toml, all at $4000), wire.dwg ($6000).
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -87,7 +87,7 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
   if (existsSync(disk)) rmSync(disk);
   sh('c1541', ['-format', `vector demo${nnn ? ` ${nnn}` : ''},01`, 'd81', disk, '-write', boot, 'boot', '-write', join(VDC, 'vdcbasic3.bin'), 'vdcbasic3',
     '-write', join(ROOT, 'build', `dbe${VERSION}.stub`), `dbe${VERSION}.stub`,
-    '-write', join(LIBDIR, 'dbew.lib'), 'dbew.lib', '-write', join(LIBDIR, 'dbew.lo'), 'dbew.lo', '-write', join(LIBDIR, 'dbew.ini'), 'dbew.ini', '-write', join(LIBDIR, 'dbew.x'), 'dbew.x', '-write', prog, 'demo',
+    '-write', join(LIBDIR, 'dbew.lib'), 'dbew.lib', '-write', join(LIBDIR, 'dbew.lo'), 'dbew.lo', '-write', join(LIBDIR, 'dbew.ini'), 'dbew.ini', '-write', join(LIBDIR, 'dbew.x'), 'dbew.x', '-write', join(LIBDIR, 'dbew.am'), 'dbew.am', '-write', prog, 'demo',
     ...Object.entries(files).flatMap(([n, p]) => ['-write', p, n])]);
   return { disk, files, cfg, dwg, map: m, maps, sw, sprites, index };
 }
@@ -167,8 +167,10 @@ function keyHook(text, keys) {
     throw new Error('keyHook: lines 1 / 2000 of demo.bas changed, the key hook would not apply (the program would wait for keys)');
   }
   const end = 'bank 15:wait 54784,32:wait 54784,32,32:wait 54784,32:wait 54784,32,32:poke dec("d7ff"),0:end';
+  if (/getkey/.test(text.replace(/^2000 getkey k\$$/m, '').replace(/^6950 getkey k\$:return$/m, ''))) {
+    throw new Error('keyHook: a getkey of demo.bas other than lines 2000 / 6950 (read keys through gosub 6950)');
+  }
   if (/^6950 getkey k\$:return$/m.test(text)) text = text.replace('6950 getkey k$:return', `6950 if ki>len(ks$) then ${end}\n6955 k$=mid$(ks$,ki,1):ki=ki+1:return`);
-  else if (/getkey/.test(text.replace(/^2000 getkey k\$$/m, ''))) throw new Error('keyHook: a getkey of demo.bas other than lines 2000 / 6950');
   return text.replace('2000 getkey k$', `2000 if ki>len(ks$) then ${end}\n2005 k$=mid$(ks$,ki,1):ki=ki+1`)
     .replace(/^1 (poke 57,0:poke 58,\d+:clr:trap 9000)$/m, (l) => `${l}:ks$="${keys}":ki=1`);
 }

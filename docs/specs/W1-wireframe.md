@@ -2004,3 +2004,48 @@ cycles at 2 MHz from wire/test/prof_view.js (`--map FILE`, new), transfer = enco
   page clearing of the next frame must include the copied areas; shades / attributes pre-baked too; a new VRAM asset
   written by the editor; lib code space. Decision (user, 2026-11-30): results kept, not built; worthwhile only if the
   level design shows frontal pattern faces often (long corridors ending in doors, windows, stairs).
+
+## Automap module dbew.am (2026-11-30)
+
+User request: an automap module callable from BASIC that draws the map at a given size in tiles; one map cell = one
+8 × 8 pixel block, the window centred on the player; which cells are shown is chosen at init (all or only seen); double
+mode 320 × 200 (DCEX jam 2026 limit: < 100 000 logical pixels); own file, drawn straight into VRAM. Game logic stays in BASIC
+(user rule): the module only draws and marks.
+
+**File and call.** Fifth memory area of the lib build: `dbew.am` (`wire/amap.s`, `wlib.cfg` AMAP), bank 1 `$5800-$5FFF`
+(1 095 bytes used; free in the demo memory map between goblin set `$4800-$53B1` and DWG `$6000`). Functions 17 / 18 of the
+dispatcher go to `amcall` (XTRA, 25 bytes), which checks the signature (same 6 bytes as `entry+3`) and jumps through the
+module's table; without the file A = 10 (`E_NOAM`). CODE +4 bytes (two functab entries). Not in the sim65 build (A = 10).
+Model: `tools/js/core/amap.js` (byte-exact).
+
+| F | Name | Input | Output |
+|---|---|---|---|
+| 17 | `AMINIT` | X = mode (0 whole map, 1 only cells with content bit 6 "seen"), Y = mark radius r (0 = none), P0 = glyph table in bank 1 (0 = built-in) | A = 0; 6 mode > 1 |
+| 18 | `AMDRAW` | X = W cells (0 … 40; 0 = only mark), Y = H cells (0 … 25), P0 = VRAM address of the top left cell (bitmap), P1 = VRAM address of its attribute (`$FFFF` = attributes untouched) | A = 0; 5 without MAPINIT / AMINIT; 6 W > 40 or H > 25 |
+
+**Drawing.** Window columns px − (W >> 1) …, rows py − (H >> 1) …; per cell a glyph of 8 rows × 8 logical pixels, every
+pixel doubled (2 native bits: one cell = 2 VRAM bytes × 8 lines = two attribute cells, both written with the glyph's
+colour). VRAM stride 80; per pixel line one address set (R18/R19) and 2 W data writes; `$FF00 = $7E` and interrupts off
+inside. Glyph of a cell: outside the map, or mode 1 and bit 6 clear → 0 (blank); tile `automap_char` ≠ 0 → its low 4 bits;
+else flag AUTOMAP → 1 (wall), otherwise 2 (floor). Content bit 7 (marker) ORs glyph 11 over it (colour of glyph 11). The
+player's cell shows 12 + direction. Marking (mode 1, r > 0, every AMDRAW, also W = 0): bit 6 for all map cells within
+Chebyshev distance r of the player (through walls; with r = 1 the walls around every visited cell). Without a working copy
+(MAPINIT P1 = 0) the bits go into the loaded DMP, so a level loaded again starts unexplored.
+
+**Glyph table** (144 bytes: 16 glyphs × 8 rows, bit 7 = left pixel, then 16 colours; built-in = `AM_GLYPHS` / `AM_COLORS`):
+0 unknown, 1 wall (7 × 7 block), 2 floor (dot), 3 abyss (checker), 4 door, 5 window, 6 grating, 7 stairs down, 8 stairs up,
+9 / 10 ladder down / up, 11 marker (×), 12-15 player N E S W. Colours: wall / window / grating light grey, floor / abyss dark
+grey, the rest white.
+
+**Demo (demo-vector).** AMINIT mode 1, r = 1 (line 207); AMDRAW 0 × 0 after every final view (231, 2140, 7065); key M
+(6800-6820): saves the view area of both pages (bitmap 36 × 144 to VRAM 49152 …, attributes 36 × 18 to 59520 …), AMDRAW
+18 × 18 over the view (bitmap +1282, attributes +162 of each page), waits for a key, copies back. Maps: `automap_char` 3-10
+for abyss, door, window, grating, stairs, ladders.
+
+**Test.** `node wire/test/vice_demo.js --game demo-vector --blitz --sprites --styles --tour automap`: the model marks like the
+demo and draws the popup with `amap.js`; run 2026-11-30 (working tree on 0f91e3e): all 35 prompts equal, 5 of them with the
+automap on screen. Times (VICE, Blitz): key M 648-661 ms (2 × save, 2 × AMDRAW 18 × 18), closing 89-92 ms. Marking
+(AMDRAW 0 × 0 after every key): sprite tour 72/72 equal, mean 381 ms per animated key (baseline 378 ms, build 015 "Levels"):
+≈ +3 ms per key. `--tour levels` 83/83 equal (mean 502 ms). Z64K shots after the keys 1, 26, 33 of the automap tour
+checked by eye. Key hook builds: a `getkey` outside lines 2000 / 6950 now fails the build (the popup reads its key
+through `gosub 6950`; a first version waited forever in Z64K).

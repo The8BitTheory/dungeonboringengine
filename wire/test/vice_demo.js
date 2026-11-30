@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import * as W from '../../tools/js/core/wire.js';
 import { move } from '../../tools/js/core/move.js';
+import { amapDraw, amapMark } from '../../tools/js/core/amap.js';
 import { encodePng } from '../../tools/js/core/io/png.js';
 import * as vs from '../../test/lib/vice.js';
 // --game DIR: the demo folder (build.js, demo.bas; default demo/wire, e.g. demo-vector for the vector demo game)
@@ -46,6 +47,9 @@ const ACTION = { W: 0, S: 1, A: 2, D: 3, Q: 4, E: 5, T: 6 };
 const TOUR = 'WWWWSSADADQWWEETWWWQDQWWAAWDDSEEWWWWTWWSSSDAQWAAEWDTWWWWWWSSSA';
 // --tour levels (demo-vector, 2026-11-30): ladder down and back up, stairs down and back, stairs up and back, ladder up and
 // back down (demo-vector/map*.toml); every link asks first (popup, demo.bas 6900): Y after each, once N (stairs down)
+// --tour automap (demo-vector, 2026-11-30): walks through the yard and along the corridors, key M (automap popup over the view,
+// demo.bas 6800-6820) at several places, closed by space; the popup is compared with tools/js/core/amap.js
+const AM_TOUR = 'M ' + 'WWWW' + 'M ' + 'QWWEWWW' + 'M ' + 'TWWWWWWQ' + 'M ' + 'WWWWW' + 'M ';
 const LEVEL_TOUR = 'QWWY' + 'WTWY' + 'WWWEWQWWWWWQWWEWWQW' + 'NWY' + 'TWY' + 'QWWEWWWWWWWQWY' + 'TWY' + 'EWWWWWWWQWWWWQWWWWWEWWWQWWWY' + 'WTWY';
 
 const args = process.argv.slice(2);
@@ -74,7 +78,7 @@ function spriteTour(map) {
   throw new Error('no path to the goblin area');
 }
 
-let KEYS = (opt('keys', opt('tour') === 'levels' ? LEVEL_TOUR : TOUR)).toUpperCase();
+let KEYS = (opt('keys', opt('tour') === 'levels' ? LEVEL_TOUR : opt('tour') === 'automap' ? AM_TOUR : TOUR)).toUpperCase();
 const STYLES = flag('styles');
 const BLITZ = flag('blitz');                            // Blitz! compilation of demo.bas (no BASIC line in $3B/$3C: every GETIN with an empty buffer is the prompt)
 const SPRITES = flag('sprites');                      // W3: goblins (default off until the assembly renderer draws sprites)
@@ -110,6 +114,8 @@ class Model {
     this.scene = SPRITES && !flag('nodraw') ? { objs: this.objs, sets: [SWSET, null, null, null, null, null, null, null], mapW: map.width, mapH: map.height } : null;
     this.levels = 0;
     this.tile = W.mapAccess(map);
+    this.am = null;                                     // automap (demo-vector): seen bits per cell, popup save area
+    this.amc = map.content.slice();                     // content layer of the loaded DMP (AMDRAW marks bit 6, radius 1)
     this.vram = new Uint8Array(65536);
     for (const b of PAGES) frame(this.vram, b);
     this.vram.fill(15, 0x8000, 0x9000);                 // demo.bas line 100: VMF 32768,15,4096
@@ -164,6 +170,7 @@ class Model {
   level(L) {
     this.mi = L.tmap; this.map = this.maps[L.tmap][1]; this.tile = W.mapAccess(this.map);
     this.pos = L.tcell; if (L.tdir !== 255) this.dir = L.tdir;
+    this.amc = this.map.content.slice(); this.mark();    // the DMP is loaded again: seen bits start empty (7065 marks)
     if (this.scene) { this.scene.mapW = this.map.width; this.scene.mapH = this.map.height; }
     const q = this.xy(this.pos);
     this.view(...this.render(q.x, q.y, this.dir, 0, true));
@@ -178,12 +185,30 @@ class Model {
   }
   xy(c) { return { x: c % this.map.width, y: Math.floor(c / this.map.width) }; }
 
-  /** demo.bas line 230: first view. */
-  start() { const p = this.xy(this.pos); this.view(...this.render(p.x, p.y, this.dir, 0, true)); }
+  /** demo.bas line 230: first view, 231 AMDRAW 0 x 0 (marks). */
+  start() { const p = this.xy(this.pos); this.view(...this.render(p.x, p.y, this.dir, 0, true)); this.mark(); }
+
+  /** AMDRAW 0 x 0 (demo.bas 231, 2140, 7065): mode 1, radius 1 around the player. */
+  mark() { const p = this.xy(this.pos); amapMark({ width: this.map.width, height: this.map.height, content: this.amc }, p.x, p.y, 1); }
+
+  /** Automap popup (demo.bas 6800-6820): AMDRAW 18 x 18 on both pages over the view (bitmap +1282, attributes +162);
+   *  the next key restores the saved area. */
+  amap() {
+    const p = this.xy(this.pos), m = { ...this.map, content: this.amc, tiles: this.map.tiles, cells: this.map.cells };
+    const { bm, at } = amapDraw(m, p.x, p.y, this.dir, 18, 18, 1);
+    this.am = this.vram.slice();
+    for (const pg of [0, 1]) {
+      for (let r = 0; r < 144; r++) this.vram.set(bm.subarray(r * 36, r * 36 + 36), PAGES[pg] + 1282 + r * 80);
+      for (let r = 0; r < 18; r++) this.vram.set(at.subarray(r * 36, r * 36 + 36), ATTRS[pg] + 162 + r * 80);
+    }
+  }
 
   /** One key (lines 2020-2140); fast = keys still in the buffer at MOVE (fast turn). Returns {moved, frames}. */
   key(k, fast = 0) {
+    if (this.am) { this.vram = this.am; this.am = null; return { moved: false, frames: 0, answer: true }; }   // 6820: closed
     if (this.pend) return this.answer(k);
+    if (k === 'M' && GAME.includes('demo-vector')) { this.amap(); return { moved: false, frames: 0, amap: true }; }
+    if (!(k in ACTION)) return { moved: false, frames: 0, ignored: true };
     const act = ACTION[k];
     const old = { ...this.xy(this.pos), v: this.dir };
     const mv = move(this.map, this.pos, this.dir, this.mobjs(), act);   // MOVE sees the object list of the previous step
@@ -193,7 +218,7 @@ class Model {
       if (L) { this.pend = { L, blocked: true }; return { moved: false, frames: 0, popup: true }; }   // question first
     }
     const moved = mv.x === 0;
-    if (moved) { this.pos = mv.pos; this.dir = mv.dir; }
+    if (moved) { this.pos = mv.pos; this.dir = mv.dir; this.mark(); }   // 2140 marks after the final view (idempotent)
     if (this.gs) {                                      // demo.bas 2112: goblins step after every key (blocked or not), then POKE
       this.gs.step(this.pos);
       this.objs = toObjs(this.gs.objects());
@@ -305,7 +330,8 @@ function compare(r, d, map, maps = null, links = null) {
         frames += o.frames;
         if (o.level) { moved++; seen.moved.add(k); lv = true; break; }   // demo.bas 7040: keys typed ahead are dropped
         if (o.popup) { pop = true; if (o.moved) { moved++; seen.moved.add(k); } break; }   // 6900: question, buffer dropped
-        if (o.answer) break;
+        if (o.answer || o.amap) break;                  // 6800 drops the keys typed ahead
+        if (o.ignored) continue;
         if (o.moved) { moved++; seen.moved.add(k); } else { blocked++; seen.blocked.add(k); break; }
       }
     }

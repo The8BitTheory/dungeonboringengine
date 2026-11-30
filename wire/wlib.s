@@ -24,6 +24,8 @@ LIBMODE  = 1
 E_MODE   = 7            ; GEOMSET: DWG mode does not match the lib build
 E_NOLDR  = 8            ; set-up function (INIT, MAPINIT, SPRITESET, GEOMSET) without the loader dbew.ini at LDR
 E_NOX    = 9            ; INIT: dbew.x (XTRA, bank 1 $2C00) missing or of another build
+E_NOAM   = 10           ; AMINIT / AMDRAW: dbew.am (automap module, bank 1 $5800) missing or of another build
+AM_BASE  = $5800        ; dbew.am (amap.s)
 LDR      = $8000        ; set-up loader dbew.ini (bank 1, frame buffer area; spec "Set-up loader"): header, table, code
 .if LIBMODE
 MAXNC    = 320          ; double: NC = width_px / 2 <= 320
@@ -64,6 +66,7 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
 .define LOWSEG "LOW"            ; bank 0 $1300-$1BFF (dbew.lo, loaded next to the stub): common RAM during every lib call
 .define LDRSEG "LDR"            ; bank 1 $8000-$9F3F (dbew.ini): set-up code, only until the first VIEW clears the area
 .define XTRASEG "XTRA"          ; bank 1 $2C00-$3FFF (dbew.x): resident code (abyss, ladders, shades), below the BASIC variable end
+.define AMSEG "AMAP"            ; bank 1 $5800-$5FFF (dbew.am): automap module (optional)
 .endif
 
 .ifndef SIM
@@ -76,6 +79,8 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
         .word   LDR
         .segment "XTRAHDR"
         .word   $2C00
+        .segment "AMHDR"
+        .word   AM_BASE
 .endif
 LOW_BASE = $1300
 LOW_SIZE = $0900
@@ -163,7 +168,7 @@ functab:
         .word   f_view-1,     f_cell-1,     f_setcell-1,  notimpl-1     ; 4 VIEW, 5 CELL, 6 SETCELL, 7 -
         .word   notimpl-1,    ldrcall-1,    f_itemset-1,  notimpl-1     ; 8 -, 9 SPRITESET (W3, loader), 10 ITEMSET, 11 -
         .word   ldrcall-1,    notimpl-1,    notimpl-1,    w_screenset-1 ; 12 GEOMSET (loader), 13 -, 14 -, 15 SCREENSET
-        .word   f_setitem-1                                             ; 16 SETITEM
+        .word   f_setitem-1,  amcall-1,     amcall-1                    ; 16 SETITEM, 17 AMINIT, 18 AMDRAW (dbew.am)
 NFUNC = (* - functab) / 2
 
 ; set-up functions (X = 2 F): only with the loader dbew.ini at LDR (signature and build = entry+3 ... entry+8)
@@ -181,6 +186,28 @@ ldrcall:
         rts
 e_noldr:lda     #E_NOLDR
         bne     ret0
+
+; automap functions (X = 2 F, F = 17, 18): only with dbew.am at AM_BASE (signature and build = entry+3 ... entry+8)
+        .segment XTRASEG
+.ifdef SIM
+amcall: lda     #E_NOAM
+        jmp     ret0
+.else
+amcall: ldy     #5
+:       lda     AM_BASE,y
+        cmp     entry+3,y
+        bne     @no
+        dey
+        bpl     :-
+        lda     AM_BASE+6-34+1,x
+        pha
+        lda     AM_BASE+6-34,x
+        pha
+        rts
+@no:    lda     #E_NOAM
+        jmp     ret0
+.endif
+        .segment LIBSEG
 
 ok:     lda     #E_OK
 ret0:   ldx     #0
@@ -652,6 +679,9 @@ animpose:
 
         .include "render.s"
         .include "xfer.s"
+.ifndef SIM
+        .include "amap.s"
+.endif
 
         .segment LIBSEG
 code_end:                       ; end of the resident CODE (INIT: P0; build check of the loader)

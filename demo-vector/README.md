@@ -42,7 +42,7 @@ character set packed to 8 rows at VRAM 40960 (VCS/VMP), only changed fields rewr
 Known constraints so far: at most 2 monsters; the look of the demo view (grey depth colours, thick near edges, depth 4,
 camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASIC.
 
-## State (2026-11-30, build 018)
+## State (2026-11-30, build 022)
 
 - View: camera_back 0.45, wall height 1.0, floor dots on, tile seams off; turns in 3 steps (2 intermediate frames, fast
   turns with one 60° frame while keys wait, decided by the lib); all faces flat (gratings, windows, arches: no
@@ -61,6 +61,9 @@ camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASI
   horizontal lines" and "Pre-rendered pattern faces via VMC / VCL"): a fast horizontal line path (prototype, rejected),
   pre-rendered pattern faces composed by VMC / VCL (≈ −28 % on frontal stairs, ≈ 2 % averaged over this map's views);
   scripts in wire/proto/vmc/, popup / journal mockups wire/proto/mockups.mjs.
+- Automap (2026-11-30): module dbew.am (bank 1 $5800, AMINIT F 17 / AMDRAW F 18, spec "Automap module dbew.am"); key M
+  shows the explored map (mode 1, radius 1) as a popup over the view, any key closes it. Seen cells are lost when a level
+  is loaded again (no working copy). Test: `vice_demo.js ... --tour automap`.
 - Rules: all screen texts and docs in English (user, 2026-11-30); Blitz! sorts BASIC lines, the interpreter (key hook
   builds for Z64K) does not: keep demo.bas lines in ascending order.
 - Open: floor seen through openings gets no dots; gratings still cost ≈ 31 000 cycles per frame (pixel work); the user

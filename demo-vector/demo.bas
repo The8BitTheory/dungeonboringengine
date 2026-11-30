@@ -3,13 +3,13 @@
 # dbew.ini (set-up loader, bank 1 $8000: INIT, MAPINIT, GEOMSET, SPRITESET; the first VIEW clears it, a later set-up loads it again).
 # dbew.x (bank 1 $2C00-$3FFF, resident code: abyss, ladders, shades) lies below the BASIC variables: line 1 ends them at $2C00 (was $4000; $3800 until the ladders).
 # Runs in FAST (2 MHz) all the time (80 columns only). W3 sprites: lines marked @S: exist only in the build with goblins (build.js default, --nosprites removes them), lines marked @N:
-# only without. Keys: W forward, S back, A/D sideways, Q/E turn, T turn around, X quit. Every move is animated (MOVE P3 frames).
+# only without. Keys: W forward, S back, A/D sideways, Q/E turn, T turn around, M automap, X quit. Every move is animated (MOVE P3 frames).
 # Bank 1: DMP $4000, DWG $6000, frame buffer $8000 (holds dbew.ini until the first VIEW). VRAM: page 0 at 0, page 1 at 16384 (640 x 200 bitmap each), attributes
 # (W5 depth colours, cell = 8 x 8 native pixels) of page 0 at 32768, of page 1 at 34816 (80 x 25 bytes each).
 1 poke 57,0:poke 58,44:clr:trap 9000
 2 if peek(dec("1c03"))<>dec("30") then print"needs vdc-basic v3 (run boot)":end
 10 print"wireframe demo ...":bank 0:fast:poke 2592,10
-20 bload"dbe0.2.stub",b0,u8:bload"dbew.lo",b0,u8:bload"dbew.lib",b1,u8:bload"dbew.ini",b1,u8:bload"dbew.x",b1,u8:if ds<>0 then 9100
+20 bload"dbe0.2.stub",b0,u8:bload"dbew.lo",b0,u8:bload"dbew.lib",b1,u8:bload"dbew.ini",b1,u8:bload"dbew.x",b1,u8:bload"dbew.am",b1,u8:if ds<>0 then 9100
 30 sys 3328:rreg a,x,y:if a<>0 or x<>1 then 9100
 40 bload"demo.dmp",b1,u8:bload"wire.dwg",b1,u8:if ds<>0 then 9100
 @S:41 bload"goblin.sw",b1,u8:if ds<>0 then 9100
@@ -28,6 +28,8 @@
 205 w=x:pc=peek(3072)+256*peek(3073)
 # start direction from the DMP header (byte 10, bank 1 $4000); the program keeps it (turns of MOVE)
 206 bank 1:dr=peek(16394):bank 0
+# AMINIT (automap module dbew.am): mode 1 = only cells seen, mark radius 1 (AMDRAW 0 x 0 after every move marks them)
+207 f=17:x=1:y=1:p0=0:p1=0:gosub 9500:if a<>0 then 9100
 210 f=12:x=0:y=0:p0=24576:p1=65535:gosub 9500:if a<>0 then 9100
 220 poke 3076,0:poke 3077,128:poke 3078,0:poke 3079,136:f=15:x=0:y=0:p0=0:p1=16384:gosub 9500:if a<>0 then 9100
 # SPRITESET (set 0 = goblin at $4800; 255 = not in the lib yet: go on), 2 goblins (design: at most 2 monsters) with fixed routes (data 620-640) and the object
@@ -40,6 +42,7 @@
 @S:224 dim rv(1,15),rh(1,15):for g=0 to ng-1:for i=0 to rl(g)-1:t=rt(g,i):rh(g,i)=int(t/256):rv(g,i)=t-256*rh(g,i):next
 @S:225 b=3153+6*g:poke b+2,0:poke b+3,255:poke b+5,4:next:poke 3152,ng:fc=0:gosub 3100
 230 sys 3331,4,0,0:rreg a,x,y:if a<>0 then 9100
+231 sys 3331,18,0,0
 235 gosub 9600
 # Levels and links (table from build.js, lines 650 ...): map file names m$(), per link end: map lm, cell lc, target map lt,
 # target cell lp, target direction ld (255: keep), kind lq (0 stairs down, 1 stairs up, 2 ladder down, 3 ladder up).
@@ -59,6 +62,7 @@
 # Kernal keyboard buffer (10 keys, $0A20); a blocked move (X <> 0, e.g. against a wall) empties it; while keys wait, MOVE (the lib) makes a turn show every second frame
 2000 getkey k$
 2010 if k$="X" then 8990
+2015 if k$="M" then gosub 6800:goto 2000
 2020 ac=instr("WSADQET",k$)-1
 2100 if ac<0 then 2000
 # A step into stairs (blocked, X = 1: the cell in front) or onto a ladder (X = 0: the new cell) with a link: lk = link
@@ -70,7 +74,7 @@
 2115 if x=0 then pc=peek(3072)+256*peek(3073):if ac>3 then dr=(dr+asc(mid$("312",ac-3,1))-48)and3
 2120 n=peek(3078)
 2130 for k=1 to n:sys 3331,4,k,0:next
-2140 sys 3331,4,0,0:gosub 9600:if lk>=0 and x=0 then gosub 6900:if py then 7000
+2140 sys 3331,4,0,0:sys 3331,18,0,0:gosub 9600:if lk>=0 and x=0 then gosub 6900:if py then 7000
 2150 goto 2000
 # Goblin step: next cell of the route; if the player is standing there, the goblin waits. Object list and phase (also before the
 # intermediate frames: the goblins stay on their cell while the player animates)
@@ -79,6 +83,12 @@
 @S:3020 if rt(g,n)<>pc then gi(g)=n
 @S:3030 next:return
 @S:3100 b=3153:for g=0 to ng-1:i=gi(g):poke b,rv(g,i):poke b+1,rh(g,i):poke b+4,(fc+g) and 3:b=b+6:next:return
+# Automap (2026-11-30): key M shows the map over the view on both pages (AMDRAW 18 x 18 cells = the view area 144 x 144,
+# bitmap 1282, attributes 162 of the page); the covered area is saved to free VRAM (49152 ... / 59520 ...) first and copied
+# back after any key; keys typed ahead are dropped
+6800 poke 208,0:for pg=0 to 1:mb=pg*16384+1282:ma=32768+pg*2048+162:vmc mb,49152+pg*5184,36,144,36,80:vmc ma,59520+pg*648,36,18,36,80
+6810 f=18:x=18:y=18:p0=mb:p1=ma:gosub 9500:if a<>0 then 9100
+6820 next:gosub 6950:for pg=0 to 1:mb=pg*16384+1282:ma=32768+pg*2048+162:vmc 49152+pg*5184,mb,36,144,80:vmc 59520+pg*648,ma,36,18,80:next:return
 # Level question (popup, 2026-11-30): keys typed ahead dropped; on both pages the covered area (bitmap lines 112-143,
 # byte columns 6-33, and its attribute cells) is saved to free VRAM (45056 ... / 47104 ...) with block copies, cleared,
 # framed and written; Y = yes (py = 1), any other key = no; then the saved area is copied back
@@ -97,6 +107,7 @@
 7040 pc=c:dr=d:ox=-1:oy=-1:od=-1:poke 208,0
 @S:7050 if mi=0 then poke 3152,ng:gosub 3100
 7060 sys 3331,4,0,0:rreg a,x,y:if a<>0 then 9100
+7065 sys 3331,18,0,0
 7070 gosub 9600:goto 2000
 # Link of the cell the step goes to: X = 0 the new position, X = 1 the blocked cell in front (direction of action ac)
 7100 if x=0 then c=peek(3072)+256*peek(3073):else s=(dr+asc(mid$("0231",ac+1,1))-48)and3:c=pc+dx(s)+dy(s)*w
