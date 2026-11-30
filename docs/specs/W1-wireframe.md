@@ -1924,3 +1924,47 @@ the program).
   `--full` vector-styled-col-spr, hires-styled-col-spr, hires-styled-dep-spr (3 528 each), hires-styled-floor-spr (5 040)
   all ok; vice_wire all equal; vice_demo demo/wire 72/72 (260 ms), demo-vector sprite tour 72/72 (378 ms), `--tour levels`
   73/73; Z64K 1,5 N, 1,3 W (stairs down), 8,1 N (stairs up). Disk build 015.
+
+### Pattern line cost, copyable patterns, fast horizontal lines (2026-11-30, measurements and prototype)
+
+User question: draw common combinations of vertical lines (doors, windows, stairs) as patterns kept in VRAM and copied
+with the VDC block copy? Measured (demo-vector view, model / JS profiler, cycles at 2 MHz):
+
+| view | pattern lines CPU | of it h / d lines | v lines | transfer extra (accesses x 15 us) |
+|---|---|---|---|---|
+| arch 13,8 N | 16 827 | 7 495 | 9 189 | +234 (3.5 ms) |
+| window 12,2 N | 23 341 | 15 044 | 8 091 | +162 (2.4 ms) |
+| grating 17,7 N | 57 943 | 19 881 | 37 490 | +1 144 (17.2 ms) |
+| stairs down 1,3 W | 87 805 | 60 885 | 26 336 | +868 (13.0 ms) |
+| stairs up 8,1 N | 120 654 | 64 379 | 55 365 | +794 (11.9 ms) |
+
+- Copying stored patterns does not fit: the lib draws into a RAM frame buffer (a vertical line costs one ora/sta per row);
+  a VDC block copy is horizontal, a vertical pattern needs one copy command per row (dest, source, count: ≈ 4-5
+  register accesses), patterns change size and pixel phase with the distance, and other content lies between the lines.
+- Generalised: rows equal to the row above (whole view row) as one block copy each. All 3 528 views of the demo-vector
+  map (every walkable cell, 4 directions, 7 poses, model): 34.7 % of the non-empty rows equal the row above; transfer
+  accesses per view 449 -> 376 (−16 %, ≈ 1 ms per frame; gratings up to −1 184 accesses ≈ 18 ms); one copy per run of
+  equal rows −33 %, but only with full 80-byte rows (it would overwrite anything right of the view). Not built.
+- Horizontal runs already go to VRAM as fills (encodeVdc / xfer: >= 3 equal bytes = R31 + R30); in RAM a horizontal
+  pattern line went through the general line routine (per pixel DDA and visibility).
+- Prototype (pixel-identical; **rejected by the user and removed**, numbers kept): `fhline` -> `hfq` (shade.s): a line with ly0 = ly1 of an occluding face
+  (focc = $04), no W4 clip columns this frame, NC <= 256: per column only the id test (idb = fid) and the pixel mask,
+  one lxflush per byte. Gain small: stairs up 257 639 -> 244 767 cycles per frame, stairs down 199 966 -> 195 056; arch,
+  window and grating views have openings (no fast path). The rest of a pattern line is geometry: fpos / frow per end
+  point (≈ 1 100 cycles each; stairs up: frow 34 000, rowof 22 600 per frame). Not pursued (user): rows R0(c) / R1(c) once
+  per class and face instead of per end point.
+
+### Level question popup (demo-vector, 2026-11-30)
+
+User decision: before a level change a popup asks (journal area mocked up too, popup chosen; screen texts in English).
+demo.bas 6900-6950: keys typed ahead dropped; on both pages the covered area (bitmap lines 112-143, byte columns 6-33;
+its 4 attribute rows) is saved with rectangle block copies (`VMC src,dst,28,32,28,80`) to free VRAM (45056 / 47104 ...),
+cleared (`VMF ...,0,28,32,80`), framed (`VDR`), written (`VMP`, VDC character set 2, capitals only), question line
+yellow; Y = yes, any other key = no; the area is copied back. Texts per link kind (build.js `links()` kind: 0 stairs down,
+1 stairs up, 2 ladder down, 3 ladder up; DATA 640-645). A step into stairs asks before anything else; a step onto a
+ladder asks after its frames (no: you stay on the ladder cell). Key hook builds (Z64K) hook line 6950 too.
+vice_demo: the prompt with the popup on screen is not compared (not modelled); after the answer the VRAM must equal the
+model again (restore checked). `--tour levels` now answers Y everywhere and N once (stairs down): 83/83 equal. Time
+until the question shows: ≈ 0.29 s (Blitz). Note: Blitz! sorts lines, the interpreter does not: DATA lines must stay in
+ascending order in demo.bas (the interpreted key-hook build read text DATA as route numbers: ?type mismatch in 223).
+Disk build 018 (after removing the horizontal-line prototype).

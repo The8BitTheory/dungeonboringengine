@@ -103,14 +103,16 @@ const LINK = 128;                                       // event type of a level
  * from the stairs. Returns the DATA lines 650 ... (map names, then the entries).
  */
 export function linkData(maps) {
-  const rows = links(maps).map((l) => [l.map, l.cell, l.tmap, l.tcell, l.tdir]);
+  const rows = links(maps).map((l) => [l.map, l.cell, l.tmap, l.tcell, l.tdir, l.kind]);
   const lines = [`650 data ${maps.length},${maps.map(([f]) => `"${f}"`).join(',')},${rows.length}`];
   rows.forEach((r, n) => lines.push(`${651 + n} data ${r.join(',')}`));
   if (rows.length > 48) throw new Error('too many level links');
   return lines.join('\n');
 }
 
-/** Link ends of the maps (see linkData): [{map, cell, tmap, tcell, tdir}] (tdir 255: keep the direction). */
+/** Link ends of the maps (see linkData): [{map, cell, tmap, tcell, tdir, kind}] (tdir 255: keep the direction; kind of
+ *  the end itself, for the question of demo.bas: 0 stairs down (wall style 5), 1 stairs up (6), 2 ladder down (floor
+ *  style 2), 3 ladder up (ceiling style 2)). */
 export function links(maps) {
   const ends = new Map();
   maps.forEach(([, mm], mi) => {
@@ -134,7 +136,9 @@ export function links(maps) {
     if (e.length !== 2 || e[0][0] === e[1][0]) throw new Error(`link ${id}: needs one end in each of two maps (${e.length} found)`);
     for (const [a, b] of [[e[0], e[1]], [e[1], e[0]]]) {
       const [tcell, tdir] = target(b[0], b[1]);
-      rows.push({ map: a[0], cell: a[1], tmap: b[0], tcell, tdir });
+      const t = maps[a[0]][1].tiles[maps[a[0]][1].cells[a[1]]];
+      const kind = t.walls.includes(6) ? 1 : t.walls.includes(5) ? 0 : t.ceiling === 2 ? 3 : 2;
+      rows.push({ map: a[0], cell: a[1], tmap: b[0], tcell, tdir, kind });
     }
   }
   return rows;
@@ -156,12 +160,16 @@ function compileBlitz(out, bas, prog) {
   writeFileSync(prog, b);
 }
 
-/** Key hook: line 2000 reads the next key of the list (ks$), the end of the list ends VICE/Z64K through $D7FF. */
+/** Key hook: lines 2000 (main loop) and 6950 (level question, if present) read the next key of the list (ks$); the end
+ *  of the list ends VICE/Z64K through $D7FF. */
 function keyHook(text, keys) {
   if (!/^2000 getkey k\$$/m.test(text) || !/^1 poke 57,0:poke 58,\d+:clr:trap 9000$/m.test(text)) {
     throw new Error('keyHook: lines 1 / 2000 of demo.bas changed, the key hook would not apply (the program would wait for keys)');
   }
-  return text.replace('2000 getkey k$', `2000 if ki>len(ks$) then bank 15:wait 54784,32:wait 54784,32,32:wait 54784,32:wait 54784,32,32:poke dec("d7ff"),0:end\n2005 k$=mid$(ks$,ki,1):ki=ki+1`)
+  const end = 'bank 15:wait 54784,32:wait 54784,32,32:wait 54784,32:wait 54784,32,32:poke dec("d7ff"),0:end';
+  if (/^6950 getkey k\$:return$/m.test(text)) text = text.replace('6950 getkey k$:return', `6950 if ki>len(ks$) then ${end}\n6955 k$=mid$(ks$,ki,1):ki=ki+1:return`);
+  else if (/getkey/.test(text.replace(/^2000 getkey k\$$/m, ''))) throw new Error('keyHook: a getkey of demo.bas other than lines 2000 / 6950');
+  return text.replace('2000 getkey k$', `2000 if ki>len(ks$) then ${end}\n2005 k$=mid$(ks$,ki,1):ki=ki+1`)
     .replace(/^1 (poke 57,0:poke 58,\d+:clr:trap 9000)$/m, (l) => `${l}:ks$="${keys}":ki=1`);
 }
 

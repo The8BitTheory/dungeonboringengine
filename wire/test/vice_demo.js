@@ -45,8 +45,8 @@ const ACTION = { W: 0, S: 1, A: 2, D: 3, Q: 4, E: 5, T: 6 };
 // tour: moves, blocked moves (walls ahead / behind / aside), turns, turn around
 const TOUR = 'WWWWSSADADQWWEETWWWQDQWWAAWDDSEEWWWWTWWSSSDAQWAAEWDTWWWWWWSSSA';
 // --tour levels (demo-vector, 2026-11-30): ladder down and back up, stairs down and back, stairs up and back, ladder up and
-// back down (demo-vector/map*.toml)
-const LEVEL_TOUR = 'QWWWTW' + 'WWWEWQWWWWWQWWEWWQW' + 'TW' + 'QWWEWWWWWWWQW' + 'TW' + 'EWWWWWWWQWWWWQWWWWWEWWWQWWW' + 'WTW';
+// back down (demo-vector/map*.toml); every link asks first (popup, demo.bas 6900): Y after each, once N (stairs down)
+const LEVEL_TOUR = 'QWWY' + 'WTWY' + 'WWWEWQWWWWWQWWEWWQW' + 'NWY' + 'TWY' + 'QWWEWWWWWWWQWY' + 'TWY' + 'EWWWWWWWQWWWWQWWWWWEWWWQWWWY' + 'WTWY';
 
 const args = process.argv.slice(2);
 const opt = (n, d = null) => { const i = args.indexOf(`--${n}`); return i < 0 ? d : args[i + 1]; };
@@ -144,6 +144,22 @@ class Model {
   /** Link end at cell c of the current level, or null (demo.bas 7100). */
   link(c) { return this.links ? this.links.find((l) => l.map === this.mi && l.cell === c) || null : null; }
 
+  /** Answer to the level question (demo.bas 6900-6950; the popup area is restored, VRAM as before): Y changes the level;
+   *  else a blocked step (stairs) goes on as a blocked move (2112-2140), a ladder step is done. */
+  answer(k) {
+    const P = this.pend;
+    this.pend = null;
+    if (k === 'Y') { this.level(P.L); return { moved: true, frames: 1, level: true }; }
+    if (P.blocked && this.gs) {                         // 2113 goblins step, 2140 final view
+      this.gs.step(this.pos);
+      this.objs = toObjs(this.gs.objects());
+      const q = this.xy(this.pos);
+      this.view(...this.render(q.x, q.y, this.dir, 0, true));
+      return { moved: false, frames: 1, answer: true };
+    }
+    return { moved: false, frames: 0, answer: true };
+  }
+
   /** Level change (demo.bas 7000-7070): the target map, SETPOS, one final view. */
   level(L) {
     this.mi = L.tmap; this.map = this.maps[L.tmap][1]; this.tile = W.mapAccess(this.map);
@@ -167,13 +183,14 @@ class Model {
 
   /** One key (lines 2020-2140); fast = keys still in the buffer at MOVE (fast turn). Returns {moved, frames}. */
   key(k, fast = 0) {
+    if (this.pend) return this.answer(k);
     const act = ACTION[k];
     const old = { ...this.xy(this.pos), v: this.dir };
     const mv = move(this.map, this.pos, this.dir, this.mobjs(), act);   // MOVE sees the object list of the previous step
     if (this.links && act <= 3 && mv.x === 1) {        // demo.bas 2111: a step into stairs changes the level at once
       const [dx, dy] = DXY[(this.dir + STEPDIR[act]) & 3];
       const L = this.link(this.pos + dx + dy * this.map.width);
-      if (L) { this.level(L); return { moved: false, frames: 1, level: true }; }
+      if (L) { this.pend = { L, blocked: true }; return { moved: false, frames: 0, popup: true }; }   // question first
     }
     const moved = mv.x === 0;
     if (moved) { this.pos = mv.pos; this.dir = mv.dir; }
@@ -197,7 +214,7 @@ class Model {
     }
     this.view(...this.render(neu.x, neu.y, neu.v, 0, true));
     const L = act <= 3 ? this.link(this.pos) : null;   // demo.bas 2140: a step onto a ladder, after its frames
-    if (L) { this.level(L); return { moved: true, frames: n + 2, level: true }; }
+    if (L) { this.pend = { L, blocked: false }; return { moved: true, frames: n + 1, popup: true }; }   // question first
     return { moved: true, frames: n + 1 };
   }
 }
@@ -279,7 +296,7 @@ function compare(r, d, map, maps = null, links = null) {
   let bad = 0, moved = 0, blocked = 0;
   const seen = { moved: new Set(), blocked: new Set() };
   for (const p of r.prompts) {
-    let note = '', frames = 0, lv = false;
+    let note = '', frames = 0, lv = false, pop = false;
     if (p.i >= 0) {
       const g = GROUPS[p.i];
       for (let gi = 0; gi < g.length; gi++) {            // demo.bas 2110: a blocked move empties the buffer (rest of the group)
@@ -287,10 +304,16 @@ function compare(r, d, map, maps = null, links = null) {
         const o = model.key(k, gi < g.length - 1 ? 1 : 0);   // keys still waiting at MOVE: fast turn
         frames += o.frames;
         if (o.level) { moved++; seen.moved.add(k); lv = true; break; }   // demo.bas 7040: keys typed ahead are dropped
+        if (o.popup) { pop = true; if (o.moved) { moved++; seen.moved.add(k); } break; }   // 6900: question, buffer dropped
+        if (o.answer) break;
         if (o.moved) { moved++; seen.moved.add(k); } else { blocked++; seen.blocked.add(k); break; }
       }
     }
     const msg = [];
+    if (pop) {                                        // the popup is on screen: not modelled, not compared
+      rows.push({ i: p.i, key: p.i >= 0 ? GROUPS[p.i] : '-', x: model.pos % model.map.width, y: Math.floor(model.pos / model.map.width), mi: model.mi, lv, pop, dir: model.dir, frames, ms: p.cyc / 1000, msg });
+      continue;
+    }
     if (p.show !== model.show) msg.push(`pg_show ${p.show} <> ${model.show}`);
     let n = 0, first = -1;
     for (let a = 0; a < VTOP; a++) {
@@ -374,11 +397,11 @@ async function main() {
   const { rows, bad, moved, blocked, seen, reduced, nsteps } = compare(res, d, build.map, build.maps, lk);
   console.log(' #  key pos   dir frames  ms/key');
   for (const r of rows) {
-    console.log(`${String(r.i + 1).padStart(2)}  ${r.key}   ${String(r.x).padStart(2)},${String(r.y).padEnd(2)} ${'NESW'[r.dir]}${lk ? ` L${r.mi}` : ''}   ${String(r.frames).padStart(3)}  ${r.ms.toFixed(0).padStart(7)}  ${r.msg.length ? 'ERROR ' + r.msg.join('; ') : 'ok'}${r.lv ? '  (level change)' : ''}`);
+    console.log(`${String(r.i + 1).padStart(2)}  ${r.key}   ${String(r.x).padStart(2)},${String(r.y).padEnd(2)} ${'NESW'[r.dir]}${lk ? ` L${r.mi}` : ''}   ${String(r.frames).padStart(3)}  ${r.ms.toFixed(0).padStart(7)}  ${r.msg.length ? 'ERROR ' + r.msg.join('; ') : 'ok'}${r.lv ? '  (level change)' : ''}${r.pop ? '  (question on screen, not compared)' : ''}`);
   }
-  const t = rows.filter((r) => r.frames > 0 && !r.lv).map((r) => r.ms);   // level changes (disk loads) not in the means
-  const tm = rows.filter((r) => r.frames > 0 && !r.lv && 'WSAD'.includes(r.key)).map((r) => r.ms);
-  const tt = rows.filter((r) => r.frames > 0 && !r.lv && 'QET'.includes(r.key)).map((r) => r.ms);
+  const t = rows.filter((r) => r.frames > 0 && !r.lv && !r.pop).map((r) => r.ms);   // level changes (disk loads), questions not in the means
+  const tm = rows.filter((r) => r.frames > 0 && !r.lv && !r.pop && 'WSAD'.includes(r.key)).map((r) => r.ms);
+  const tt = rows.filter((r) => r.frames > 0 && !r.lv && !r.pop && 'QET'.includes(r.key)).map((r) => r.ms);
   const tl = rows.filter((r) => r.lv).map((r) => r.ms);
   if (tl.length) console.log(`level changes: ${tl.length}, ${tl.map((x) => x.toFixed(0)).join(' / ')} ms`);
   const mean = (a) => (a.reduce((x, y) => x + y, 0) / (a.length || 1)).toFixed(0);

@@ -30,7 +30,9 @@ type 128 with the link number as parameter, once in each of two maps; `build.js`
 into demo.bas (DATA 650 ...): the target of stairs is their one walkable neighbour, facing away from them; the target of a
 ladder is the ladder cell itself, the direction stays. demo.bas 7000-7120: link lookup per step, level change =
 `bload` of the DMP (all at $4000) and of `dbew.ini` (the set-up loader, cleared by the first VIEW), MAPINIT, SETPOS, VIEW;
-goblins only on the main level (MAPINIT empties the object list); keys typed ahead are dropped. Tile indices of the maps
+goblins only on the main level (MAPINIT empties the object list); keys typed ahead are dropped. Before the change a
+popup asks (demo.bas 6900-6950, "GO DOWN?  (Y/N)" etc.; the covered area is saved and restored with VDC block copies;
+spec "Level question popup"). All screen texts and docs are in English (user rule). Tile indices of the maps
 need not agree (the links go by cell).
 
 Position line (2026-11-30, user request: feedback aid): below the view "X xx  Y yy  D" (cell and view direction), VDC
@@ -40,7 +42,7 @@ character set packed to 8 rows at VRAM 40960 (VCS/VMP), only changed fields rewr
 Known constraints so far: at most 2 monsters; the look of the demo view (grey depth colours, thick near edges, depth 4,
 camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASIC.
 
-## State (2026-11-30, build 015)
+## State (2026-11-30, build 018)
 
 - View: camera_back 0.45, wall height 1.0, floor dots on, tile seams off; turns in 3 steps (2 intermediate frames, fast
   turns with one 60° frame while keys wait, decided by the lib); all faces flat (gratings, windows, arches: no
