@@ -196,7 +196,7 @@ rfb_r:  jsr     rclear
         jsr     rpits           ; abyss (pit.s)
         jsr     rspr            ; W3: sprite list (objects, items)
         jsr     rdraw
-        jmp     rcol2           ; W5: cells inside an opening
+        jmp     rcol2s          ; W5: shade marks (shade.s), cells inside an opening
 .endif
 
 ; first VIEW after the set-up: the loader lies in $8000-$9F3F -> clear the frame buffer and the W4 buffers ($9600-$9F0F,
@@ -2375,11 +2375,7 @@ rdeco_pl:
         inx
         cpx     #6
         bne     :-
-        lda     pent            ; 0: vertical (u, ca, cb), else horizontal (u0, u1, c)
-        bne     :+
-        jsr     fvl
-        jmp     rdeco_pn
-:       jsr     fhl
+        jsr     pdisp           ; type 0 v, 1 h, 2 d (+ shade marks; shade.s)
 rdeco_pn:
         clc
         lda     dq
@@ -2746,7 +2742,7 @@ vline_v:
 .ifdef SIM_NOLINE
         rts
 .endif
-        jmp     vrun
+        jmp     vrunm           ; (shade marks of the run, shade.s)
 vline_e:
         rts
 
@@ -3048,11 +3044,8 @@ lxvh = *
         bcc     :++
 :       ora     rgm_h,x
         sta     rgm_h,x
-:       lda     focc            ; abyss lines: W5 floor mark of the cell (color.s)
-        cmp     #$10
-        bne     :+
-        jsr     pfmk_x
-:       ldy     zys
+:       jsr     lxmk            ; W5 floor marks (abyss, ladders) and shade marks (shade.s)
+        ldy     zys
 lxflush_z:
         lda     #0
         sta     zpend
@@ -3264,7 +3257,7 @@ ly_l:   lda     ax+1            ; 0 <= x < NC and visible: plot
         bcc     ly_s
         cmp     OYB,x
         bcs     ly_s
-ly_p:   jsr     plot
+ly_p:   jsr     plotm           ; (plot + shade mark, shade.s)
 ly_s:   dec     lcnt
         beq     ly_e
         inc     ay
@@ -5362,8 +5355,8 @@ fhl:    lda     pent+1
         sta     lx1
         lda     ax+1
         sta     lx1+1
-        lda     pent+3
-        ldx     pent+4
+        lda     pent+6          ; class at u1 (pdisp: = pent+3/4 for "h", from the next record for "d")
+        ldx     pent+7
         jsr     frow
         sta     ly1
         stx     ly1+1

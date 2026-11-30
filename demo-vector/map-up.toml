@@ -1,0 +1,108 @@
+# Vector demo, the level above (2026-11-30): two small rooms, each leads back down to the main level (map.toml):
+# stairs down (link 2, main level stairs up at 8,0), ladder down through a floor hatch (link 4, main level ladder up at 9,8).
+# Tiles as in map.toml (same indices); link events: type 128, param = link number (demo-vector/build.js pairs them).
+format  = "dbemap"
+version = 1
+
+[map]
+name    = "up"
+start   = [2, 2]
+dir     = "W"
+outside = "wall"
+
+[tiles.wall]
+index   = 0
+walls   = 1
+floor   = 0
+ceiling = 0
+flags   = ["solid", "blocksight", "occluding", "automap"]
+
+[tiles.corridor]
+index   = 1
+walls   = 0
+floor   = 1
+ceiling = 1
+
+[tiles.courtyard]
+index   = 2
+walls   = 0
+floor   = 1
+ceiling = 0
+
+[tiles.abyss]
+index   = 3
+walls   = 0
+floor   = 0
+ceiling = 1
+flags   = ["solid"]
+
+[tiles.window]
+index   = 4
+walls   = 3
+floor   = 0
+ceiling = 0
+flags   = ["solid", "automap"]
+
+[tiles.grating]
+index   = 5
+walls   = 2
+floor   = 1
+ceiling = 1
+flags   = ["solid", "automap", "content"]
+
+[tiles.door]
+index   = 6
+walls   = 4
+floor   = 1
+ceiling = 1
+flags   = ["door", "content"]
+
+[tiles.stairsdown]
+index   = 8
+walls   = 5
+floor   = 0
+ceiling = 0
+flags   = ["solid", "blocksight", "occluding", "automap"]
+
+[tiles.stairsup]
+index   = 9
+walls   = 6
+floor   = 0
+ceiling = 0
+flags   = ["solid", "blocksight", "occluding", "automap"]
+
+[tiles.ladderdown]
+index   = 10
+walls   = 0
+floor   = 2
+ceiling = 1
+
+[tiles.ladderup]
+index   = 11
+walls   = 0
+floor   = 1
+ceiling = 2
+
+[tiles.outside]
+index   = 7
+walls   = 0
+floor   = 0
+ceiling = 0
+
+[legend]
+"#" = "wall"
+"." = "corridor"
+">" = { tile = "stairsdown", events = [{ type = 128, param = 2 }] }
+"v" = { tile = "ladderdown", events = [{ type = 128, param = 4 }] }
+
+[layers]
+tiles = """
+##########
+#..#######
+#..>######
+#..#######
+######...#
+######.v.#
+######...#
+##########
+"""

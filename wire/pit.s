@@ -5,7 +5,7 @@
 ; cells (phid), draws the rim (class c_bot) of every side of a visible pit cell towards a non-pit cell without walls and
 ; a vertical stroke c_bot ... cs = c_bot + floor((c_bot - c_top) s / 16) at every corner where the boundary turns and a
 ; far side ends. Visibility per pixel (x, y): y >= PFL[x] (below the bottom edge of the surface of the column), through
-; the lib's line with focc = $10. Included by render.s; code in bank 1 $3800-$3FFF (dbew.x, XTRASEG).
+; the lib's line with focc = $10. Included by render.s; code in bank 1 $2C00-$3FFF (dbew.x, XTRASEG).
         .segment XTRASEG
 PFL     = $F900                 ; per column (x < NC <= 256): first row visible on the floor: no surface 0, else
                                 ;   YB[class] + 1 (255: none) (sprite list area $F900-$FAFF: rspr fills it after rpits)
@@ -37,6 +37,7 @@ pv1:    .res    2
 pwx:    .res    2               ; phid: max W, x range
 pxa:    .res    2
 pxb:    .res    2
+pfe:    .res    1               ; pfillf / ladder fills: end column (exclusive, byte)
 
 DA0:    .byte   0, 1, 0, 1      ; faceCorners: corner offsets (a, b) of e0 / e1 per side
 DB0:    .byte   0, 1, 1, 0
@@ -71,7 +72,7 @@ rpinit: lda     zrec
         sta     pw_h,x
         dex
         bpl     :-
-        rts
+        jmp     rlinit          ; ladders (ladder.s)
 
 ; rfaces, cell with walls (X = tile): mark it, then cellfaces
 rpwall: lda     pon
@@ -87,7 +88,10 @@ rpwall: lda     pon
 :       jmp     cellfaces
 
 ; rfaces, cell without walls (X = tile): pit if floor style 0; then the floor dots path
-rpitc:  lda     pon
+rpitc:  lda     lon             ; ladder cell? (ladder.s; keeps X)
+        beq     :+
+        jsr     rlcell
+:       lda     pon
         beq     rpitc_f
         lda     tsm,x
         bmi     rpitc_f
@@ -175,7 +179,9 @@ wallq:  cmp     pni
         jmp     pitq_t
 
 ; ---------------------------------------------------------------- per frame
-rpits:  lda     pany
+rpits:  jsr     rpitsa          ; abyss, then the ladders (ladder.s)
+        jmp     rlad
+rpitsa: lda     pany
         bne     :+
         rts
 :       sec                     ; cs = c_bot + floor((c_bot - c_top) s / 16)
@@ -284,35 +290,10 @@ rpv_n:  inc     pi
         lda     pdst
         bne     :+
         rts
-:       ldx     #0              ; per column: PFL, PFN
-rp_ar:  lda     idb,x
-        beq     rp_ar0
-        lda     wl,x            ; YB[W >> 7]: Y = bits 0-7, C = bit 8 of the class
-        asl
-        lda     wh,x
-        rol
-        tay
-        lda     d_yb+1
-        adc     #0
-        sta     ZP0+1
-        lda     d_yb
-        sta     ZP0
-        lda     (ZP0),y
-        cmp     #255
-        beq     rp_ar1
-        adc     #1              ; C = 0 here
-        bne     rp_ar1
-rp_ar0: lda     #0
-rp_ar1: sta     PFL,x
-        eor     #$FF            ; 256 - PFL (0: 255)
-        clc
-        adc     #1
-        bne     :+
-        lda     #255
-:       sta     PFN,x
-        inx
-        cpx     d_nc            ; NC <= 256 (NC = 256: X wraps to 0)
-        bne     rp_ar
+:       ldx     #0              ; per column: PFL, PFN (all columns; NC <= 256, NC = 256: X wraps to 0)
+        lda     d_nc
+        sta     pfe
+        jsr     pfillf
         ; rims: sides of the visible pit cells towards a non-pit cell without walls
         lda     #0
         sta     pj
@@ -494,6 +475,38 @@ rp3_nj: inc     pj
         bcc     :+
         rts
 :       jmp     rp3_j
+
+; floor visibility of the columns X ... pfe - 1 (byte; X = pfe after the loop): PFL = first visible row (no surface: 0,
+; else YB[class] + 1, 255: none), PFN = 256 - PFL (0 -> 255)
+pfillf: lda     idb,x
+        beq     rp_ar0
+        lda     wl,x            ; YB[W >> 7]: Y = bits 0-7, C = bit 8 of the class
+        asl
+        lda     wh,x
+        rol
+        tay
+        lda     d_yb+1
+        adc     #0
+        sta     ZP0+1
+        lda     d_yb
+        sta     ZP0
+        lda     (ZP0),y
+        cmp     #255
+        beq     rp_ar1
+        adc     #1              ; C = 0 here
+        bne     rp_ar1
+rp_ar0: lda     #0
+rp_ar1: sta     PFL,x
+        eor     #$FF            ; 256 - PFL (0: 255)
+        clc
+        adc     #1
+        bne     :+
+        lda     #255
+:       sta     PFN,x
+        inx
+        cpx     pfe
+        bne     pfillf
+        rts
 
 ; line (e0.x, pv0) - (e1.x, pv1) through line() of render.s with focc = $10 (floor visibility)
 pline0: lda     e0
@@ -799,3 +812,4 @@ pends_s:clc
 pends_x:sec
         rts
 
+        .include "ladder.s"     ; ladders (resident too)

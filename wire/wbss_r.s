@@ -158,7 +158,7 @@ fsty:   .res 1
 dpat:   .res 2                  ; pattern, entries left, offset, current entry
 dn:     .res 1
 dq:     .res 1
-pent:   .res 6
+pent:   .res 8
 fdw:    .res 3
 fk:     .res 2                  ; facc: x - sx0                  ; dW of the face
 ax:     .res 2                  ; current column / row of a line

@@ -133,9 +133,11 @@ pfmk:   bit     cl_on
         lsr
         lsr
         tax
+        lda     fmo             ; ladders: the mark of the ladder (ladder.s), else the row's floor mark
+        bne     :+
         lda     fmk,x
         beq     pfmk_r
-        sta     pmv
+:       sta     pmv
         lda     exrh,x          ; (zpp low byte stays 0, as plot expects: Y = row low + column)
         sta     zpp+1
         lda     exrl,x

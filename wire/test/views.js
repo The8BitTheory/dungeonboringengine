@@ -16,9 +16,13 @@ const noColor = (t) => drop(t, 'color');
 const dbl = (t) => t.replace(/^mode\s*=\s*"hires"/m, 'mode = "double"').replace(/^width_px\s*=\s*256/m, 'width_px = 288');
 // W5 test colour view: hires 256 x 148 (last cell row partial), origin on a cell row, ramp of the demo, 3 animation steps (the
 // DWG and its work area must fit into $6000-$7FFF)
+// vector demo game view (demo-vector/view.toml, tile_seams); `hires-styled-seam`: hires reference with tile seams
+const VEC = readFileSync(join(HERE, '..', '..', 'demo-vector', 'view.toml'), 'utf8');
+// the demo-vector stair styles 5 / 6 (slanted, shaded lines; 2026-11-30) for the hires configs
+const STAIRS = VEC.slice(VEC.indexOf('\n[styles.5]'), VEC.indexOf('\n# Ladders'));
 const HCOL = REF.replace(/^origin\s*=.*$/m, 'origin = 1280').replace(/^height\s*=.*$/m, 'height = 148')
   .replace(/^turn_steps\s*=.*$/m, 'turn_steps = 3').replace(/^step_steps\s*=.*$/m, 'step_steps = 3')
-  + '\n[color]\nramp = [15, 7, 3, 6, 2, 2]\nlayer2 = 2\n';
+  + '\n[color]\nramp = [15, 7, 3, 6, 2, 2]\nlayer2 = 2\n' + STAIRS;
 // 2026-11-29: hires view with the demo's grey ramp, layer2 = "depth" and thick edges (as demo/wire/view.toml; HCOL keeps
 // the fixed layer-2 colour and no thick edges)
 const HDEP = HCOL.replace(/^ramp = .*$/m, 'ramp = [15, 15, 14, 14, 1, 1]').replace(/^layer2 = .*$/m, 'layer2 = "depth"')
@@ -27,11 +31,11 @@ const HDEP = HCOL.replace(/^ramp = .*$/m, 'ramp = [15, 15, 14, 14, 1, 1]').repla
 const DL2 = DEMO.replace(/^ramp\s*=.*$/m, 'ramp   = [15, 7, 3, 6, 2, 2]').replace(/^layer2\s*=.*$/m, 'layer2 = 2')
   .replace(/^thick_edges\s*=.*$/m, '');
 
-// vector demo game view (demo-vector/view.toml, tile_seams); `hires-styled-seam`: hires reference with tile seams
-const VEC = readFileSync(join(HERE, '..', '..', 'demo-vector', 'view.toml'), 'utf8');
 const HSEAM = REF.replace(/^depth\s*=.*$/m, (l) => `${l}\ntile_seams = true`);
 // hires reference with floor dots (the demo-vector [floor] dots, depth 2; fov 80, view depth 4: pose rectangle <= 16 cells wide, DWG <= $2000)
-const HFLOOR = REF.replace(/^fov\s*=.*$/m, 'fov = 80').replace(/^depth\s*=.*$/m, 'depth = 4') + VEC.slice(VEC.indexOf('\n[floor]')).replace(/^depth\s*=.*$/m, 'depth = 2');
+// and the demo-vector [ladder] (2026-11-30)
+const HFLOOR = REF.replace(/^fov\s*=.*$/m, 'fov = 80').replace(/^depth\s*=.*$/m, 'depth = 4') + VEC.slice(VEC.indexOf('\n[floor]')).replace(/^depth\s*=.*$/m, 'depth = 2')
+  + VEC.slice(VEC.indexOf('\n[ladder]'), VEC.indexOf('\n', VEC.indexOf('rungs', VEC.indexOf('\n[ladder]'))));
 
 export const VIEWS = {
   hires: noStyles(REF),
@@ -55,3 +59,15 @@ export const viewOf = (name) => VIEWS[name.replace(/-spr$/, '')];
 export const CONFIG_NAMES = ['hires', 'double', 'hires-styled', 'double-styled', 'hires-spr', 'double-spr', 'hires-styled-spr',
   'double-styled-spr', 'demo', 'demo-styled', 'demo-styled-spr', 'demo-col', 'demo-styled-col', 'demo-styled-col-spr', 'hires-styled-col-spr',
   'hires-styled-dep-spr', 'demo-styled-l2-spr', 'vector', 'vector-styled-col-spr', 'hires-styled-seam', 'hires-styled-floor-spr'];
+
+/** Test map with ladders and stairs (2026-11-30; sim_view.js, prof_view.js): two corridor cells of demo/demo.toml with a
+ *  ladder down (floor style 2), two with a ladder up (ceiling style 2), drawn by configs with [ladder]; two wall cells
+ *  with wall style 5 / 6 (stairs: slanted and shaded pattern lines in configs with those styles). Changes m in place. */
+export function addLadders(m) {
+  const td = m.tiles[1].clone(), tu = m.tiles[1].clone(), s5 = m.tiles[0].clone(), s6 = m.tiles[0].clone();
+  td.floor = 2; tu.ceiling = 2; s5.walls = [5, 5, 5, 5]; s6.walls = [6, 6, 6, 6];
+  m.tiles.push(td, tu, s5, s6);
+  const nd = m.tiles.length - 4;
+  for (const [x, y, k] of [[2, 12, 0], [9, 8, 0], [4, 13, 1], [6, 7, 1], [0, 3, 2], [8, 0, 3]]) m.cells[y * m.width + x] = nd + k;
+  return m;
+}

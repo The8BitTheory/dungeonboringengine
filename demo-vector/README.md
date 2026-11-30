@@ -9,7 +9,8 @@ the model `tools/js/core/wire.js` (sim65 parity, see [AGENTS.md](../AGENTS.md)),
 |---|---|
 | `build.js` | builds (disk also holds `dbew.x`, since 2026-11-30) `build/demo-vector/vector-demo[-blitz]-NNN.d81` (`--blitz`, `--nosprites`, `--nostyles`, `--nocolor`, `--keys S`); NNN = build index, counter in `.build-index` (not in git), also in the disk name |
 | `demo.bas` | the game program (BASIC 7 + VDC-BASIC v3, calls the lib with `sys 3331,f,x,y`; `@S:` lines only with sprites) |
-| `map.toml` | the map (copy of `demo/demo.toml` with the abyss as walkable floor) |
+| `map.toml` | the main level (copy of `demo/demo.toml` with the abyss as walkable floor; stairs and ladders since 2026-11-30) |
+| `map-up.toml`, `map-down.toml` | the small levels above and below (2026-11-30): two rooms each, each leads back to the main level |
 | `view.toml` | wireframe view: viewport, depth 4, camera_back 0.45, wall height 1.0, animation, wall styles, grey depth colours, thick edges, floor dots (`[floor]`, 4 dots per cell up to 3 cells ahead), `tile_seams` off |
 | `goblin.toml` | goblin sprite set (image from `demo/build.js` `makeGoblinPng`) |
 
@@ -17,7 +18,20 @@ Build: `node demo-vector/build.js --blitz` (every build from the command line ge
 runnable d81 with the index in its name). Test: `node wire/test/vice_demo.js --game demo-vector --blitz --sprites --styles`
 (key tour, both VRAM pages compared with the model, ms per animated key; `--z64k --shots DIR --at 0,11,22` for screenshots).
 The test's goblin model reads the routes from `demo.bas` (DATA lines 620–630); game logic that changes the goblins or the
-map at run time needs the test model extended along with it.
+map at run time needs the test model extended along with it. `--tour levels`: a tour through all level links (ladder down
+and back, stairs down and back, stairs up and back, ladder up and back); the test model changes the level as demo.bas does.
+
+Levels (2026-11-30): stairs are wall tiles (styles 5 down / 6 up of `view.toml`, user decision "A": a doorway; down: two
+slanted lines (light grey) to the top half of a passage (dark grey), up: steps (light grey) to the lower half of a passage
+(dark grey); the nearer line wins a shared colour cell); walking into them changes the level at once. Ladders are cells without walls
+with floor style 2 (ladder down, hatch in the floor) or ceiling style 2 (ladder up, hatch in the ceiling) (`[ladder]`,
+user decision "B": with rungs; spec "Ladders"); stepping onto one changes the level after the step. A link is an event of
+type 128 with the link number as parameter, once in each of two maps; `build.js` pairs them (`links`) and writes the table
+into demo.bas (DATA 650 ...): the target of stairs is their one walkable neighbour, facing away from them; the target of a
+ladder is the ladder cell itself, the direction stays. demo.bas 7000-7120: link lookup per step, level change =
+`bload` of the DMP (all at $4000) and of `dbew.ini` (the set-up loader, cleared by the first VIEW), MAPINIT, SETPOS, VIEW;
+goblins only on the main level (MAPINIT empties the object list); keys typed ahead are dropped. Tile indices of the maps
+need not agree (the links go by cell).
 
 Position line (2026-11-30, user request: feedback aid): below the view "X xx  Y yy  D" (cell and view direction), VDC
 character set packed to 8 rows at VRAM 40960 (VCS/VMP), only changed fields rewritten on both pages: +14 ms per key
@@ -26,15 +40,20 @@ character set packed to 8 rows at VRAM 40960 (VCS/VMP), only changed fields rewr
 Known constraints so far: at most 2 monsters; the look of the demo view (grey depth colours, thick near edges, depth 4,
 camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASIC.
 
-## State (2026-11-30, build 012)
+## State (2026-11-30, build 015)
 
 - View: camera_back 0.45, wall height 1.0, floor dots on, tile seams off; turns in 3 steps (2 intermediate frames, fast
   turns with one 60° frame while keys wait, decided by the lib); all faces flat (gratings, windows, arches: no
   perspective inside a face); panels (window, grating) without reveal faces. VICE tour 340 ms per animated key
   (with the position line, abyss in view on the tour).
 - Abyss: simplified look "C" (rim + short strokes at the far corners, `[abyss] stroke = 0.3`; spec "Abyss"), lib code
-  in dbew.x at bank 1 $3800 (demo.bas ends the BASIC variables at $3800). Views at the pit ~210 000-230 000 cycles
+  in dbew.x at bank 1 $2C00 (demo.bas ends the BASIC variables at $2C00; $3800 before the ladders). Views at the pit ~210 000-230 000 cycles
   per frame (normal ~120 000). Floor pixels (dots, abyss lines) are coloured by their floor distance (spec "Floor colours").
+- Levels: stairs (doorway look A) and ladders (look B, hatch + ladder with rungs) to two small levels above and below
+  (section "Levels" above). Ladder and shade code in dbew.x (now 5 KB at $2C00-$3FFF, BASIC variables end at $2C00). A
+  ladder in view costs ≈ 45 000 cycles per frame (rails and rungs as plain runs); VICE sprite tour 378 ms per animated
+  key (the ladder at 9,8 is in view on the tour).
+  A level change in VICE 400-550 ms (stairs) / 900-1230 ms (ladder: the step's frames too), disk loads included.
 - Open: floor seen through openings gets no dots; gratings still cost ≈ 31 000 cycles per frame (pixel work); the user
   is judging the floor dots and the new turns in play.
 - All numbers and decisions: spec sections "Tile seams", "Floor dots", "Opening frame columns", "Camera 0.45, wall height

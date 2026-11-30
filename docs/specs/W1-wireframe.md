@@ -1847,3 +1847,80 @@ the last wins; the model used min before, equivalent for sprites alone). Colour 
 - Measurements: vice_demo demo-vector mean **340 ms** per animated key (331 before; floor dots and abyss lines mark
   their cells), demo/wire 259 ms unchanged. Disk build 012; top-row variant 339 ms, Z64K 8,12 E with a uniform
   wall bottom line, build 013.
+
+## Ladders, stairs, level links (2026-11-30, on top of a3af4c9)
+
+User request: level changes; a wall tile with stairs down and one with stairs up; ladders to other floors through a hatch
+in the ceiling or in the floor; the levels above and below are small areas leading back. Looks chosen from model renders
+(model preview, two variants each): **stairs A** (a doorway; down: the stairwell ceiling falls away inside,
+up: steps rising and receding), **ladders B** (with rungs). Code space: the user agreed to take it from the BASIC
+variables (bank 1 is the only place for lib code: the lib runs with bank 1 mapped, bank 0 above $1BFF is VDC-BASIC and
+the program).
+
+- Stairs: plain wall styles 5 / 6 of demo-vector/view.toml (W2 pattern lines, no opening); no lib change.
+- `[ladder]` (needs `[styles]`; NC <= 256): `floor` (floor style of a ladder down, 0 = none), `ceiling` (ceiling style of a
+  ladder up), `hatch` (side of the square hatch, cells), `width` (rail distance, cells), `rise` (height of a ladder down,
+  wall heights), `rungs` (heights, ascending, at most 8). DWG bytes 40-41 (header now 42 bytes): offset of the ladder
+  block: 0 floor style, 1 ceiling style, 2 hatch half side, 3 rail half distance (1/256 cell), 4-5 c(rise), 6 rungs below
+  rise, 7 rungs, 8 ... c(rung) (classes as the style lines).
+- Model (normative, `ladders()` in wire.js, after the abyss, before patterns / sprites): cells of the pose rectangle inside
+  the map without walls, floor style = `floor` (down) else ceiling style = `ceiling` (up), face-loop order, at most 8.
+  Points as the sprites (dx = 256 i - ox256, dz = 256 j - oz256, X / Z with the exact 32-bit products >> 14; the hatch
+  corners (+-h, +-h) expanded from the products), W = min(65535, floor(K 256 / Z)), column NC/2 + floor(X fx64 / (64 Z));
+  a ladder with a point Z < near256 or a column quotient >= 7936 is not drawn. Hatch: closed square at c_bot (down) / c_top
+  (up); visibility down as the floor dots, up: not (idb and (YT = 255 or YT <= y)). Ladder: billboard at the centre, rails
+  at the columns of X -+ half distance from rowOf(W, c_bot) to c(rise) / c_top, rungs as lines between the rails (down:
+  those below rise); visibility W >= wbuf. W5: every ladder pixel marks its cell with the ramp index of the centre W
+  (pfmk override `fmo`).
+- Lib (`wire/ladder.s`, included by pit.s, in dbew.x): rlinit (from rpinit: block, styles), rlcell (from rpitc: records
+  the cell; zrec kept), rlad (rpits = rpitsa + rlad, after the abyss): per ladder 4 products (smulp), 5 points (32-bit
+  sums, lshr), lwz / lsx (as the sprite code), rows by rowof, fills of PFL / PFN only over the ladder's columns (pfillf
+  floor, pfillc ceiling, pfillw W >= wbuf), lines through `line` with focc = $10. pit.s: the floor fill is a subroutine
+  (pfillf, range X ... pfe). color.s pfmk: `fmo` <> 0 replaces fmk[row] (+5 bytes XFERX).
+- dbew.x grows to 4 KB: XTRA $3000-$3FFF (header $2FFE), programs end the BASIC variables at $3000 (`poke 58,48`; demo,
+  demo/wire, vice_wire); sim65 WXTRA at $3000. Use: XTRA $F48 of $1000 (pit.s 1 998, ladder.s 1 908 bytes).
+- Bugs on the way: rlinit read the block through ZP1 = zrec (the pose block rflinit still needs): every frame wrong; a
+  `cpy` inside the 32-bit add / subtract loops clobbered the carry (fixed by unrolling).
+- Level links (demo-vector): event type 128, parameter = link number, once in each of two maps; build.js `links()` pairs
+  them (stairs: target = the one walkable neighbour, facing away; ladder: the ladder cell, direction kept) and writes the
+  table to demo.bas DATA 650 ... . demo.bas: a blocked step into a link cell (stairs) changes the level at once, a step
+  onto one (ladder) after its frames: bload DMP + dbew.ini, MAPINIT, SETPOS, VIEW; goblins only on the main level.
+- Tests: sim65 test map with 4 ladder cells (views.js `addLadders`, also prof_view.js); `hires-styled-floor` gets
+  `[ladder]` too; sim65 full set all ok, `--full --no-cycles` vector-styled-col-spr 3 528 / hires-styled-floor-spr 5 040
+  all ok; vice_wire all equal; vice_demo demo/wire 72/72 (259 ms), demo-vector sprite tour 72/72, `--tour levels` (new:
+  all 8 level changes) 73/73 equal; Z64K 2,12 S (ladder down).
+- Measurements: a ladder in view ≈ 62 000 cycles per frame (2,10 S with two ladders: rpits 144 653 inclusive; lines 87 000
+  for 19 lines, rails 41 700, projection ≈ 30 000). VICE sprite tour 384 ms per animated key (351 without `[ladder]`,
+  340 at a3af4c9: stairs, link lookup). Level change in VICE 400-550 ms (stairs), 900-1230 ms (ladder, with the step).
+  Not built (offered): rails and rungs as plain vertical / horizontal runs with one visibility test per column (the
+  ladder's visibility is all or nothing per column), est. −35 000 cycles per ladder. Disk build 014.
+
+### Follow-ups the same day: plain ladder runs, slanted lines, shades (build 015)
+
+- **Ladder rails and rungs as plain runs** (user: "einfache Striche"): lvrun / lhrun (ladder.s; lvis and lhrun in XFERX)
+  draw the same pixels as line() (a vertical / horizontal line has one column / one row) with one visibility test per
+  column and one W5 mark per cell; pfillw removed. Measured: 2,10 S (two ladders) rpits 144 653 -> 115 386 inclusive
+  (≈ −15 000 per ladder; the estimate of −35 000 was too high: hatch ≈ 17 500, rungs pixel by pixel, projection).
+- **Stairs, user decision A refined:** down: doorway (wall colour), two slanted lines from its top corners to the top
+  corners of a passage in the lower half (passage: verticals 0 ... 0.5 and lintel 0.5); up: the steps, above the top step
+  two verticals (step width) up to the lintel. Colours: slants and steps light grey (shade 2), the inner passage dark grey
+  (shade 4); "the nearer line wins" a shared attribute cell (user).
+- **Slanted pattern lines** `["d", u0, v0, u1, v1]`: type 2, two 6-byte records (the second holds c(v at u1)); model
+  decorate draws them like "h" with the second class at u1; lib: rdeco's dispatch is `pdisp` (shade.s), which loads the
+  second class into pent+6/7 (fhl uses it for the end at u1; pent 8 bytes) and steps dq over the second record.
+- **Shades** (optional last element of a style line, 0 ... 6 = ramp index the line's cells get at least): type byte bits
+  4-6 = shade, bit 7 = the style has shaded lines. Model: every pattern line of such a style marks its pixels' cells with
+  v = 7 − shade (max wins = the nearest line); sprites clear the mark of the cells they write; then the cells of the top /
+  bottom edge rows (YT / YB of the class, columns with a surface) that have a mark get v = 7; colorize: in cell columns
+  without W4 clip columns base = min(n − 1, max(base, 7 − v)), then min(base, floor / sprite mark) as before. Lib
+  (shade.s, dbew.x): v in bits 4-6 of the W5 mark byte (floor / sprite mark in bits 0-3, blits overwrite the byte); hooks
+  lxflush (lxmk), vline_r (vrunm: one mark per cell), y-major plot (plotm), rdeco (pdisp), wv_render's end (rcol2s:
+  shsweep edge rows and clears shade bits in the cell columns of W4 clip columns (OCEL), then rcol2); xattr: a mark with
+  shade bits -> xshade (index min(min(n − 1, max(colc, 7 − v)), m − 1), no write if = colc). CODE 8 bytes free again.
+- dbew.x 5 KB: XTRA $2C00-$3FFF (header $2BFE), programs end the BASIC variables at $2C00 (`poke 58,44`); sim65 harness:
+  MAIN $1300-$29FF, C stack $2A00-$2BFF, WXTRA $2C00. XTRA $11FE of $1400.
+- Tests: test map (views.js `addLadders`) also has stair tiles (style 5 at 0,3, style 6 at 8,0); the hires colour
+  configs (HCOL, HDEP) get the stair styles; sim_view's attribute emulation knows the shade bits. sim65 full set all ok;
+  `--full` vector-styled-col-spr, hires-styled-col-spr, hires-styled-dep-spr (3 528 each), hires-styled-floor-spr (5 040)
+  all ok; vice_wire all equal; vice_demo demo/wire 72/72 (260 ms), demo-vector sprite tour 72/72 (378 ms), `--tour levels`
+  73/73; Z64K 1,5 N, 1,3 W (stairs down), 8,1 N (stairs up). Disk build 015.

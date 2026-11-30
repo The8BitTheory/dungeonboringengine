@@ -17,7 +17,7 @@ import { parseToml } from './io/toml.js';
 
 export const MODE_HIRES = 0, MODE_DOUBLE = 1;
 export const SIDE_NEAR = 0, SIDE_FAR = 1, SIDE_LEFT = 2, SIDE_RIGHT = 3;
-export const HDR = 40, POSEHDR = 24, NEARLEN = 12, MAXFJ = 8;
+export const HDR = 42, POSEHDR = 24, NEARLEN = 12, MAXFJ = 8, MAXLAD = 8;
 export const NOEDGE = 255;
 export const MAXZF = 48;                               // W4: depth-pass faces that take part in openings / layer 2
 export const W4_FB = 0x1600, W4_NC = 256;              // W4: with openings VW * VH <= $1600, NC <= 256 (buffers $9600)
@@ -71,7 +71,9 @@ export function parseWire(text) {
     color: d.color === undefined ? null : parseColor(d.color),
     floor: d.floor === undefined ? null : parseFloor(d.floor),
     pit: d.abyss === undefined || d.styles === undefined ? 0 : Math.max(1, Math.round(num(d.abyss, 'stroke', 0.3, 0.05, 1) * 16)),   // abyss corner stroke, 1/16 wall heights (DWG byte 39, 0 = off; needs [styles])
+    ladder: d.ladder === undefined || d.styles === undefined ? null : parseLadder(d.ladder),   // ladders (DWG bytes 40-41; need [styles])
   };
+  if (cfg.ladder && cfg.nc > 256) throw new WireError('[ladder] needs NC <= 256');
   if (cfg.vw > cfg.stride) throw new WireError(`width ${cfg.vw} bytes > stride ${cfg.stride}`);
   if (cfg.adapt && cfg.steps < 3) throw new WireError(`adapt_sprites = ${cfg.adapt} needs step_steps >= 3`);
   if (cfg.pit && cfg.nc > 256) throw new WireError('[abyss] needs NC <= 256');
@@ -94,6 +96,24 @@ export function parseColor(c) {
 }
 
 /**
+ * Ladders (2026-11-30): [ladder] floor = f (floor style of a cell with a ladder down: hatch in the floor, 0 = none),
+ * ceiling = c (ceiling style of a cell with a ladder up: hatch in the ceiling, 0 = none), hatch = side of the square hatch
+ * (cells, 0.1 ... 0.9), width = distance of the rails (cells, 0.05 ... 0.9), rise = height of the ladder down above the
+ * floor (wall heights, 0.05 ... 1), rungs = heights of the rungs (wall heights, ascending, 0 < h < 1, at most 8).
+ */
+export function parseLadder(l) {
+  const r = {
+    fs: num(l, 'floor', 0, 0, 255), cs: num(l, 'ceiling', 0, 0, 255), hatch: num(l, 'hatch', 0.6, 0.1, 0.9),
+    width: num(l, 'width', 0.26, 0.05, 0.9), rise: num(l, 'rise', 0.4, 0.05, 1), rungs: l.rungs === undefined ? [] : l.rungs,
+  };
+  if (!Array.isArray(r.rungs) || r.rungs.length > 8 || !r.rungs.every((h, k) => typeof h === 'number' && h > 0 && h < 1 && (!k || h > r.rungs[k - 1]))) {
+    throw new WireError('[ladder] rungs: at most 8 heights 0 < h < 1, ascending');
+  }
+  if (!Number.isInteger(r.fs) || !Number.isInteger(r.cs)) throw new WireError('[ladder] floor, ceiling: style numbers 0 ... 255');
+  return r;
+}
+
+/**
  * Floor dots (2026-11-29): [floor] dots = [[u, w], ...] (1 ... 8 points of a floor cell in view coordinates, u to the
  * right, w ahead, -0.5 ... 0.5 from the cell centre), depth = d (cells j <= d ahead of the base cell, default 3). Variant 1
  * (cells with (x + y) odd) is variant 0 mirrored: u -> -u. -> {dots, depth}.
@@ -110,8 +130,8 @@ export function parseFloor(f) {
 }
 
 /**
- * [styles.<n>] lines = [["v", u, v0, v1], ["h", v, u0, u1], ...] (u across the face from the screen-left end, v up from
- * the floor, both 0 ... 1) -> Map n -> lines. Style numbers 1 ... 31 (wall style of the map, as in the DTS of DBE).
+ * [styles.<n>] lines = [["v", u, v0, v1], ["h", v, u0, u1], ["d", u0, v0, u1, v1], ...] (u across the face from the
+ * screen-left end, v up from the floor, both 0 ... 1; "d" = slanted line, 2026-11-30) -> Map n -> lines. Style numbers 1 ... 31 (wall style of the map, as in the DTS of DBE).
  */
 export function parseStyles(st) {
   const m = new globalThis.Map();
@@ -119,9 +139,12 @@ export function parseStyles(st) {
     const n = Number(k);
     if (!Number.isInteger(n) || n < 1 || n > 31) throw new WireError(`styles.${k}: style number 1 ... 31`);
     const lines = (v.lines || []).map((l, i) => {
-      const ok = Array.isArray(l) && l.length === 4 && (l[0] === 'v' || l[0] === 'h') && l.slice(1).every((x) => typeof x === 'number' && x >= 0 && x <= 1);
-      if (!ok) throw new WireError(`styles.${k}.lines[${i}]: ["v", u, v0, v1] or ["h", v, u0, u1] with values 0 ... 1`);
-      return l;
+      const n = Array.isArray(l) ? (l[0] === 'd' ? 5 : 4) : 0;   // + optional shade (W5: ramp index the line's cells get at least, 0 ... 7)
+      const ok = n && (l[0] === 'v' || l[0] === 'h' || l[0] === 'd') && (l.length === n || l.length === n + 1)
+        && l.slice(1, n).every((x) => typeof x === 'number' && x >= 0 && x <= 1)
+        && (l.length === n || (Number.isInteger(l[n]) && l[n] >= 0 && l[n] <= 6));
+      if (!ok) throw new WireError(`styles.${k}.lines[${i}]: ["v", u, v0, v1], ["h", v, u0, u1] or ["d", u0, v0, u1, v1] with values 0 ... 1, optional shade 0 ... 6`);
+      return l.length === n ? [...l, 0] : l;
     });
     if (lines.length > 32) throw new WireError(`styles.${k}: at most 32 lines`);
     m.set(n, lines);
@@ -330,11 +353,19 @@ export function bakeDwg(cfg) {
       const lines = cfg.styles.get(n);
       if (!lines || !lines.length) { offs.push(0, 0); continue; }
       const b = [lines.length];
-      for (const [t, a, b0, b1] of lines) {
+      const shaded = lines.some((l) => l[l.length - 1] > 0);
+      for (const l of lines) {
+        // type byte: bits 0-3 type, bits 4-6 shade, bit 7 = the style has shaded lines (all its lines mark their cells, W5)
+        const [t, a, b0, b1, b2] = l, sh = (l[l.length - 1] << 4) | (shaded ? 0x80 : 0);
         const u8 = (x) => Math.round(x * 255);
-        if (t === 'v') b.push(0, u8(a), ...le16(cv(b1)), ...le16(cv(b0)));       // top first
-        else b.push(1, u8(Math.min(b0, b1)), u8(Math.max(b0, b1)), ...le16(cv(a)), 0);
+        if (t === 'v') b.push(sh, u8(a), ...le16(cv(b1)), ...le16(cv(b0)));       // top first
+        else if (t === 'h') b.push(1 | sh, u8(Math.min(b0, b1)), u8(Math.max(b0, b1)), ...le16(cv(a)), 0);
+        else {                                          // "d": type 2, u0 <= u1, c(v at u0), 0, then c(v at u1) and 4 zero bytes
+          const [ua, va, ub, vb] = a <= b1 ? [a, b0, b1, b2] : [b1, b2, a, b0];
+          b.push(2 | sh, u8(ua), u8(ub), ...le16(cv(va)), 0, ...le16(cv(vb)), 0, 0, 0, 0);
+        }
       }
+      if (b.length > 250) throw new WireError(`styles.${n}: pattern too long (${b.length} bytes, at most 250)`);
       offs.push(...le16(po));
       pats.push(...b);
       po += b.length;
@@ -351,6 +382,16 @@ export function bakeDwg(cfg) {
     oSty = total;
     total += sty.length;
   }
+  let lad = null, oLad = 0;
+  if (cfg.ladder && cfg.styles) {                     // ladders: 0 floor style, 1 ceiling style, 2 hatch half side, 3 rail
+    const L = cfg.ladder;                             // half distance (1/256 cell), 4-5 c(rise), 6 rungs below rise, 7 rungs,
+    const g = cam.fy * cfg.wallHeight / cam.k * 1048576;   // 8 ... c(rung) (signed words, the class of a height as [styles])
+    const cv = (v) => Math.round(g * (cfg.eye - v));
+    lad = Uint8Array.from([L.fs, L.cs, Math.round(L.hatch * 128), Math.round(L.width * 128), ...le16(cv(L.rise)),
+      L.rungs.filter((h) => h < L.rise).length, L.rungs.length, ...L.rungs.flatMap((h) => le16(cv(h)))]);
+    oLad = total;
+    total += lad.length;
+  }
   let col = null, oCol = 0;
   if (cfg.color) {                                    // W5: colour table + work area (VW * AH bytes, zero)
     col = colorTable(cfg, cam.k);
@@ -363,8 +404,9 @@ export function bakeDwg(cfg) {
     ...le16(oSty), ...le16(hz256 & 0xFFFF),
     ...le16(Math.round(cam.fx * 64)), ...le16(Math.round(cam.fy * cfg.wallHeight / cam.k * 1048576 * cfg.eye)),
     Math.round(cfg.near * 256), cfg.thick ? Math.max(1, Math.min(255, Math.round(cam.k / (cfg.thick * 256)))) : 0, ...le16(oCol),
-    cfg.seams ? 0x20 : 0, cfg.pit]);
+    cfg.seams ? 0x20 : 0, cfg.pit, ...le16(oLad)]);
   if (sty) c.set(sty, oSty);
+  if (lad) c.set(lad, oLad);
   if (col) c.set(col, oCol);
   c.set(yt, oYT);
   c.set(yb, oYB);
@@ -420,9 +462,10 @@ export function colorIndex(C, w) {
  * "depth", base = ramp index of the largest layer-2 W (L.w2) of the cell's columns (no surface behind: n - 1); marked cells
  * (marks, 255 = none: floor pixels set min(mark, floor ramp index of the cell row) first, see floorMark; then every sprite
  * that writes a pixel of the cell sets its ramp index, painter order, the last one wins): index = min(base, mark).
+ * Shade marks (2026-11-30; only in cell columns without W4 clip columns): base = min(n - 1, max(base, 7 - shade mark)) first.
  * Colour = ramp[index], index n = layer2.
  */
-function colorize(d, wbuf, L, marks) {
+function colorize(d, wbuf, L, marks, shade = null) {
   const C = d.color, vw = d.vw, vh = d.vh, ah = cellRows(vh), ppc = d.mode === MODE_HIRES ? 8 : 4;
   const attr = new Uint8Array(vw * ah);
   for (let c = 0; c < vw; c++) {
@@ -431,6 +474,9 @@ function colorize(d, wbuf, L, marks) {
     const ci = colorIndex(C, w);
     let w2 = 0;                                       // layer2 = "depth": largest layer-2 W of the cell column
     if (L && C.l2 === 'depth') for (let x = ppc * c; x < ppc * c + ppc; x++) if (L.cell[x]) w2 = Math.max(w2, L.w2[x]);
+    // shade marks only in cell columns without W4 clip columns (the opening colours of rcol2 stay as they were)
+    let shOk = !!shade;
+    if (L && shOk) for (let x = ppc * c; x < ppc * c + ppc; x++) if (L.cell[x]) shOk = false;
     for (let r = 0; r < ah; r++) {
       let base = ci;
       if (L && C.l2 !== null) {
@@ -440,6 +486,7 @@ function colorize(d, wbuf, L, marks) {
         }
         if (inside) base = C.l2 === 'depth' ? colorIndex(C, w2) : C.n;
       }
+      if (shOk && shade[r * vw + c]) base = Math.min(C.n - 1, Math.max(base, 7 - shade[r * vw + c]));   // shade marks
       const idx = Math.min(base, marks ? marks[r * vw + c] : 255);
       attr[r * vw + c] = idx === C.n ? C.l2 : C.ramp[idx];
     }
@@ -485,12 +532,24 @@ export function parseDwg(c) {
       const lines = [];
       if (po) {
         for (let l = 0, q = o + po + 1; l < c[o + po]; l++, q += 6) {
-          lines.push(c[q] === 0 ? { t: 'v', u: c[q + 1], ca: s16(c[q + 2], c[q + 3]), cb: s16(c[q + 4], c[q + 5]) }
-            : { t: 'h', u0: c[q + 1], u1: c[q + 2], c: s16(c[q + 3], c[q + 4]) });
+          const ty = c[q] & 15, sh = c[q] & 0x80 ? 7 - ((c[q] >> 4) & 7) : 0;   // sh: shade mark (7 - shade; 0 = none)
+          if (ty === 2) {                              // "d": a second record holds the class at u1
+            lines.push({ t: 'd', u0: c[q + 1], u1: c[q + 2], c: s16(c[q + 3], c[q + 4]), c1: s16(c[q + 6], c[q + 7]), sh });
+            q += 6;
+            continue;
+          }
+          lines.push(ty === 0 ? { t: 'v', u: c[q + 1], ca: s16(c[q + 2], c[q + 3]), cb: s16(c[q + 4], c[q + 5]), sh }
+            : { t: 'h', u0: c[q + 1], u1: c[q + 2], c: s16(c[q + 3], c[q + 4]), sh });
         }
       }
       d.styles.pat.push(lines);
     }
+  }
+  d.ladder = null;
+  if (u16(40) && d.styles) {                          // ladders (DWG bytes 40-41)
+    const o = u16(40), n = c[o + 7];
+    d.ladder = { fs: c[o], cs: c[o + 1], h: c[o + 2], hw: c[o + 3], crise: s16(c[o + 4], c[o + 5]), ndown: c[o + 6],
+      rungs: Array.from({ length: n }, (_, k) => s16(c[o + 8 + 2 * k], c[o + 9 + 2 * k])) };
   }
   d.color = null;
   if (u16(36)) {                                      // W5: colour table, work area behind it
@@ -619,21 +678,35 @@ export function render(d, tile, pos, scene = null) {
   if (L) edges(d, L.w2, L.id2, bm, st, L);
   // W5 marks (ramp index per attribute cell, 255 = none): floor pixels (dots, abyss lines) first, sprites overwrite them
   const marks = d.color ? new Uint8Array(vw * d.color.ah).fill(255) : null;
+  // W5 shade marks (2026-11-30): pattern lines of styles with shaded lines mark their cells with 7 - shade, the largest
+  // (= nearest, brightest) wins; 0 = none
+  const shade = d.color ? new Uint8Array(vw * d.color.ah) : null;
   if (p.floor) floorDots(d, p, tile, pos, wbuf, idb, bm, st, marks);
   if (d.pit && d.styles) pits(d, p, tile, pos, wbuf, idb, bm, st, marks);
+  if (d.ladder) ladders(d, p, tile, pos, wbuf, idb, bm, st, marks);
   const spr = scene ? sprites(d, p, pos, scene) : [];
   if (!spr.length) {
-    for (const f of deco) decorate(d, f, wbuf, idb, bm, st, L);
+    for (const f of deco) decorate(d, f, wbuf, idb, bm, st, L, shade);
   } else {                                            // W3: back to front, faces before sprites on equal keys
     const items = [...deco.map((f, n) => ({ key: (f.e0[1] + f.e1[1]) >> 1, kind: 0, n, f })),
       ...spr.map((o, n) => ({ key: o.w, kind: 1, n, o }))];
     items.sort((a, b) => a.key - b.key || a.kind - b.kind || a.n - b.n);
     for (const it of items) {
-      if (it.kind === 0) decorate(d, it.f, wbuf, idb, bm, st, L);
-      else blit(d, it.o, wbuf, bm, st, L, marks);
+      if (it.kind === 0) decorate(d, it.f, wbuf, idb, bm, st, L, shade);
+      else blit(d, it.o, wbuf, bm, st, L, marks, shade);
     }
   }
-  const attr = d.color ? colorize(d, wbuf, L, marks) : null;
+  if (shade) {                                        // the top / bottom edge rows of the surfaces count as unshaded lines
+    for (let x = 0; x < nc; x++) {
+      if (!idb[x]) continue;
+      for (const y of [d.yt[wbuf[x] >> 7], d.yb[wbuf[x] >> 7]]) {
+        if (y === NOEDGE || y >= vh) continue;
+        const k = (y >> 3) * vw + (d.mode === MODE_HIRES ? x >> 3 : x >> 2);
+        if (shade[k]) shade[k] = 7;
+      }
+    }
+  }
+  const attr = d.color ? colorize(d, wbuf, L, marks, shade) : null;
   return { bitmap: bm, wbuf, idb, stats: st, layer2: L, attr };
 }
 
@@ -673,9 +746,9 @@ function floorDots(d, p, tile, pos, wbuf, idb, bm, st, marks = null) {
  * with the ramp index of the floor distance of the cell row (d.color.fmk[r], from the top row of the cell; 255: none,
  * row above the horizon): marks[k] = min(marks[k], fmk[r]).
  */
-function floorMark(d, marks, x, y) {
+function floorMark(d, marks, x, y, ov = -1) {
   if (!marks) return;
-  const r = y >> 3, v = d.color.fmk[r];
+  const r = y >> 3, v = ov >= 0 ? ov : d.color.fmk[r];
   const k = r * d.vw + (d.mode === MODE_HIRES ? x >> 3 : x >> 2);
   if (v < marks[k]) marks[k] = v;
 }
@@ -755,6 +828,68 @@ function pits(d, p, tile, pos, wbuf, idb, bm, st, marks = null) {
       if (e[0] >= 0 && e[0] < nc && idb[e[0]] && wbuf[e[0]] > e[1]) continue;
       line(d, e[0], rowOf(d, e[1], S.cbot), e[0], rowOf(d, e[1], cs), fv, plot);
     }
+  }
+}
+
+/**
+ * Ladders (spec "Ladders", 2026-11-30): cells of the pose rectangle inside the map without walls whose floor style is
+ * L.fs (ladder down; L.fs <> 0) or else whose ceiling style is L.cs (ladder up; L.cs <> 0), in face-loop order (j, i),
+ * at most MAXLAD. Points in the camera frame as the sprites (1/256 cell, exact products): dx = 256 i - ox256,
+ * dz = 256 j - oz256; centre X = (dx c - dz s) >> 14, Z = (dx s + dz c) >> 14; hatch corner (sa, sb) = (-1, -1), (1, -1),
+ * (1, 1), (-1, 1): dx + sa h, dz + sb h (h = hatch half side, 1/256 cell), the products expanded (A + sa h c ...). A ladder
+ * with a point Z < near256 is not drawn. W = min(65535, floor(K 256 / Z)), column sx(X, Z) = NC/2 + floor(X fx64 / (64 Z))
+ * (as the sprites; a ladder with floor(|X| fx64 / (64 Z)) >= 7936 at a corner or rail is not drawn either). Hatch: closed square through the 4 corners at class c_bot (down) / c_top (up); visibility down fv
+ * (as the floor dots), up cv = not (idb[x] and (YT[class] = 255 or YT[class] <= y)). Ladder (billboard at the centre):
+ * rails at sx(X -+ hw, Z) from rowOf(W, c_bot) to rowOf(W, c(rise)) (down) / rowOf(W, c_top) (up), rungs (down: those
+ * below rise) as lines between the rails; visibility not (idb[x] and wbuf[x] > W). W5: every pixel marks with the ramp
+ * index of the centre W.
+ */
+function ladders(d, p, tile, pos, wbuf, idb, bm, st, marks = null) {
+  const L = d.ladder, S = d.styles;
+  if (!L.fs && !L.cs) return;
+  const v = pos.v, fx = DX[v], fy = DY[v], rx = DX[(v + 1) & 3], ry = DY[(v + 1) & 3];
+  const list = [];
+  for (let j = p.bmin; j < p.bmax && list.length < MAXLAD; j++) {
+    for (let i = p.amin; i < p.amax && list.length < MAXLAD; i++) {
+      const x = pos.x + i * rx + j * fx, y = pos.y + i * ry + j * fy;
+      if (!tile.inside(x, y)) continue;
+      const t = tile(x, y);
+      if (t.walls[0] | t.walls[1] | t.walls[2] | t.walls[3]) continue;
+      if (L.fs && t.floor === L.fs) list.push([i, j, 0]);
+      else if (L.cs && t.ceiling === L.cs) list.push([i, j, 1]);
+    }
+  }
+  const nc = d.nc, c14 = p.c14, s14 = p.s14, h = L.h;
+  const W = (Z) => Math.min(65535, Math.floor((d.k * 256) / Z));
+  const sx = (X, Z) => {                              // null: |quotient| >= 7936 (the lib's sprite limit; never in a pose rectangle)
+    if (Math.floor((Math.abs(X) * d.fx64) / (Z * 64)) >= 7936) return null;
+    return (nc >> 1) + Math.floor((X * d.fx64) / (Z * 64));
+  };
+  const fv = (x, y) => !(idb[x] && d.yb[wbuf[x] >> 7] >= y);
+  const cv = (x, y) => !(idb[x] && (d.yt[wbuf[x] >> 7] === NOEDGE || d.yt[wbuf[x] >> 7] <= y));
+  for (const [i, j, up] of list) {
+    const dx = 256 * i - p.ox256, dz = 256 * j - p.oz256;
+    const A = dx * c14, B = dz * s14, C = dx * s14, D = dz * c14, hc = h * c14, hs = h * s14;
+    const pts = [[(A - B) >> 14, (C + D) >> 14]];
+    for (const [sa, sb] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) pts.push([(A + sa * hc - B - sb * hs) >> 14, (C + sa * hs + D + sb * hc) >> 14]);
+    if (pts.some((q) => q[1] < d.near256)) continue;
+    const Wc = W(pts[0][1]);
+    const ov = marks ? colorIndex(d.color, Wc) : -1;
+    const plot = d.mode === MODE_HIRES
+      ? (x, y) => { bm[y * d.vw + (x >> 3)] |= 0x80 >> (x & 7); st.pix++; floorMark(d, marks, x, y, ov); }
+      : (x, y) => { bm[y * d.vw + (x >> 2)] |= 0xC0 >> (2 * (x & 3)); st.pix++; floorMark(d, marks, x, y, ov); };
+    const ch = up ? S.ctop : S.cbot;
+    const cr = pts.slice(1).map(([X, Z]) => [sx(X, Z), rowOf(d, W(Z), ch)]);
+    const [Xc, Zc] = pts[0];
+    const xl = sx(Xc - L.hw, Zc), xr = sx(Xc + L.hw, Zc);
+    if (cr.some((q) => q[0] === null) || xl === null || xr === null) continue;
+    for (let k = 0; k < 4; k++) line(d, cr[k][0], cr[k][1], cr[(k + 1) & 3][0], cr[(k + 1) & 3][1], up ? cv : fv, plot);
+    const lv = (x) => !(idb[x] && wbuf[x] > Wc);
+    const y0 = rowOf(d, Wc, S.cbot), y1 = rowOf(d, Wc, up ? S.ctop : L.crise);
+    line(d, xl, y0, xl, y1, lv, plot);
+    line(d, xr, y0, xr, y1, lv, plot);
+    const n = up ? L.rungs.length : L.ndown;
+    for (let k = 0; k < n; k++) { const y = rowOf(d, Wc, L.rungs[k]); line(d, xl, y, xr, y, lv, plot); }
   }
 }
 
@@ -982,11 +1117,16 @@ export function flatGeo(d, e0, e1) {
  * line() between their end points with the per-column faceW visibility. Non-occluding faces: outline top, bottom, left,
  * right first, then the pattern lines.
  */
-function decorate(d, f, wbuf, idb, bm, st, L = null) {
+function decorate(d, f, wbuf, idb, bm, st, L = null, shade = null) {
   const { e0, e1 } = f;
-  const plot = d.mode === MODE_HIRES
-    ? (x, y) => { bm[y * d.vw + (x >> 3)] |= 0x80 >> (x & 7); st.pix++; }
-    : (x, y) => { bm[y * d.vw + (x >> 2)] |= 0xC0 >> (2 * (x & 3)); st.pix++; };
+  let sh = 0;                                         // shade of the current pattern line (W5)
+  const hi = d.mode === MODE_HIRES;
+  const plot = (x, y) => {
+    if (hi) bm[y * d.vw + (x >> 3)] |= 0x80 >> (x & 7);
+    else bm[y * d.vw + (x >> 2)] |= 0xC0 >> (2 * (x & 3));
+    st.pix++;
+    if (sh && shade) { const k = (y >> 3) * d.vw + (hi ? x >> 3 : x >> 2); if (sh > shade[k]) shade[k] = sh; }   // nearest wins
+  };
   const visOf = (wx) => {
     const vis1 = f.occ ? (x) => idb[x] === f.id : (x) => wx(x) >= wbuf[x];
     // W4: behind an opening only inside its rows: layer 2 by id (occluding), W >= w2 (opening and non-occluding faces)
@@ -999,7 +1139,7 @@ function decorate(d, f, wbuf, idb, bm, st, L = null) {
     const x = G.xAt(t), w = G.wAt(t);
     line(d, x, G.rAt(t, ca), x, G.rAt(t, cb), visOf(() => w), plot);
   };
-  const fh = (t0, t1, c) => line(d, G.xAt(t0), G.rAt(t0, c), G.xAt(t1), G.rAt(t1, c), vis, plot);
+  const fh = (t0, t1, c, c1 = c) => line(d, G.xAt(t0), G.rAt(t0, c), G.xAt(t1), G.rAt(t1, c1), vis, plot);
   if (!f.occ) {                                       // outline: top, bottom, left, right
     fh(0, 256, S.ctop);
     fh(0, 256, S.cbot);
@@ -1007,7 +1147,9 @@ function decorate(d, f, wbuf, idb, bm, st, L = null) {
     fv(256, S.ctop, S.cbot);
   }
   for (const l of S.pat[f.style] || []) {
+    sh = l.sh;
     if (l.t === 'v') fv(l.u, l.ca, l.cb);
+    else if (l.t === 'd') fh(l.u0, l.u1, l.c, l.c1);  // slanted: class c at u0, c1 at u1
     else fh(l.u0, l.u1, l.c);
   }
 }
@@ -1103,7 +1245,7 @@ function blitVisible(d, o, wbuf, L) {
 
 /** Draw one sprite: per image pixel with mask bit 1, inside the viewport, column with o.w >= wbuf[x]: set to data.
  *  W5 (marks given): every written pixel marks its attribute cell with the sprite's ramp index (the smaller one wins). */
-function blit(d, o, wbuf, bm, st, L = null, marks = null) {
+function blit(d, o, wbuf, bm, st, L = null, marks = null, shade = null) {
   const im = o.img;
   const ppb = d.mode === MODE_HIRES ? 8 : 4;
   if (blitVisible(d, o, wbuf, L)) st.blits++;
@@ -1129,6 +1271,7 @@ function blit(d, o, wbuf, bm, st, L = null, marks = null) {
       if (marks) {
         const k = (y >> 3) * d.vw + (d.mode === MODE_HIRES ? x >> 3 : x >> 2);
         marks[k] = si;                                // painter order: the last sprite wins (also over floor marks)
+        if (shade) shade[k] = 0;                      // and over the shade marks of lines drawn before
       }
       st.pix++;
     }

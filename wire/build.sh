@@ -3,7 +3,7 @@
 #   double (default): build/wire/dbew.lib (bank 1, $9F40) + build/wire/dbew.lo (bank 0, $1300) + build/wire/dbew.ini (set-up
 #                     loader, bank 1 $8000), wlib.map / wlib.lbl
 #   hires (-DHIRES):  build/wire/dbew-h.lib + build/wire/dbew-h.lo + build/wire/dbew-h.ini, wlib-h.map / wlib-h.lbl
-# dbew.x (dbew-h.x): bank 1 $3800 (XTRA, since 2026-11-30).
+# dbew.x (dbew-h.x): bank 1 $2C00 (XTRA, since 2026-11-30; 5 KB since the ladders and shades).
 # The stub is DBE's build/dbe$VERSION.stub (engine/build.sh). ld65 writes the other memory area files as <output>.lo / <output>.ini.
 # $XDEF: extra assembler options for both builds (e.g. "-D XCOUNT"); $WMODES: "d h" (default), "d" or "h".
 set -e

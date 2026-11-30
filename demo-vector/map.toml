@@ -54,6 +54,32 @@ floor   = 1
 ceiling = 1
 flags   = ["door", "content"]
 
+[tiles.stairsdown]
+index   = 8
+walls   = 5
+floor   = 0
+ceiling = 0
+flags   = ["solid", "blocksight", "occluding", "automap"]
+
+[tiles.stairsup]
+index   = 9
+walls   = 6
+floor   = 0
+ceiling = 0
+flags   = ["solid", "blocksight", "occluding", "automap"]
+
+[tiles.ladderdown]
+index   = 10
+walls   = 0
+floor   = 2
+ceiling = 1
+
+[tiles.ladderup]
+index   = 11
+walls   = 0
+floor   = 1
+ceiling = 2
+
 [tiles.outside]
 index   = 7
 walls   = 0
@@ -70,23 +96,27 @@ ceiling = 0
 "F" = "window"
 "G" = { tile = "grating", item = 1 }
 "D" = "door"
+">" = { tile = "stairsdown", events = [{ type = 128, param = 1 }] }
+"<" = { tile = "stairsup", events = [{ type = 128, param = 2 }] }
+"v" = { tile = "ladderdown", events = [{ type = 128, param = 3 }] }
+"^" = { tile = "ladderup", events = [{ type = 128, param = 4 }] }
 
 [layers]
 tiles = """
-############F#F#F###
+########<###F#F#F###
 #........F,,,,,,,,,#
 #.######.##,,,,,,,,F
-#.######m##,,,,,h,,#
+>.######m##,,,,,h,,#
 #.######.##,,,,,,,,F
 #......####,,,,,,,,#
 ###.##.######D###G##
 ###.##.####........#
-###.##........::::.#
+###.##...^....::::.#
 ###.######....::::.#
 #......###.#########
 F......###.#########
 #....m.....#########
-F......#############
+F.v....#############
 #......#############
 ##F#F###############
 """

@@ -12,7 +12,7 @@ import * as M from '../../tools/js/core/map.js';
 import * as SPR from '../../tools/js/core/wspr.js';
 import { existsSync } from 'node:fs';
 import { Cpu } from './prof6502.js';
-import { viewOf } from './views.js';
+import { viewOf, addLadders } from './views.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
@@ -28,7 +28,7 @@ if (vp === undefined) throw new Error(`unknown config ${cfgName}`);
 const cfg = W.parseWire(vp);
 const dwg = W.bakeDwg(cfg);
 const d = W.parseDwg(dwg.content);
-const m = M.loadsToml(readFileSync(join(ROOT, 'demo', 'demo.toml'), 'utf8'), 'demo.toml');
+const m = addLadders(M.loadsToml(readFileSync(join(ROOT, 'demo', 'demo.toml'), 'utf8'), 'demo.toml'));   // ladders as sim_view.js
 const tile0 = W.mapAccess(m);
 // W3 (as sim_view.js): map copy with items, goblin set, objects relative to the view
 const mi = m.clone();

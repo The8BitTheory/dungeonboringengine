@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Vector demo game (demo-vector/README.md; started 2026-11-29 as a copy of demo/wire at tag dbew-0.1): builds
 // build/demo-vector/ with the disk vector-demo-NNN.d81 (NNN = build index, see below).
-//   node demo-vector/build.js [--view FILE] [--nostyles] [--keys STRING]   (view default demo-vector/view.toml, map demo-vector/map.toml)
+//   node demo-vector/build.js [--view FILE] [--nostyles] [--keys STRING]   (view default demo-vector/view.toml, maps MAPS below)
 //   --nosprites no goblins: demo.bas without the @S: lines (W3 sprite set, SPRITESET, object list); default: sprites on, goblin.sw
 //               ($4800, built from build/demo/art/goblin.png which this script generates with DBE's makeGoblinPng) on the disk
 //   --nostyles  DWG without the [styles] table (until W2 exists in the assembly renderer)
@@ -12,8 +12,8 @@
 // ("vector demo NNN"). Test builds (build() from vice_demo.js: key hook, trap exit) keep their fixed names.
 //   --keys S    key hook build for tests: demo.bas takes the keys from S (W S A D Q E T, no X) instead of GETKEY and ends
 //               with the debug cartridge ($D7FF = 0) when they are used up (disk vector-demo-keys.d81)
-// Files: boot (VDC-BASIC v3 boot loader with RUN"DEMO"), vdcbasic3, dbe0.2.stub, dbew.lib, dbew.lo, dbew.ini (set-up loader), dbew.x (bank 1 $3800), demo (demo.bas
-// tokenized from $4001), demo.dmp ($4000), wire.dwg ($6000).
+// Files: boot (VDC-BASIC v3 boot loader with RUN"DEMO"), vdcbasic3, dbe0.2.stub, dbew.lib, dbew.lo, dbew.ini (set-up loader), dbew.x (bank 1 $2C00), demo (demo.bas
+// tokenized from $4001), demo.dmp / up.dmp / down.dmp (the levels, map.toml / map-up.toml / map-down.toml, all at $4000), wire.dwg ($6000).
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -53,8 +53,10 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
   if (nocolor) cfg.color = null;
   const dwg = W.bakeDwg(cfg);
   if (cfg.load !== 0x6000) throw new Error(`demo.bas expects the DWG at $6000 (load = ${cfg.load})`);
-  const m = M.loadsToml(readFileSync(join(HERE, 'map.toml'), 'utf8'), 'map.toml');
-  const files = { 'demo.dmp': join(out, 'demo.dmp'), 'wire.dwg': join(out, 'wire.dwg') };
+  const maps = MAPS.map(([f, src]) => [f, M.loadsToml(readFileSync(join(HERE, src), 'utf8'), src)]);
+  const m = maps[0][1];
+  const files = { 'wire.dwg': join(out, 'wire.dwg') };
+  for (const [f, mm] of maps) { files[f] = join(out, f); writeFileSync(files[f], M.toDmp(mm, 0x4000)); }
   let sw = null;
   if (sprites) {                                        // goblin set: png from the DBE demo build, SW v1 at $4800
     const png = join(ROOT, 'build', 'demo', 'art', 'goblin.png');
@@ -65,11 +67,12 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
     files['goblin.sw'] = join(out, 'goblin.sw');
     writeFileSync(files['goblin.sw'], sw.bytes);
   }
-  writeFileSync(files['demo.dmp'], M.toDmp(m, 0x4000));
   writeFileSync(files['wire.dwg'], dwg.bytes);
   const prog = join(out, 'demo.prg');
   let text = readFileSync(join(HERE, 'demo.bas'), 'utf8')
     .split('\n').filter((l) => !(sprites ? l.startsWith('@N:') : l.startsWith('@S:'))).map((l) => l.replace(/^@[SN]:/, '')).join('\n');
+  if (!/^650 data @links$/m.test(text)) throw new Error('demo.bas: line 650 (link table placeholder) missing');
+  text = text.replace(/^650 data @links$/m, linkData(maps));
   if (keys !== null) text = keyHook(text, keys);
   if (trapexit) {                                       // tests: an error ends the emulator through the debug cartridge: exit code = BASIC error number (9000) or 100 + a / ds (9100)
     text = text.replace('9000 trap:slow:', '9000 trap:slow:bank 15:poke dec("d7ff"),er:').replace('9100 trap:slow:', '9100 trap:slow:bank 15:poke dec("d7ff"),100+a:');
@@ -86,7 +89,55 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
     '-write', join(ROOT, 'build', `dbe${VERSION}.stub`), `dbe${VERSION}.stub`,
     '-write', join(LIBDIR, 'dbew.lib'), 'dbew.lib', '-write', join(LIBDIR, 'dbew.lo'), 'dbew.lo', '-write', join(LIBDIR, 'dbew.ini'), 'dbew.ini', '-write', join(LIBDIR, 'dbew.x'), 'dbew.x', '-write', prog, 'demo',
     ...Object.entries(files).flatMap(([n, p]) => ['-write', p, n])]);
-  return { disk, files, cfg, dwg, map: m, sw, sprites, index };
+  return { disk, files, cfg, dwg, map: m, maps, sw, sprites, index };
+}
+
+/** Maps of the demo: DMP file on the disk (all load at $4000), TOML source; index 0 = the main level (start). */
+export const MAPS = [['demo.dmp', 'map.toml'], ['up.dmp', 'map-up.toml'], ['down.dmp', 'map-down.toml']];
+const LINK = 128;                                       // event type of a level link (param = link number, 1 ... 255)
+
+/**
+ * Level links (2026-11-30): every link number occurs in exactly two maps (one event of type 128 each). Entry per link
+ * end: map, cell, target map, target cell, target direction. Target: a walkable cell (ladder) is itself the target, the
+ * direction stays (255); a SOLID cell (stairs, a wall tile) has exactly one walkable neighbour, the target, facing away
+ * from the stairs. Returns the DATA lines 650 ... (map names, then the entries).
+ */
+export function linkData(maps) {
+  const rows = links(maps).map((l) => [l.map, l.cell, l.tmap, l.tcell, l.tdir]);
+  const lines = [`650 data ${maps.length},${maps.map(([f]) => `"${f}"`).join(',')},${rows.length}`];
+  rows.forEach((r, n) => lines.push(`${651 + n} data ${r.join(',')}`));
+  if (rows.length > 48) throw new Error('too many level links');
+  return lines.join('\n');
+}
+
+/** Link ends of the maps (see linkData): [{map, cell, tmap, tcell, tdir}] (tdir 255: keep the direction). */
+export function links(maps) {
+  const ends = new Map();
+  maps.forEach(([, mm], mi) => {
+    for (const e of mm.events) {
+      if (e.type !== LINK) continue;
+      if (!ends.has(e.param)) ends.set(e.param, []);
+      ends.get(e.param).push([mi, e.cell]);
+    }
+  });
+  const DXY = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  const target = (mi, cell) => {
+    const mm = maps[mi][1], w = mm.width, x = cell % w, y = Math.floor(cell / w);
+    const solid = (t) => mm.tiles[t].flags & 1;
+    if (!solid(mm.cells[cell])) return [cell, 255];
+    const nb = DXY.map(([dx, dy], d) => [x + dx, y + dy, d]).filter(([a, b]) => a >= 0 && b >= 0 && a < w && b < mm.height && !solid(mm.cells[b * w + a]));
+    if (nb.length !== 1) throw new Error(`${maps[mi][0]}: link at ${x},${y}: ${nb.length} walkable neighbours (need exactly 1)`);
+    return [nb[0][1] * w + nb[0][0], nb[0][2]];
+  };
+  const rows = [];
+  for (const [id, e] of [...ends].sort((a, b) => a[0] - b[0])) {
+    if (e.length !== 2 || e[0][0] === e[1][0]) throw new Error(`link ${id}: needs one end in each of two maps (${e.length} found)`);
+    for (const [a, b] of [[e[0], e[1]], [e[1], e[0]]]) {
+      const [tcell, tdir] = target(b[0], b[1]);
+      rows.push({ map: a[0], cell: a[1], tmap: b[0], tcell, tdir });
+    }
+  }
+  return rows;
 }
 
 /** Blitz! compilation (image 2 at $4001, improved runtime, fast math auto) of the prepared listing bas into prog. */

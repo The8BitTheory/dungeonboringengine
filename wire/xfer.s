@@ -765,7 +765,10 @@ xa_c:   lda     (x_fp),y
         sta     (x_fp),y
         txa
         bmi     xa_b
-        cmp     colc,y          ; sprite: m - 1 < colc  <=>  m <= colc
+        cmp     #$10            ; W5 shade bits (shade.s)
+        bcc     :+
+        jmp     xshade
+:       cmp     colc,y          ; sprite: m - 1 < colc  <=>  m <= colc
         beq     xa_s
         bcs     xa_g
 xa_s:   lda     cl_ramp-1,x     ; ramp[m - 1]

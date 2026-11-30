@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import * as W from '../../tools/js/core/wire.js';
 import * as M from '../../tools/js/core/map.js';
 import * as SPR from '../../tools/js/core/wspr.js';
-import { viewOf, CONFIG_NAMES } from './views.js';
+import { viewOf, CONFIG_NAMES, addLadders } from './views.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
@@ -156,7 +156,11 @@ function resolveAttr(d, colc, ext, marks, st) {
         if (c < lo || c >= hi) st.out++;
         if (m === 0x80) col = C.l2;
         else if (m & 0x80) col = C.ramp[(m & 0x7F) - 1];
-        else if (m - 1 < ci) col = C.ramp[m - 1];
+        else if (m & 0x70) {                          // W5 shade bits (as xshade in shade.s)
+          let e = Math.min(C.n - 1, Math.max(ci, 7 - ((m >> 4) & 7)));
+          if ((m & 15) && (m & 15) - 1 < e) e = (m & 15) - 1;
+          col = C.ramp[e];
+        } else if (m - 1 < ci) col = C.ramp[m - 1];
       }
       attr[r * vw + c] = col;
     }
@@ -173,6 +177,7 @@ function firstDiff(got, exp, vw) {
 
 // ------------------------------------------------------------------ test
 const m = M.loadsToml(readFileSync(join(ROOT, 'demo', 'demo.toml'), 'utf8'), 'demo.toml');
+addLadders(m);                                         // ladders (views.js)
 const tile = W.mapAccess(m);
 const dmp = M.toDmp(m, DMP_AT).subarray(2);
 // W3: map copy with items (content bits 0-5) in every fifth cell, item 1/2 -> set 0, item 3 without set

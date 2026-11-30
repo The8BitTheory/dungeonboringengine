@@ -44,6 +44,9 @@ const TEXTSKIP = true;                                    // compared VRAM: $000
 const ACTION = { W: 0, S: 1, A: 2, D: 3, Q: 4, E: 5, T: 6 };
 // tour: moves, blocked moves (walls ahead / behind / aside), turns, turn around
 const TOUR = 'WWWWSSADADQWWEETWWWQDQWWAAWDDSEEWWWWTWWSSSDAQWAAEWDTWWWWWWSSSA';
+// --tour levels (demo-vector, 2026-11-30): ladder down and back up, stairs down and back, stairs up and back, ladder up and
+// back down (demo-vector/map*.toml)
+const LEVEL_TOUR = 'QWWWTW' + 'WWWEWQWWWWWQWWEWWQW' + 'TW' + 'QWWEWWWWWWWQW' + 'TW' + 'EWWWWWWWQWWWWQWWWWWEWWWQWWW' + 'WTW';
 
 const args = process.argv.slice(2);
 const opt = (n, d = null) => { const i = args.indexOf(`--${n}`); return i < 0 ? d : args[i + 1]; };
@@ -71,7 +74,7 @@ function spriteTour(map) {
   throw new Error('no path to the goblin area');
 }
 
-let KEYS = (opt('keys', TOUR)).toUpperCase();
+let KEYS = (opt('keys', opt('tour') === 'levels' ? LEVEL_TOUR : TOUR)).toUpperCase();
 const STYLES = flag('styles');
 const BLITZ = flag('blitz');                            // Blitz! compilation of demo.bas (no BASIC line in $3B/$3C: every GETIN with an empty buffer is the prompt)
 const SPRITES = flag('sprites');                      // W3: goblins (default off until the assembly renderer draws sprites)
@@ -96,12 +99,16 @@ let SWSET = null;                                      // parsed goblin set (W3)
 const DEMO_BAS = join(ROOT, GAME, 'demo.bas');
 const toObjs = (bytes) => bytes.map((b) => ({ cell: b[0] | (b[1] << 8), set: b[2], dir: b[3], phase: b[4], flags: b[5], hidden: false, noblock: false }));
 
+const DXY = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+const STEPDIR = [0, 2, 3, 1];                           // W S A D: direction of the step relative to the view
 class Model {
-  constructor(d, map) {
+  constructor(d, map, maps = null, links = null) {
     this.d = d; this.map = map;
+    this.maps = maps; this.links = links; this.mi = 0;  // levels (demo-vector): maps of the build, link ends (build.js links)
     this.gs = SPRITES ? new GoblinSim(DEMO_BAS, map.width) : null;   // routes of demo.bas, one step per key
     this.objs = this.gs ? toObjs(this.gs.objects()) : [];
     this.scene = SPRITES && !flag('nodraw') ? { objs: this.objs, sets: [SWSET, null, null, null, null, null, null, null], mapW: map.width, mapH: map.height } : null;
+    this.levels = 0;
     this.tile = W.mapAccess(map);
     this.vram = new Uint8Array(65536);
     for (const b of PAGES) frame(this.vram, b);
@@ -131,8 +138,24 @@ class Model {
     return e.acc;
   }
 
+  /** Object list as MOVE and VIEW see it: the goblins on the main level only (MAPINIT empties the list, demo.bas 7050). */
+  mobjs() { return this.mi === 0 ? this.objs : []; }
+
+  /** Link end at cell c of the current level, or null (demo.bas 7100). */
+  link(c) { return this.links ? this.links.find((l) => l.map === this.mi && l.cell === c) || null : null; }
+
+  /** Level change (demo.bas 7000-7070): the target map, SETPOS, one final view. */
+  level(L) {
+    this.mi = L.tmap; this.map = this.maps[L.tmap][1]; this.tile = W.mapAccess(this.map);
+    this.pos = L.tcell; if (L.tdir !== 255) this.dir = L.tdir;
+    if (this.scene) { this.scene.mapW = this.map.width; this.scene.mapH = this.map.height; }
+    const q = this.xy(this.pos);
+    this.view(...this.render(q.x, q.y, this.dir, 0, true));
+    this.levels++;
+  }
+
   render(x, y, v, pose, fin = false) {
-    if (this.scene) this.scene.objs = this.objs;
+    if (this.scene) this.scene.objs = this.mobjs();
     const r = W.render(this.d, this.tile, { x, y, v, pose }, this.scene);
     if (fin) this.nbl = r.stats.blits;                  // final view (VIEW k = 0)
     return [r.bitmap, r.attr];
@@ -146,7 +169,12 @@ class Model {
   key(k, fast = 0) {
     const act = ACTION[k];
     const old = { ...this.xy(this.pos), v: this.dir };
-    const mv = move(this.map, this.pos, this.dir, this.objs, act);   // MOVE sees the object list of the previous step
+    const mv = move(this.map, this.pos, this.dir, this.mobjs(), act);   // MOVE sees the object list of the previous step
+    if (this.links && act <= 3 && mv.x === 1) {        // demo.bas 2111: a step into stairs changes the level at once
+      const [dx, dy] = DXY[(this.dir + STEPDIR[act]) & 3];
+      const L = this.link(this.pos + dx + dy * this.map.width);
+      if (L) { this.level(L); return { moved: false, frames: 1, level: true }; }
+    }
     const moved = mv.x === 0;
     if (moved) { this.pos = mv.pos; this.dir = mv.dir; }
     if (this.gs) {                                      // demo.bas 2112: goblins step after every key (blocked or not), then POKE
@@ -168,6 +196,8 @@ class Model {
       this.view(...this.render(p.x, p.y, p.v, p.pose));
     }
     this.view(...this.render(neu.x, neu.y, neu.v, 0, true));
+    const L = act <= 3 ? this.link(this.pos) : null;   // demo.bas 2140: a step onto a ladder, after its frames
+    if (L) { this.level(L); return { moved: true, frames: n + 2, level: true }; }
     return { moved: true, frames: n + 1 };
   }
 }
@@ -242,20 +272,21 @@ async function runVice(disk, boot, port, outdir) {
   return res;
 }
 
-function compare(r, d, map) {
-  const model = new Model(d, map);
+function compare(r, d, map, maps = null, links = null) {
+  const model = new Model(d, map, maps, links);
   model.start();
   const rows = [];
   let bad = 0, moved = 0, blocked = 0;
   const seen = { moved: new Set(), blocked: new Set() };
   for (const p of r.prompts) {
-    let note = '', frames = 0;
+    let note = '', frames = 0, lv = false;
     if (p.i >= 0) {
       const g = GROUPS[p.i];
       for (let gi = 0; gi < g.length; gi++) {            // demo.bas 2110: a blocked move empties the buffer (rest of the group)
         const k = g[gi];
         const o = model.key(k, gi < g.length - 1 ? 1 : 0);   // keys still waiting at MOVE: fast turn
         frames += o.frames;
+        if (o.level) { moved++; seen.moved.add(k); lv = true; break; }   // demo.bas 7040: keys typed ahead are dropped
         if (o.moved) { moved++; seen.moved.add(k); } else { blocked++; seen.blocked.add(k); break; }
       }
     }
@@ -268,7 +299,7 @@ function compare(r, d, map) {
     }
     if (n) msg.push(`VRAM ${n} bytes wrong, first $${hex(first)}: ${hex(p.vram[first], 2)} <> model ${hex(model.vram[first], 2)}`);
     bad += msg.length ? 1 : 0;
-    rows.push({ i: p.i, key: p.i >= 0 ? GROUPS[p.i] : '-', pos: model.pos, dir: model.dir, frames, ms: p.cyc / 1000, msg });
+    rows.push({ i: p.i, key: p.i >= 0 ? GROUPS[p.i] : '-', x: model.pos % model.map.width, y: Math.floor(model.pos / model.map.width), mi: model.mi, lv, dir: model.dir, frames, ms: p.cyc / 1000, msg });
   }
   return { rows, bad, moved, blocked, seen, reduced: model.reduced, nsteps: model.steps };
 }
@@ -312,7 +343,7 @@ function z64kShot(keys, png, outdir, name) {
 async function main() {
   const build = setup();
   if (SPRITES) SWSET = W.parseSw(build.sw.content);
-  if (SPRITES && !opt('keys')) KEYS = spriteTour(build.map);
+  if (SPRITES && !opt('keys') && !opt('tour')) KEYS = spriteTour(build.map);
   const d = W.parseDwg(build.dwg.content);
   for (let a = 0; a < KEYS.length; a += BURST) GROUPS.push(KEYS.slice(a, a + BURST));
   console.log(`demo disk ${build.disk}: DWG ${build.dwg.info.total} bytes, ${build.cfg.widthPx} x ${build.cfg.height}${STYLES ? ' (with styles)' : ' (no styles)'}${build.cfg.color ? ', colours' : ''}${SPRITES ? ', goblins' : ', no sprites'}, ${KEYS.length} keys`);
@@ -339,14 +370,17 @@ async function main() {
   if (res.errors.length) console.log(`BASIC error ${JSON.stringify(res.errors)}`);
   const exp = GROUPS.length + 1;
   if (res.prompts.length !== exp) console.log(`ERROR: ${res.prompts.length} prompts, expected ${exp}`);
-  const { rows, bad, moved, blocked, seen, reduced, nsteps } = compare(res, d, build.map);
+  const lk = build.maps && db.links ? db.links(build.maps) : null;   // levels (demo-vector)
+  const { rows, bad, moved, blocked, seen, reduced, nsteps } = compare(res, d, build.map, build.maps, lk);
   console.log(' #  key pos   dir frames  ms/key');
   for (const r of rows) {
-    console.log(`${String(r.i + 1).padStart(2)}  ${r.key}   ${String(r.pos % build.map.width).padStart(2)},${String(Math.floor(r.pos / build.map.width)).padEnd(2)} ${'NESW'[r.dir]}   ${String(r.frames).padStart(3)}  ${r.ms.toFixed(0).padStart(7)}  ${r.msg.length ? 'ERROR ' + r.msg.join('; ') : 'ok'}`);
+    console.log(`${String(r.i + 1).padStart(2)}  ${r.key}   ${String(r.x).padStart(2)},${String(r.y).padEnd(2)} ${'NESW'[r.dir]}${lk ? ` L${r.mi}` : ''}   ${String(r.frames).padStart(3)}  ${r.ms.toFixed(0).padStart(7)}  ${r.msg.length ? 'ERROR ' + r.msg.join('; ') : 'ok'}${r.lv ? '  (level change)' : ''}`);
   }
-  const t = rows.filter((r) => r.frames > 0).map((r) => r.ms);
-  const tm = rows.filter((r) => r.frames > 0 && 'WSAD'.includes(r.key)).map((r) => r.ms);
-  const tt = rows.filter((r) => r.frames > 0 && 'QET'.includes(r.key)).map((r) => r.ms);
+  const t = rows.filter((r) => r.frames > 0 && !r.lv).map((r) => r.ms);   // level changes (disk loads) not in the means
+  const tm = rows.filter((r) => r.frames > 0 && !r.lv && 'WSAD'.includes(r.key)).map((r) => r.ms);
+  const tt = rows.filter((r) => r.frames > 0 && !r.lv && 'QET'.includes(r.key)).map((r) => r.ms);
+  const tl = rows.filter((r) => r.lv).map((r) => r.ms);
+  if (tl.length) console.log(`level changes: ${tl.length}, ${tl.map((x) => x.toFixed(0)).join(' / ')} ms`);
   const mean = (a) => (a.reduce((x, y) => x + y, 0) / (a.length || 1)).toFixed(0);
   console.log(`adaptive step frames (adapt_sprites = ${d.adapt}): ${reduced} of ${nsteps} moved step keys reduced`);
   console.log(`moved ${moved}, blocked ${blocked} (moved: ${[...seen.moved].join('')}, blocked: ${[...seen.blocked].join('')}); time per animated key: mean ${mean(t)} ms, steps ${mean(tm)} ms, turns ${mean(tt)} ms`);
