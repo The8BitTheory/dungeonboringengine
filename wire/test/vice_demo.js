@@ -38,7 +38,9 @@ const ROOT = dirname(dirname(HERE));   // (also used by GAME above through impor
 const GETIN = 0xFFE4;
 const PAGES = [0x0000, 0x4000];
 const ATTRS = [0x8000, 0x8800];                         // W5: attribute areas of the pages (demo.bas: SCREENSET P2 / P3)
-const VTOP = 0x9000;                                    // compared VRAM: $0000-$8FFF (bitmaps and attributes)
+const VTOP = 0x9000;
+const TEXTROW = 166;                                   // rows TEXTROW-199 of both pages: text below the frame (not modelled)
+const TEXTSKIP = true;                                    // compared VRAM: $0000-$8FFF (bitmaps and attributes)
 const ACTION = { W: 0, S: 1, A: 2, D: 3, Q: 4, E: 5, T: 6 };
 // tour: moves, blocked moves (walls ahead / behind / aside), turns, turn around
 const TOUR = 'WWWWSSADADQWWEETWWWQDQWWAAWDDSEEWWWWTWWSSSDAQWAAEWDTWWWWWWSSSA';
@@ -260,7 +262,10 @@ function compare(r, d, map) {
     const msg = [];
     if (p.show !== model.show) msg.push(`pg_show ${p.show} <> ${model.show}`);
     let n = 0, first = -1;
-    for (let a = 0; a < VTOP; a++) if (p.vram[a] !== model.vram[a]) { n++; if (first < 0) first = a; }
+    for (let a = 0; a < VTOP; a++) {
+      if (TEXTSKIP && PAGES.some((b) => a >= b + TEXTROW * 80 && a < b + 200 * 80)) continue;   // position line (demo-vector)
+      if (p.vram[a] !== model.vram[a]) { n++; if (first < 0) first = a; }
+    }
     if (n) msg.push(`VRAM ${n} bytes wrong, first $${hex(first)}: ${hex(p.vram[first], 2)} <> model ${hex(model.vram[first], 2)}`);
     bad += msg.length ? 1 : 0;
     rows.push({ i: p.i, key: p.i >= 0 ? GROUPS[p.i] : '-', pos: model.pos, dir: model.dir, frames, ms: p.cyc / 1000, msg });

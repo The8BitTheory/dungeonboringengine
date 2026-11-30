@@ -19,6 +19,10 @@ runnable d81 with the index in its name). Test: `node wire/test/vice_demo.js --g
 The test's goblin model reads the routes from `demo.bas` (DATA lines 620–630); game logic that changes the goblins or the
 map at run time needs the test model extended along with it.
 
+Position line (2026-11-30, user request: feedback aid): below the view "X xx  Y yy  D" (cell and view direction), VDC
+character set packed to 8 rows at VRAM 40960 (VCS/VMP), only changed fields rewritten on both pages: +14 ms per key
+(the whole line every key cost 73 ms). vice_demo skips rows 166-199 of both pages (text not modelled).
+
 Known constraints so far: at most 2 monsters; the look of the demo view (grey depth colours, thick near edges, depth 4,
 camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASIC.
 
