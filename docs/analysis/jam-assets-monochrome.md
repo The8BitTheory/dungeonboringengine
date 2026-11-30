@@ -8,7 +8,7 @@ Assets: `assets/limited-dc-jam-2025/` (CC0, commit 4f32bbe). Analysis 2026-11-30
 - 1493 tiles in 55 groups, all **12 x 12 px**, RGBA with hard alpha; also `atlas.png` (504 x 912), a greyscale copy and
   a palette-index (`lookup`) copy. 71 colours in total; per tile 2–11 colours (mean ≈ 4.6). 272 tiles have ≤ 2
   colours, 561 ≤ 3.
-- Jam rule (pack README): the tiles "must be used"; any palette remap is allowed.
+- The pack comes from a past jam (2025); its usage rules do not apply to this project. Licence CC0.
 - 26 fonts (7–16 px pixel fonts, CC0 / public domain) as TTF.
 - A 12 x 12 tile in double mode = 24 hires px = 3 bytes x 12 lines (36 bytes VRAM); 3 attribute cells wide, so one
   colour per tile third is possible. Screen grid: 26 x 16 tiles.
