@@ -100,8 +100,11 @@ function compileBlitz(out, bas, prog) {
 
 /** Key hook: line 2000 reads the next key of the list (ks$), the end of the list ends VICE/Z64K through $D7FF. */
 function keyHook(text, keys) {
+  if (!/^2000 getkey k\$$/m.test(text) || !/^1 poke 57,0:poke 58,\d+:clr:trap 9000$/m.test(text)) {
+    throw new Error('keyHook: lines 1 / 2000 of demo.bas changed, the key hook would not apply (the program would wait for keys)');
+  }
   return text.replace('2000 getkey k$', `2000 if ki>len(ks$) then bank 15:wait 54784,32:wait 54784,32,32:wait 54784,32:wait 54784,32,32:poke dec("d7ff"),0:end\n2005 k$=mid$(ks$,ki,1):ki=ki+1`)
-    .replace('1 poke 57,0:poke 58,64:clr:trap 9000', `1 poke 57,0:poke 58,64:clr:trap 9000:ks$="${keys}":ki=1`);
+    .replace(/^1 (poke 57,0:poke 58,\d+:clr:trap 9000)$/m, (l) => `${l}:ks$="${keys}":ki=1`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
