@@ -54,7 +54,7 @@ function abyss(r, pos) {
       const t = k / N, a = a0 + t * (a1 - a0), b = b0 + t * (b1 - b0), h = h0 + t * (h1 - h0);
       const q = proj(a, b, h);
       if (!q || q[0] < 0 || q[0] >= d.nc) continue;
-      if (q[2] < wbuf[q[0]]) continue;                // a nearer wall
+      if (q[2] * 1.01 + 2 < wbuf[q[0]]) continue;     // a nearer wall (points on a wall plane stay visible)
       if (!visible(a, b, h)) continue;
       plot(q[0], q[1]);
     }

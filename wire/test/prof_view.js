@@ -89,7 +89,7 @@ if (SPRC) { mem.set(sw, 0x4800); call(9, 0, 0, [0x4800, 0, 0, 0]); call(10, 1, 1
 mem.fill(0, 0x8000, 0x9F40);                                   // set-up loader (dbew.ini at $8000): cleared as the first VIEW does
 
 const cases = [];
-if (one) { const [x, y, v, pose] = one.split(',').map(Number); cases.push({ x, y, v, pose }); } else {
+if (one) { for (const q of one.split('/')) { const [x, y, v, pose] = q.split(',').map(Number); cases.push({ x, y, v, pose }); } } else {   // --case a/b/...: frames in order
   let k = 0;
   for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) {
     if (tile0(x, y).flags & 1) continue;
@@ -102,16 +102,37 @@ let total = 0, mx = 0, bad = 0;
 for (const c of cases) {
   mem[lbl.rb_x] = c.x; mem[lbl.rb_y] = c.y; mem[lbl.rb_v] = c.v; mem[lbl.rb_pose] = c.pose;
   if (SPRC) mem.set(objBytes(objsFor(c)), 0x0C50);
+  mem[lbl.nbl] = 0;                                             // as VIEW (sprite count of this frame)
   const cy = cpu.call(lbl.wv_render);
   total += cy; mx = Math.max(mx, cy);
-  const exp = (SPRC ? W.render(d, tile, c, scene(c)) : W.render(d, tile, c)).bitmap;
+  const res = SPRC ? W.render(d, tile, c, scene(c)) : W.render(d, tile, c), exp = res.bitmap;
+  if (args.includes('--wbuf')) {                                // --wbuf: depth buffer / ids lib vs model, sprite count
+    let n = 0;
+    for (let x = 0; x < d.nc; x++) {
+      const w = mem[lbl.wl + x] | (mem[lbl.wh + x] << 8), id = mem[lbl.idb + x];
+      if ((w !== res.wbuf[x] || id !== res.idb[x]) && n++ < 10) console.log(`  x ${x}: lib W ${w} id ${id}, model W ${res.wbuf[x]} id ${res.idb[x]}`);
+    }
+    console.log(`  wbuf: ${n} columns differ; nbl lib ${mem[lbl.nbl]} model ${res.stats.blits}`);
+    const L = res.layer2;                                       // W4 arrays at $9600 (w4.s OCEL, OYT, OYB, OW2L/H, OID2)
+    let n4 = 0;
+    for (let x = 0; x < d.nc; x++) {
+      const cel = mem[0x9600 + x], m4 = L ? L.cell[x] : 0;
+      if ((cel !== 0) !== (m4 !== 0)) { if (n4++ < 10) console.log(`  x ${x}: lib cell ${cel}, model ${m4}`); continue; }
+      if (!cel) continue;
+      const w2 = mem[0x9900 + x] | (mem[0x9A00 + x] << 8);
+      if (mem[0x9700 + x] !== L.yt[x] + 1 || mem[0x9800 + x] !== L.yb[x] || w2 !== L.w2[x] || mem[0x9B00 + x] !== L.id2[x]) {
+        if (n4++ < 10) console.log(`  x ${x}: lib yt+1 ${mem[0x9700 + x]} yb ${mem[0x9800 + x]} w2 ${w2} id2 ${mem[0x9B00 + x]}, model ${L.yt[x] + 1} ${L.yb[x]} ${L.w2[x]} ${L.id2[x]}`);
+      }
+    }
+    console.log(`  W4: ${n4} columns differ`);
+  }
   if (opt('--labels', null)) for (const n of opt('--labels').split(',')) {   // --labels a,b: 16-bit words after the frame
     const [b, o] = n.split("+"), a = (lbl[b] ?? parseInt(b, 16)) + (+o || 0);
     console.log(`  ${n} = ${mem[a]} (word ${(mem[a] | (mem[a + 1] << 8)) << 16 >> 16})`);
   }
   let nd = 0;
   for (let i = 0; i < fbLen; i++) if (mem[0x8000 + i] !== exp[i]) {
-    if (!nd) bad++;
+    if (!nd) { bad++; if (args.includes('--cases')) console.log(`  differs: ${c.x},${c.y},${c.v},${c.pose}`); }
     if (args.includes('--diff') && nd < 20) console.log(`  diff row ${Math.floor(i / d.vw)} byte ${i % d.vw}: lib ${mem[0x8000 + i].toString(16)} model ${exp[i].toString(16)}`);
     nd++;
   }

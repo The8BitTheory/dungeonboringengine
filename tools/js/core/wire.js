@@ -572,6 +572,9 @@ export function render(d, tile, pos, scene = null) {
         if (!t.walls[sideFace[side]]) continue;
         const nb = tile(pos.x + (i + NBI[side]) * rx + (j + NBJ[side]) * fx, pos.y + (i + NBI[side]) * ry + (j + NBJ[side]) * fy);
         if ((nb.flags & 4) && nb.walls[0] && nb.walls[1] && nb.walls[2] && nb.walls[3]) continue;   // inner face
+        // face of an occluding cell towards a panel block (SOLID, walls, not OCCLUDING: window, grating): the panel is flat,
+        // no reveal (2026-11-30, user: no edge at the panel border; it showed or not by the depth tie at the corner)
+        if (occ && (nb.flags & 1) && !(nb.flags & 4) && (nb.walls[0] | nb.walls[1] | nb.walls[2] | nb.walls[3])) continue;
         const [[a0, b0], [a1, b1]] = faceCorners(i, j, side);
         let e0 = p.corner(a0, b0), e1 = p.corner(a1, b1);
         if (e0[1] === 0 && e1[1] === 0) continue;

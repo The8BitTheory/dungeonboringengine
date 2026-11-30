@@ -1774,3 +1774,22 @@ face (model preview of gratings accepted); then the same for windows and arches,
   241 862 → 239 107 cycles per render (−1.1 %); `vector-styled-col-spr` 255 853 (turn 3 poses, no baseline before).
   vice_demo demo-vector mean **283 ms** per animated key (was 286), steps 253, turns 381. Disk
   `build/demo-vector/vector-demo-blitz-005.d81`.
+
+## Panels without reveal; two NC = 256 sentinel fixes (2026-11-30, on top of a1c210f)
+
+User report (screenshots at 2,13 S and 3,13 S): a vertical line left of a window, sometimes drawn, sometimes not (tile
+edges were rejected). Cause: the face of the neighbouring wall towards the window cell (the reveal inside the window
+block) touches the window plane at its corner; the depth tie decided per pose whether its column won (an id change, so an
+edge). User decision: panels are flat. Rule (model `render`, lib `nbtest` → `nbpanel` in LOWSEG): a face of an OCCLUDING
+cell towards a panel neighbour (SOLID, a wall, not OCCLUDING: window, grating) is skipped, like an inner face. Arches
+(walkable) keep their passage sides.
+
+Sentinel fixes (both pre-existing, hit by the flat column positions: a single clip column 255 with NC = 256, hires):
+redges2 started with c2x = $FF ("no column loaded"), now `jsr cls2` for cmin (c2x is always a real column); ropen cleared
+OCEL only if cmin ≠ $FF, so a frame whose only clip column was 255 left OCEL[255] set for later frames (sprite masks /
+counts differed, the bitmap edges not); now "none" is cmax < cmin.
+
+Tests: sim65 full set all ok; vice_wire full all equal; vice_demo demo-vector 72/72 equal (mean 286 ms per animated key,
+position line included); Z64K 2,13 S and 3,13 S without the line. Disk `build/demo-vector/vector-demo-blitz-007.d81`.
+Test tools: prof_view `--case a/b/...` (frame sequences), `--diff`, `--cases`, `--labels`, `--wbuf` (depth buffer, W4
+arrays and sprite count lib vs model); prof6502 inclusive cycles per JSR target (`cpu.incl`).

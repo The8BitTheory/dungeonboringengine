@@ -469,8 +469,8 @@ neg8:   eor     #$FF
         adc     #1
         rts
 
-; neighbour cell beyond side fside of the current cell (xc, yc, celld): Z = 0 if it is blocked (tsm bit 6:
-; OCCLUDING and all four walls)
+; neighbour cell beyond side fside of the current cell (xc, yc, celld): A <> 0 (skip the face) if it is blocked (tsm bit 6:
+; OCCLUDING and all four walls) or the cell is occluding and the neighbour a panel
 nbtest: ldx     fside
         bit     cint            ; interior cell: neighbour = cell pointer + step, no bounds
         bmi     nbtest_in
@@ -516,8 +516,7 @@ nbtest_out:
 nbtest_t:
         tax
         lda     tsm,x
-        and     #$40
-        rts
+        jmp     nbpanel         ; (LOWSEG)
 
 ; A = signed byte -> A = low, X = high
 sext:   ldx     #0
@@ -5159,6 +5158,23 @@ thk2_c: lda     OCEL,x
         jsr     vr2
 thk2_e: jmp     re2_n
         .segment LIBSEG
+
+; nbtest end (X = neighbour tile, A = its tsm): A <> 0 if blocked (bit 6) or the cell is occluding and the neighbour a
+; panel (SOLID, walls, not OCCLUDING: window, grating; the panel is flat, model: render())
+        .segment LOWSEG
+nbpanel:and     #$40
+        bne     nbpanel_r
+        lda     cocc
+        beq     nbpanel_r
+        lda     tsm,x
+        and     #$85
+        eor     #$81
+        beq     :+
+        lda     #0
+        rts
+:       lda     #1
+nbpanel_r:
+        rts
 
 ; ================================================================ flat faces (spec "Flat faces"; normative: flatGeo,
 ; decorate, openings in wire.js): no perspective inside a face; corner rows per class once per face (cache), points linear

@@ -125,9 +125,10 @@ ropen:  lda     #0
         beq     ropen_r
         lda     cellN           ; any opening face kept?
         beq     ropen_r
-        ldx     cmin            ; OCEL = 0: only the clip columns of the last frame (OCEL is zero elsewhere;
-        cpx     #$FF            ; the first VIEW clears all, GEOMSET: cmin = $FF)
-        beq     :++
+        lda     cmax            ; OCEL = 0: only the clip columns cmin ... cmax of the last frame (OCEL is zero elsewhere;
+        cmp     cmin            ; the first VIEW clears all; none: cmax < cmin, GEOMSET: cmin = $FF, cmax = 0; a sentinel
+        bcc     :++             ; cmin = $FF missed a single clip column 255 with NC = 256)
+        ldx     cmin
         lda     #0
 :       sta     OCEL,x
         cpx     cmax
@@ -585,8 +586,7 @@ redges2:
         rts
 :       ldx     cmin
         stx     o_x
-        dex                     ; no column in o_t / o_b yet: cmin - 1 ($FF was column 255 with NC = 256)
-        stx     c2x
+        jsr     cls2            ; c2x = cmin, a real column (a sentinel like $FF or cmin - 1 is column 255 with NC = 256)
 re2_l:  ldx     o_x
         lda     OCEL,x
         jeq     re2_n

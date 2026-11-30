@@ -26,11 +26,14 @@ character set packed to 8 rows at VRAM 40960 (VCS/VMP), only changed fields rewr
 Known constraints so far: at most 2 monsters; the look of the demo view (grey depth colours, thick near edges, depth 4,
 camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASIC.
 
-## State (2026-11-30, build 005)
+## State (2026-11-30, build 007)
 
 - View: camera_back 0.45, wall height 1.0, floor dots on, tile seams off; turns in 3 steps (2 intermediate frames, fast
   turns with one 60° frame while keys wait, decided by the lib); all faces flat (gratings, windows, arches: no
-  perspective inside a face). VICE tour 283 ms per animated key.
+  perspective inside a face); panels (window, grating) without reveal faces. VICE tour 286 ms per animated key
+  (with the position line).
+- Abyss: map has the 4 x 2 abyss again (solid); its drawing is designed (preview `wire/proto/abyss.js` accepted: rim,
+  corner verticals only, bottom / far wall where visible, depth = wall height), not built yet.
 - Open: floor seen through openings gets no dots; gratings still cost ≈ 31 000 cycles per frame (pixel work); the user
   is judging the floor dots and the new turns in play.
 - All numbers and decisions: spec sections "Tile seams", "Floor dots", "Opening frame columns", "Camera 0.45, wall height
