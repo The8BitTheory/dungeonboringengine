@@ -1,23 +1,25 @@
 ; ================================================================ abyss (spec "Abyss"; normative: pits() in wire.js)
-; Pits = cells of the pose rectangle inside the map without walls and floor style 0 (DWG byte 39 = depth D in wall heights,
-; 0 = off). rfaces marks them (rpitc, cells without walls) and the cells with walls (rpwall) per row in pm_* / pw_*;
-; rpits (after the floor dots, before the sprite list) builds the pit spans per column (rows covered by the floor quads
-; of the pit cells), draws the rim (class c_bot) and the bottom (class cpit = c_bot + D (c_bot - c_top)) of every pit
-; cell side towards a non-pit cell and a vertical line at every corner where the pit boundary turns. Visibility per
-; pixel (x, y): floor: y >= PFL[x] (row below the bottom edge of the surface of the column); pit: also
-; PLO[x] <= y < PHI[x]. Included by render.s; code in bank 1 $3000-$3FFF (dbew.x, XTRASEG).
+; Simplified look "C" (2026-11-30): pits = cells of the pose rectangle inside the map without walls and floor style 0
+; (DWG byte 39 = corner stroke s in 1/16 wall heights, 0 = off). rfaces marks them (rpitc, cells without walls) and the
+; cells with walls (rpwall) per row in pm_* / pw_*; rpits (after the floor dots, before the sprite list) skips hidden pit
+; cells (phid), draws the rim (class c_bot) of every side of a visible pit cell towards a non-pit cell without walls and
+; a vertical stroke c_bot ... cs = c_bot + floor((c_bot - c_top) s / 16) at every corner where the boundary turns and a
+; far side ends. Visibility per pixel (x, y): y >= PFL[x] (below the bottom edge of the surface of the column), through
+; the lib's line with focc = $10. Included by render.s; code in bank 1 $3800-$3FFF (dbew.x, XTRASEG).
         .segment XTRASEG
-PLO:    .res    256             ; per column (x < NC <= 256): first span row, clamped 0 ... 255
-PHI     = $F900                 ;   end row + 1, clamped 0 ... 255 (sprite list area $F900-$FAFF: rspr fills it after
-                                ;   rpits; the W3 variables from $FB80 are not touched)
-PFL:    .res    256             ;   first row visible on the floor: no surface 0, else YB[class] + 1 (255: none)
-PFN     = $FA00                 ;   floor: rows visible from PFL (256 - PFL, 0 -> 255); PLO / PHI become max(PLO, PFL) / length
+PFL     = $F900                 ; per column (x < NC <= 256): first row visible on the floor: no surface 0, else
+                                ;   YB[class] + 1 (255: none) (sprite list area $F900-$FAFF: rspr fills it after rpits)
+PFN     = $FA00                 ;   rows visible from PFL: 256 - PFL (0 -> 255)
 MAXPJ   = 16                    ; pose rectangle <= 16 x 16 with [abyss] (bakeDwg checks it)
 pm_l:   .res    MAXPJ           ; pit cells per row j - bmin (bits i - amin)
 pm_h:   .res    MAXPJ
 pw_l:   .res    MAXPJ           ; cells with walls
 pw_h:   .res    MAXPJ
-pon:    .res    1               ; depth D (DWG byte 39; 0 = off)
+pv_l:   .res    MAXPJ           ; visible (not hidden) pit cells
+pv_h:   .res    MAXPJ
+prb_l:  .res    MAXPJ+1         ; corner table row addresses (b = 0 ... nj)
+prb_h:  .res    MAXPJ+1
+pon:    .res    1               ; stroke s (DWG byte 39; 0 = off)
 pany:   .res    1               ; a pit cell in this frame
 pjb0:   .res    1               ; bmin (biased, as jb)
 pzb:    .res    2               ; pose block
@@ -27,31 +29,11 @@ pi:     .res    1               ; cell / corner i - amin
 pj:     .res    1               ;               j - bmin
 psd:    .res    1               ; side 0 near, 1 far, 2 left, 3 right
 pdst:   .res    1
-pmode:  .res    1               ; pline visibility: 0 floor, $80 pit
-cpit:   .res    2
-pya:    .res    2               ; pspan: rows of the ends
-pyb:    .res    2
-pyy:    .res    2               ;   row of the current column
-pxs:    .res    1               ;   columns xs ... xe
-pxe:    .res    1
-ptmp:   .res    2
-pv0:    .res    2
+cs:     .res    2               ; class of the stroke end
+ptmp:   .res    3
+pyy:    .res    2
+pv0:    .res    2               ; rows of the line ends
 pv1:    .res    2
-pxmin:  .res    1               ; columns / rows of the pit spans (pit lines only iterate there)
-pxmax:  .res    1
-prmin:  .res    1
-prmax:  .res    1
-pnone:  .res    1               ; bit 7: no span at all
-MAXPE   = 48
-pen:    .res    1               ; boundary side index (pass 1 and 2 visit them in the same order)
-pc0l:   .res    MAXPE           ; c_bot rows of the ends of boundary side pen (pass 1 -> pass 2)
-pc0h:   .res    MAXPE
-pc1l:   .res    MAXPE
-pc1h:   .res    MAXPE
-pv_l:   .res    MAXPJ           ; visible (not hidden) pit cells per row
-pv_h:   .res    MAXPJ
-prb_l:  .res    MAXPJ+1         ; corner table row addresses (b = 0 ... nj)
-prb_h:  .res    MAXPJ+1
 pwx:    .res    2               ; phid: max W, x range
 pxa:    .res    2
 pxb:    .res    2
@@ -62,9 +44,10 @@ DA1:    .byte   1, 0, 0, 1
 DB1:    .byte   0, 1, 0, 1
 PNI:    .byte   0, 0, $FF, 1    ; neighbour beyond the side (NBI, NBJ)
 PNJ:    .byte   $FF, 1, 0, 0
-PTURN:  .byte   0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 0, 1, 1, 0   ; corner pattern p00 + 2 p10 + 4 p01 + 8 p11 turns
+PSTK:   .byte   0, 1, 2, 0, 0, 0, 2, 1, 0, 1, 0, 2, 0, 0, 0, 0   ; corner pattern p00 + 2 p10 + 4 p01 + 8 p11: stroke if
+                                ; the camera is left (1) / right (2) of the lateral line a - 0.5; 0: none
 
-; rflinit (zrec = pose block, ph): depth, masks cleared
+; rflinit (zrec = pose block, ph): stroke, masks cleared
 rpinit: lda     zrec
         sta     pzb
         lda     zrec+1
@@ -195,27 +178,43 @@ wallq:  cmp     pni
 rpits:  lda     pany
         bne     :+
         rts
-:       sec                     ; cpit = c_bot + D (c_bot - c_top)
+:       sec                     ; cs = c_bot + floor((c_bot - c_top) s / 16)
         lda     cbot
         sbc     ctop
-        sta     ptmp
+        sta     pyy
         lda     cbot+1
         sbc     ctop+1
+        sta     pyy+1
+        lda     #0
+        sta     ptmp
         sta     ptmp+1
-        lda     cbot
-        sta     cpit
-        lda     cbot+1
-        sta     cpit+1
+        sta     ptmp+2
         ldx     pon
 :       clc
-        lda     cpit
-        adc     ptmp
-        sta     cpit
-        lda     cpit+1
-        adc     ptmp+1
-        sta     cpit+1
+        lda     ptmp
+        adc     pyy
+        sta     ptmp
+        lda     ptmp+1
+        adc     pyy+1
+        sta     ptmp+1
+        lda     ptmp+2
+        adc     #0
+        sta     ptmp+2
         dex
         bne     :-
+        ldx     #4
+:       lsr     ptmp+2
+        ror     ptmp+1
+        ror     ptmp
+        dex
+        bne     :-
+        clc
+        lda     cbot
+        adc     ptmp
+        sta     cs
+        lda     cbot+1
+        adc     ptmp+1
+        sta     cs+1
         sec
         lda     ph+1
         sbc     ph+0
@@ -250,6 +249,7 @@ rpits:  lda     pany
         inx
         bcc     :--
         lda     #0              ; visible pit cells: pit and not hidden (phid)
+        sta     pdst            ; (any visible)
         sta     pj
 rpv_j:  ldx     pj
         lda     #0
@@ -262,6 +262,7 @@ rpv_i:  lda     pi
         bcc     rpv_n
         jsr     phid
         bcs     rpv_n
+        inc     pdst
         ldy     pi
         ldx     pj
         lda     gbit,y
@@ -280,71 +281,10 @@ rpv_n:  inc     pi
         lda     pj
         cmp     pnj
         bne     rpv_j
-        ldx     pnj             ; no visible pit cell: nothing to draw
-        lda     #0
-:       dex
-        bmi     :+
-        ora     pv_l,x
-        ora     pv_h,x
-        jmp     :-
-:       cmp     #0
+        lda     pdst
         bne     :+
         rts
-:       ldx     #0              ; per column: spans empty
-rp_col: lda     #255
-        sta     PLO,x
-        lda     #0
-        sta     PHI,x
-        inx
-        cpx     d_nc            ; NC <= 256 (NC = 256: X wraps to 0)
-        bne     rp_col
-        ; pass 1: spans of the boundary sides
-        lda     #0
-        sta     pen
-        sta     pj
-rp1_j:  lda     #0
-        sta     pi
-rp1_i:  lda     pi
-        ldx     pj
-        jsr     pvq
-        bcc     rp1_n
-        lda     #0
-        sta     psd
-rp1_s:  ldy     psd             ; boundary sides only (towards a non-pit cell)
-        clc
-        lda     pj
-        adc     PNJ,y
-        tax
-        clc
-        lda     pi
-        adc     PNI,y
-        jsr     pitq
-        bcs     :+
-        jsr     pends
-        bcs     :+
-        jsr     pspan
-:       inc     psd
-        lda     psd
-        cmp     #4
-        bne     rp1_s
-rp1_n:  inc     pi
-        lda     pi
-        cmp     pni
-        bne     rp1_i
-        inc     pj
-        lda     pj
-        cmp     pnj
-        bne     rp1_j
-        ; per column: floor row PFL (no surface 0, else YB[W >> 7] + 1, 255: none), floor LEN PFN = 256 - PFL (0: 255);
-        ; pit LO = max(PLO, PFL), LEN = PHI - LO (0 if PHI <= LO) -> PLO / PHI; visible iff (y - LO[x]) < LEN[x]
-        ; (unsigned, y < 256); extent of the visible pit rows: columns pxmin ... pxmax, rows prmin ... prmax - 1
-        lda     #$80
-        sta     pnone
-        lda     #255
-        sta     prmin
-        lda     #0
-        sta     prmax
-        tax
+:       ldx     #0              ; per column: PFL, PFN
 rp_ar:  lda     idb,x
         beq     rp_ar0
         lda     wl,x            ; YB[W >> 7]: Y = bits 0-7, C = bit 8 of the class
@@ -364,45 +304,16 @@ rp_ar:  lda     idb,x
         bne     rp_ar1
 rp_ar0: lda     #0
 rp_ar1: sta     PFL,x
-        cmp     PLO,x
-        bcc     :+
-        sta     PLO,x
-:       eor     #$FF            ; 256 - PFL (0: 255)
+        eor     #$FF            ; 256 - PFL (0: 255)
         clc
         adc     #1
         bne     :+
         lda     #255
 :       sta     PFN,x
-        lda     PHI,x
-        sec
-        sbc     PLO,x
-        bcs     :+
-        lda     #0
-:       sta     PHI,x
-        beq     rp_ar_n
-        clc
-        adc     PLO,x
-        bcc     :+
-        lda     #255
-:       cmp     prmax
-        bcc     :+
-        sta     prmax
-:       lda     PLO,x
-        cmp     prmin
-        bcs     :+
-        sta     prmin
-:       bit     pnone
-        bpl     :+
-        stx     pxmin
-        lda     #0
-        sta     pnone
-:       stx     pxmax
-rp_ar_n:inx
-        cpx     d_nc
+        inx
+        cpx     d_nc            ; NC <= 256 (NC = 256: X wraps to 0)
         bne     rp_ar
-        lda     #0
-        sta     pen
-        ; pass 2: rim and bottom of the sides towards non-pit cells
+        ; rims: sides of the visible pit cells towards a non-pit cell without walls
         lda     #0
         sta     pj
 rp2_j:  lda     #0
@@ -421,41 +332,42 @@ rp2_s:  ldy     psd
         clc
         lda     pi
         adc     PNI,y
+        pha
         jsr     pitq
+        pla
+        bcs     rp2_ns
+        jsr     wallq
         bcs     rp2_ns
         jsr     pends
         bcs     rp2_ns
-        jsr     pcget           ; c_bot rows of the ends -> pv0, pv1
-        ldy     psd
-        clc
-        lda     pj
-        adc     PNJ,y
-        tax
-        clc
-        lda     pi
-        adc     PNI,y
-        jsr     wallq
-        bcs     :+              ; the neighbour has walls: its bottom edge is the rim
-        lda     #0
-        sta     pmode
+        lda     cbot
+        sta     rc
+        lda     cbot+1
+        sta     rc+1
+        jsr     prow0
+        lda     rwy
+        sta     pv0
+        lda     rwy+1
+        sta     pv0+1
+        jsr     prow1
+        lda     rwy
+        sta     pv1
+        lda     rwy+1
+        sta     pv1+1
         jsr     pline0
-:       lda     cpit
-        ldx     cpit+1
-        ldy     #$80
-        jsr     pedge
 rp2_ns: inc     psd
         lda     psd
         cmp     #4
-        bne     rp2_s
+        jne     rp2_s
 rp2_n:  inc     pi
         lda     pi
         cmp     pni
-        bne     rp2_i
+        jne     rp2_i
         inc     pj
         lda     pj
         cmp     pnj
-        bne     rp2_j
-        ; pass 3: corners where the boundary turns (corner indices 0 ... ni, 0 ... nj)
+        jne     rp2_j
+        ; corner strokes (corner indices 0 ... ni, 0 ... nj)
         lda     #0
         sta     pj
 rp3_j:  ldx     pj              ; rows pj - 1 and pj without pit cells: no corner in this lattice row
@@ -498,9 +410,32 @@ rp3_i:  lda     #0
         jsr     pitq
         rol     pdst            ; pdst = p00 + 2 p10 + 4 p01 + 8 p11
         ldx     pdst
-        lda     PTURN,x
+        lda     PSTK,x
         jeq     rp3_n
+        tay                     ; D = ox256 - (256 (pi + amin) - 128): stroke if D < 0 (Y = 1) / D > 0 (Y = 2)
+        clc
         lda     pi
+        adc     ph+0
+        sec
+        sbc     #1
+        sta     ptmp+1
+        sec
+        lda     ph+20
+        sbc     #$80
+        sta     ptmp
+        lda     ph+22
+        sbc     ptmp+1
+        cpy     #1
+        bne     :+
+        tax                     ; left: D < 0
+        jpl     rp3_n
+        jmp     rp3_c
+:       tax                     ; right: D > 0
+        jmi     rp3_n
+        bne     rp3_c
+        lda     ptmp
+        jeq     rp3_n
+rp3_c:  lda     pi
         ldx     pj
         ldy     #0
         jsr     pcorn
@@ -526,7 +461,7 @@ rp3_v:  ldx     #3
         sta     e1,x
         dex
         bpl     :-
-        lda     cbot            ; vertical line c_bot ... cpit at the corner column
+        lda     cbot            ; stroke c_bot ... cs at the corner column
         sta     rc
         lda     cbot+1
         sta     rc+1
@@ -535,45 +470,16 @@ rp3_v:  ldx     #3
         sta     pv0
         lda     rwy+1
         sta     pv0+1
-        lda     cpit
+        lda     cs
         sta     rc
-        lda     cpit+1
+        lda     cs+1
         sta     rc+1
         jsr     prow0
         lda     rwy
         sta     pv1
         lda     rwy+1
         sta     pv1+1
-        bit     pnone           ; vertical: clip the rows to prmin ... prmax - 1 (same pixels)
-        bmi     rp3_n2
-        lda     pv0
-        ldx     pv0+1
-        jsr     pltmin
-        bcc     :+
-        lda     prmin
-        sta     pv0
-        lda     #0
-        sta     pv0+1
-:       lda     pv1
-        ldx     pv1+1
-        jsr     pgemax
-        bcc     :+
-        ldx     prmax
-        dex
-        stx     pv1
-        lda     #0
-        sta     pv1+1
-:       lda     pv1             ; pv0 > pv1: nothing
-        cmp     pv0
-        lda     pv1+1
-        sbc     pv0+1
-        bvc     :+
-        eor     #$80
-:       bmi     rp3_n2
-        lda     #$80
-        sta     pmode
         jsr     pline0
-rp3_n2:
 rp3_n:  inc     pi
         lda     pi
         cmp     pni
@@ -589,122 +495,8 @@ rp3_nj: inc     pj
         rts
 :       jmp     rp3_j
 
-; pass 2: c_bot rows of boundary side pen -> pv0 / pv1 (cache of pass 1, else rowof); pen + 1
-pcget:  ldx     pen
-        inc     pen
-        cpx     #MAXPE
-        bcs     :+
-        lda     pc0l,x
-        sta     pv0
-        lda     pc0h,x
-        sta     pv0+1
-        lda     pc1l,x
-        sta     pv1
-        lda     pc1h,x
-        sta     pv1+1
-        rts
-:       lda     cbot
-        sta     rc
-        lda     cbot+1
-        sta     rc+1
-        jsr     prow0
-        lda     rwy
-        sta     pv0
-        lda     rwy+1
-        sta     pv0+1
-        jsr     prow1
-        lda     rwy
-        sta     pv1
-        lda     rwy+1
-        sta     pv1+1
-        rts
-
-; pit line pv0 / pv1 rows, e0 / e1 columns: C = 1 if both ends lie on one side outside the visible pit extent
-pcull:  bit     pnone
-        bmi     pcull_y
-        lda     pv0             ; both rows < prmin?
-        ldx     pv0+1
-        jsr     pltmin
-        bcc     :+
-        lda     pv1
-        ldx     pv1+1
-        jsr     pltmin
-        bcs     pcull_y
-:       lda     pv0             ; both rows >= prmax?
-        ldx     pv0+1
-        jsr     pgemax
-        bcc     :+
-        lda     pv1
-        ldx     pv1+1
-        jsr     pgemax
-        bcs     pcull_y
-:       lda     e0              ; both columns < pxmin?
-        ldx     e0+1
-        jsr     pltxmin
-        bcc     :+
-        lda     e1
-        ldx     e1+1
-        jsr     pltxmin
-        bcs     pcull_y
-:       lda     e0              ; both columns > pxmax?
-        ldx     e0+1
-        jsr     pgtxmax
-        bcc     :+
-        lda     e1
-        ldx     e1+1
-        jsr     pgtxmax
-        bcs     pcull_y
-:       clc
-        rts
-pcull_y:sec
-        rts
-; A:X (signed) < prmin / >= prmax / < pxmin / > pxmax: C = 1
-pltmin: cpx     #0
-        bmi     pc_y
-        bne     pc_n
-        cmp     prmin
-        bcc     pc_y
-pc_n:   clc
-        rts
-pc_y:   sec
-        rts
-pgemax: cpx     #0
-        bmi     pc_n
-        bne     pc_y
-        cmp     prmax
-        rts
-pltxmin:cpx     #0
-        bmi     pc_y
-        bne     pc_n
-        cmp     pxmin
-        bcc     pc_y
-        bcs     pc_n
-pgtxmax:cpx     #0
-        bmi     pc_n
-        bne     pc_y
-        cmp     pxmax
-        beq     pc_n
-        rts
-
-; edge e0 - e1 at class A:X (Y = pmode): line (sx0, row(W0)) - (sx1, row(W1))
-pedge:  sty     pmode
-        sta     rc
-        stx     rc+1
-        jsr     prow0
-        lda     rwy
-        sta     pv0
-        lda     rwy+1
-        sta     pv0+1
-        jsr     prow1
-        lda     rwy
-        sta     pv1
-        lda     rwy+1
-        sta     pv1+1
-pline0: bit     pmode           ; pit line outside the visible pit extent: nothing
-        bpl     :+
-        jsr     pcull
-        bcs     pline0_r
-:       lda     e0              ; line() of render.s with focc $10 (floor) / $20 (pit)
+; line (e0.x, pv0) - (e1.x, pv1) through line() of render.s with focc = $10 (floor visibility)
+pline0: lda     e0
         sta     lx0
         lda     e0+1
         sta     lx0+1
@@ -721,16 +513,11 @@ pline0: bit     pmode           ; pit line outside the visible pit extent: nothi
         lda     pv1+1
         sta     ly1+1
         lda     #$10
-        bit     pmode
-        bpl     :+
-        lda     #$20
-:       sta     focc
+        sta     focc
         jmp     line
-pline0_r:
-        rts
 
-; lxsetup for abyss lines: template "lda zly / sec / sbc (ZP0),y / cmp (ZP1),y / nop / bcs" with ZP0 / ZP1 = LO / LEN
-; arrays at column ax, no W4 rows; continues in lxsetup
+; lxsetup for abyss lines: template "lda zly / sec / sbc (ZP0),y / cmp (ZP1),y / nop / bcs" with ZP0 / ZP1 = PFL / PFN at
+; column ax, no W4 rows; continues in lxsetup
 plxset: lda     #<(lx_s-lxv5-2)
         sta     lxv5+1
         ldx     #8
@@ -738,25 +525,7 @@ plxset: lda     #<(lx_s-lxv5-2)
         sta     lxv1,x
         dex
         bpl     :-
-        lda     focc
-        cmp     #$20
-        bcc     :+
         clc
-        lda     #<PLO
-        adc     ax
-        sta     ZP0
-        lda     #>PLO
-        adc     ax+1
-        sta     ZP0+1
-        clc
-        lda     #<PHI
-        adc     ax
-        sta     ZP1
-        lda     #>PHI
-        adc     ax+1
-        sta     ZP1+1
-        jmp     lxset_t
-:       clc
         lda     #<PFL
         adc     ax
         sta     ZP0
@@ -773,21 +542,13 @@ plxset: lda     #<(lx_s-lxv5-2)
         jmp     lxset_t
 PTPL:   .byte   $A5, zly, $38, $F1, ZP0, $D1, ZP1, $EA, $B0
 
-; vis for abyss lines (y-major loop): C = 1 if (ay - LO[ax]) < LEN[ax]
+; vis for abyss lines (y-major loop): C = 1 if (ay - PFL[ax]) < PFN[ax]
 pvis:   ldx     ax
-        lda     focc
-        cmp     #$20
-        bcc     :+
         lda     ay
-        sec
-        sbc     PLO,x
-        cmp     PHI,x
-        jmp     :++
-:       lda     ay
         sec
         sbc     PFL,x
         cmp     PFN,x
-:       bcs     :+
+        bcs     :+
         sec
         rts
 :       clc
@@ -1037,180 +798,3 @@ pends_s:clc
 pends_x:sec
         rts
 
-; spans: rows of the floor line e0 - e1 (class c_bot) at the columns of its x range (ddaY; vertical: both rows)
-pspan:  lda     cbot            ; c_bot rows of the ends (cached for pass 2)
-        sta     rc
-        lda     cbot+1
-        sta     rc+1
-        jsr     prow0
-        lda     rwy
-        sta     pya
-        lda     rwy+1
-        sta     pya+1
-        jsr     prow1
-        lda     rwy
-        sta     pyb
-        lda     rwy+1
-        sta     pyb+1
-        ldx     pen
-        cpx     #MAXPE
-        bcs     :+
-        lda     pya
-        sta     pc0l,x
-        lda     pya+1
-        sta     pc0h,x
-        lda     pyb
-        sta     pc1l,x
-        lda     pyb+1
-        sta     pc1h,x
-:       inc     pen
-        lda     e1              ; e0.x <= e1.x (ends and rows)
-        cmp     e0
-        lda     e1+1
-        sbc     e0+1
-        bvc     :+
-        eor     #$80
-:       bpl     pspan_o
-        ldx     #3
-:       lda     e0,x
-        ldy     e1,x
-        sta     e1,x
-        tya
-        sta     e0,x
-        dex
-        bpl     :-
-        ldx     #1
-:       lda     pya,x
-        ldy     pyb,x
-        sta     pyb,x
-        tya
-        sta     pya,x
-        dex
-        bpl     :-
-pspan_o:
-        lda     e1+1            ; x1 < 0 or x0 >= NC: nothing
-        bmi     pspan_r
-        lda     e0
-        cmp     d_nc
-        lda     e0+1
-        sbc     d_nc+1
-        bvc     :+
-        eor     #$80
-:       bpl     pspan_r
-        lda     e0+1            ; xs = max(x0, 0)
-        bpl     :+
-        lda     #0
-        beq     :++
-:       lda     e0
-:       sta     pxs
-        lda     e1+1            ; xe = min(x1, NC - 1)
-        bne     :+
-        lda     e1
-        cmp     d_nc
-        bcc     :++
-        lda     d_nc+1
-        bne     :++
-:       ldx     d_nc
-        dex
-        txa
-        jmp     :++
-:       lda     e1
-:       sta     pxe
-        lda     e1              ; vertical on the screen: both rows
-        cmp     e0
-        bne     pspan_d
-        lda     e1+1
-        cmp     e0+1
-        bne     pspan_d
-        lda     pya
-        sta     pyy
-        lda     pya+1
-        sta     pyy+1
-        ldx     pxs
-        jsr     pupd
-        lda     pyb
-        sta     pyy
-        lda     pyb+1
-        sta     pyy+1
-        ldx     pxs
-        jmp     pupd
-pspan_r:rts
-pspan_d:sec                     ; n = x1 - x0, d = y1 - y0, t = xs - x0
-        lda     e1
-        sbc     e0
-        sta     ln
-        lda     e1+1
-        sbc     e0+1
-        sta     ln+1
-        sec
-        lda     pyb
-        sbc     pya
-        sta     ldd
-        lda     pyb+1
-        sbc     pya+1
-        sta     ldd+1
-        sec
-        lda     pxs
-        sbc     e0
-        sta     lt
-        lda     #0
-        sbc     e0+1
-        sta     lt+1
-        jsr     dsetup
-        clc
-        lda     pya
-        adc     uq
-        sta     pyy
-        lda     pya+1
-        adc     uq+1
-        sta     pyy+1
-pspan_l:ldx     pxs
-        jsr     pupd
-        lda     pxs
-        cmp     pxe
-        jeq     pspan_e
-        OSTEP   lr, lst, pyy, ldd+1
-        inc     pxs
-        jmp     pspan_l
-pspan_e:rts
-
-; column X: PLO = min(PLO, clamp(pyy, 0, 255)), PHI = max(PHI, clamp(pyy + 1, 0, 255))
-pupd:   lda     pyy+1           ; fast path: 0 <= y < 256
-        bne     pupd_s
-        lda     pyy
-        cmp     PLO,x
-        bcs     :+
-        sta     PLO,x
-:       cmp     #255
-        beq     pupd_hf
-        adc     #1              ; C = 0
-        cmp     PHI,x
-        bcc     :+
-        sta     PHI,x
-:       rts
-pupd_s: lda     pyy+1
-        bmi     pupd_0
-        bne     pupd_f
-        lda     pyy
-        jmp     :+
-pupd_0: lda     #0
-        beq     :+
-pupd_f: lda     #255
-:       cmp     PLO,x
-        bcs     :+
-        sta     PLO,x
-:       lda     pyy+1
-        bmi     pupd_h0
-        bne     pupd_hf
-        lda     pyy
-        cmp     #255
-        beq     pupd_hf
-        adc     #1              ; C = 0
-        jmp     :+
-pupd_h0:lda     #0
-        beq     :+
-pupd_hf:lda     #255
-:       cmp     PHI,x
-        bcc     :+
-        sta     PHI,x
-:       rts

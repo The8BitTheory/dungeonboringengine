@@ -32,9 +32,10 @@ camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASI
   turns with one 60° frame while keys wait, decided by the lib); all faces flat (gratings, windows, arches: no
   perspective inside a face); panels (window, grating) without reveal faces. VICE tour 286 ms per animated key
   (with the position line).
-- Abyss: built (spec "Abyss", `[abyss] depth = 1` in view.toml, lib code in the new file dbew.x at bank 1 $3000; demo.bas
-  ends the BASIC variables at $3000). Views with a visible pit are slow (lib 280 000-380 000 cycles per frame instead of
-  ~120 000; keys at the pit 600-800 ms); hidden pits cost almost nothing.
+- Abyss: simplified look "C" (rim + short strokes at the far corners, `[abyss] stroke = 0.3`; spec "Abyss"), lib code
+  in dbew.x at bank 1 $3800 (demo.bas ends the BASIC variables at $3800). Views at the pit ~210 000-230 000 cycles
+  per frame (normal ~120 000). Open: colours of floor-area cells follow the wall behind (rims and dots near the viewer
+  turn grey); proposal: colour by the floor distance of the row.
 - Open: floor seen through openings gets no dots; gratings still cost ≈ 31 000 cycles per frame (pixel work); the user
   is judging the floor dots and the new turns in play.
 - All numbers and decisions: spec sections "Tile seams", "Floor dots", "Opening frame columns", "Camera 0.45, wall height
