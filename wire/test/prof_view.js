@@ -97,6 +97,7 @@ if (one) { for (const q of one.split('/')) { const [x, y, v, pose] = q.split(','
   }
 }
 cpu.prof = new Float64Array(65536);
+if (args.includes('--incl')) cpu.incl = new Map();          // --incl: inclusive cycles per JSR target
 const fbLen = d.vw * d.vh;
 let total = 0, mx = 0, bad = 0;
 for (const c of cases) {
@@ -159,4 +160,11 @@ if (pcsLab) {
   const i0 = labs.findIndex(([, n]) => n === pcsLab);
   const a0 = labs[i0][0], a1 = labs[i0 + 1] ? labs[i0 + 1][0] : 65536;
   for (let pc = a0; pc < a1; pc++) if (cpu.prof[pc]) console.log(`  $${pc.toString(16)}  ${(cpu.prof[pc] / cases.length).toFixed(0).padStart(7)}`);
+}
+if (cpu.incl) {
+  const byA = new Map(labs.map(([a, n]) => [a, n]));
+  console.log('inclusive (calls per frame, cycles per frame):');
+  for (const [a, [n, c]] of [...cpu.incl.entries()].sort((x, y) => y[1][1] - x[1][1]).slice(0, top)) {
+    console.log(`  ${(byA.get(a) || a.toString(16)).padEnd(14)} ${(n / cases.length).toFixed(1).padStart(7)} ${(c / cases.length).toFixed(0).padStart(9)}`);
+  }
 }

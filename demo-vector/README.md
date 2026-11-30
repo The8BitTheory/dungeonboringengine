@@ -7,7 +7,7 @@ the model `tools/js/core/wire.js` (sim65 parity, see [AGENTS.md](../AGENTS.md)),
 
 | File | Content |
 |---|---|
-| `build.js` | builds `build/demo-vector/vector-demo[-blitz]-NNN.d81` (`--blitz`, `--nosprites`, `--nostyles`, `--nocolor`, `--keys S`); NNN = build index, counter in `.build-index` (not in git), also in the disk name |
+| `build.js` | builds (disk also holds `dbew.x`, since 2026-11-30) `build/demo-vector/vector-demo[-blitz]-NNN.d81` (`--blitz`, `--nosprites`, `--nostyles`, `--nocolor`, `--keys S`); NNN = build index, counter in `.build-index` (not in git), also in the disk name |
 | `demo.bas` | the game program (BASIC 7 + VDC-BASIC v3, calls the lib with `sys 3331,f,x,y`; `@S:` lines only with sprites) |
 | `map.toml` | the map (copy of `demo/demo.toml` with the abyss as walkable floor) |
 | `view.toml` | wireframe view: viewport, depth 4, camera_back 0.45, wall height 1.0, animation, wall styles, grey depth colours, thick edges, floor dots (`[floor]`, 4 dots per cell up to 3 cells ahead), `tile_seams` off |
@@ -32,8 +32,9 @@ camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASI
   turns with one 60° frame while keys wait, decided by the lib); all faces flat (gratings, windows, arches: no
   perspective inside a face); panels (window, grating) without reveal faces. VICE tour 286 ms per animated key
   (with the position line).
-- Abyss: map has the 4 x 2 abyss again (solid); its drawing is designed (preview `wire/proto/abyss.js` accepted: rim,
-  corner verticals only, bottom / far wall where visible, depth = wall height), not built yet.
+- Abyss: built (spec "Abyss", `[abyss] depth = 1` in view.toml, lib code in the new file dbew.x at bank 1 $3000; demo.bas
+  ends the BASIC variables at $3000). Views with a visible pit are slow (lib 280 000-380 000 cycles per frame instead of
+  ~120 000; keys at the pit 600-800 ms); hidden pits cost almost nothing.
 - Open: floor seen through openings gets no dots; gratings still cost ≈ 31 000 cycles per frame (pixel work); the user
   is judging the floor dots and the new turns in play.
 - All numbers and decisions: spec sections "Tile seams", "Floor dots", "Opening frame columns", "Camera 0.45, wall height

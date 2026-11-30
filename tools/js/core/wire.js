@@ -70,9 +70,11 @@ export function parseWire(text) {
     openings: d.styles === undefined ? null : parseOpenings(d.styles),
     color: d.color === undefined ? null : parseColor(d.color),
     floor: d.floor === undefined ? null : parseFloor(d.floor),
+    pit: d.abyss === undefined || d.styles === undefined ? 0 : num(d.abyss, 'depth', 1, 1, 3),   // abyss depth in wall heights (DWG byte 39, 0 = off; needs [styles])
   };
   if (cfg.vw > cfg.stride) throw new WireError(`width ${cfg.vw} bytes > stride ${cfg.stride}`);
   if (cfg.adapt && cfg.steps < 3) throw new WireError(`adapt_sprites = ${cfg.adapt} needs step_steps >= 3`);
+  if (cfg.pit && cfg.nc > 256) throw new WireError('[abyss] needs NC <= 256');
   return cfg;
 }
 
@@ -264,6 +266,7 @@ export function bakeDwg(cfg) {
       }
     }
     const na = amax - amin + 1, nb = bmax - bmin + 1;
+    if (cfg.pit && (amax - amin > 16 || bmax - bmin > 16)) throw new WireError(`[abyss]: pose rectangle ${amax - amin} x ${bmax - bmin} > 16 x 16`);
     const corners = new Uint8Array(na * nb * 4);
     const vz = (a, b) => view(pose, a - 0.5, b - 0.5);
     for (let b = bmin; b <= bmax; b++) {
@@ -360,7 +363,7 @@ export function bakeDwg(cfg) {
     ...le16(oSty), ...le16(hz256 & 0xFFFF),
     ...le16(Math.round(cam.fx * 64)), ...le16(Math.round(cam.fy * cfg.wallHeight / cam.k * 1048576 * cfg.eye)),
     Math.round(cfg.near * 256), cfg.thick ? Math.max(1, Math.min(255, Math.round(cam.k / (cfg.thick * 256)))) : 0, ...le16(oCol),
-    cfg.seams ? 0x20 : 0]);
+    cfg.seams ? 0x20 : 0, cfg.pit]);
   if (sty) c.set(sty, oSty);
   if (col) c.set(col, oCol);
   c.set(yt, oYT);
@@ -466,7 +469,7 @@ export function parseDwg(c) {
   };
   d.yt = c.subarray(u16(16), u16(16) + 512);
   d.hz256 = s16(c[28], c[29]);
-  d.fx64 = u16(30); d.cfloor = s16(c[32], c[33]); d.near256 = c[34]; d.thick = c[35]; d.seams = c[38];
+  d.fx64 = u16(30); d.cfloor = s16(c[32], c[33]); d.near256 = c[34]; d.thick = c[35]; d.seams = c[38]; d.pit = c[39];
   d.styles = null;
   if (u16(26)) {
     const o = u16(26), n = c[o];
@@ -605,6 +608,7 @@ export function render(d, tile, pos, scene = null) {
   edges(d, wbuf, idb, bm, st);
   if (L) edges(d, L.w2, L.id2, bm, st, L);
   if (p.floor) floorDots(d, p, tile, pos, wbuf, idb, bm, st);
+  if (d.pit && d.styles) pits(d, p, tile, pos, wbuf, idb, bm, st);
   const spr = scene ? sprites(d, p, pos, scene) : [];
   const marks = d.color && spr.length ? new Uint8Array(vw * d.color.ah).fill(255) : null;   // W5: sprite cells
   if (!spr.length) {
@@ -648,6 +652,105 @@ function floorDots(d, p, tile, pos, wbuf, idb, bm, st) {
         else bm[sy * d.vw + (sx >> 2)] |= 0xC0 >> (2 * (sx & 3));
         st.pix++;
       }
+    }
+  }
+}
+
+/**
+ * Abyss (spec "Abyss", 2026-11-30): pit = cell of the pose rectangle inside the map without walls and floor style 0
+ * (cells outside the rectangle count as no pit and no walls), depth D = DWG byte 39
+ * wall heights (class cpit = cbot + D (cbot - ctop)). Edge ends of a cell side as for faces: corners of the pose, or the
+ * near table entry when one corner is behind the near plane (none: the side is skipped).
+ * - Hidden pit cells (all corners in front of the near plane, every column of their x range in the viewport covered by a
+ *   surface nearer than the nearest corner) draw nothing and add no span; corners behind a nearer surface at their
+ *   column are skipped.
+ * - Spans: per column x the rows lo[x] ... hi[x] covered by the floor quads of the visible pit cells: every
+ *   boundary side (towards a non-pit cell) of a pit cell contributes ddaY at the columns of its x range (both end rows
+ *   if the side is vertical on the screen).
+ * - Floor visibility fv(x, y): not (idb[x] <> 0 and YB[wbuf[x] >> 7] >= y) (as the floor dots); pit visibility pv(x, y):
+ *   lo[x] <= y <= hi[x] and fv(x, y).
+ * - Lines (line(), in this order per pit cell, cells row by row, sides near, far, left, right; then the corners): a side
+ *   towards a non-pit cell draws the rim (class cbot, fv; not if the neighbour, a cell of the rectangle inside the map, has
+ *   walls: its bottom edge is there) and
+ *   the bottom (class cpit, pv); a corner of the pose lattice where the pit boundary turns (both a vertical and a
+ *   horizontal boundary edge meet) draws a vertical line from cbot to cpit (pv), W = 0 corners skipped.
+ */
+function pits(d, p, tile, pos, wbuf, idb, bm, st) {
+  const S = d.styles, nc = d.nc;
+  const cpit = S.cbot + d.pit * (S.cbot - S.ctop);
+  const v = pos.v, fx = DX[v], fy = DY[v], rx = DX[(v + 1) & 3], ry = DY[(v + 1) & 3];
+  const inRect = (i, j) => i >= p.amin && i < p.amax && j >= p.bmin && j < p.bmax;
+  const cellT = (i, j) => {                           // tile of a cell of the pose rectangle inside the map, else null
+    const x = pos.x + i * rx + j * fx, y = pos.y + i * ry + j * fy;
+    return inRect(i, j) && tile.inside(x, y) ? tile(x, y) : null;
+  };
+  const walled = (t) => !!(t && (t.walls[0] | t.walls[1] | t.walls[2] | t.walls[3]));
+  const pitV = (i, j) => { const t = cellT(i, j); return !!t && !t.floor && !walled(t); };
+  const ends = (i, j, side) => {
+    const [[a0, b0], [a1, b1]] = faceCorners(i, j, side);
+    let e0 = p.corner(a0, b0), e1 = p.corner(a1, b1);
+    if (e0[1] === 0 && e1[1] === 0) return null;
+    if (e0[1] === 0 || e1[1] === 0) {
+      const n = p.near.find((q) => q.i === i && q.j === j && q.side === side);
+      if (!n) return null;
+      e0 = n.e0; e1 = n.e1;
+    }
+    return [e0, e1];
+  };
+  const lo = new Int16Array(nc).fill(32767), hi = new Int16Array(nc).fill(-32768);
+  // hidden pit cell: all four corners in front of the near plane and every column of their x range (clipped to the
+  // viewport; empty: hidden) has a surface nearer than the nearest corner (idb[x] <> 0 and wbuf[x] > max W)
+  const hidden = (i, j) => {
+    const c = [p.corner(i, j), p.corner(i + 1, j), p.corner(i, j + 1), p.corner(i + 1, j + 1)];
+    if (c.some((q) => !q[1])) return false;
+    const x0 = Math.max(Math.min(...c.map((q) => q[0])), 0), x1 = Math.min(Math.max(...c.map((q) => q[0])), nc - 1);
+    const wmax = Math.max(...c.map((q) => q[1]));
+    for (let x = x0; x <= x1; x++) if (!(idb[x] && wbuf[x] > wmax)) return false;
+    return true;
+  };
+  const cells = [];
+  for (let j = p.bmin; j < p.bmax; j++) for (let i = p.amin; i < p.amax; i++) if (pitV(i, j) && !hidden(i, j)) cells.push([i, j]);
+  if (!cells.length) return;
+  for (const [i, j] of cells) {
+    for (let side = 0; side < 4; side++) {
+      if (pitV(i + NBI[side], j + NBJ[side])) continue;   // boundary sides only (the extremes of a column lie there)
+      const E = ends(i, j, side);
+      if (!E) continue;
+      const [e0, e1] = E[0][0] <= E[1][0] ? E : [E[1], E[0]];
+      const ya = rowOf(d, e0[1], S.cbot), yb = rowOf(d, e1[1], S.cbot);
+      for (let x = Math.max(e0[0], 0); x <= Math.min(e1[0], nc - 1); x++) {
+        const y = ddaY(e0[0], ya, e1[0], yb, x);
+        if (y < lo[x]) lo[x] = y;
+        if (y > hi[x]) hi[x] = y;
+        if (e0[0] === e1[0]) { if (yb < lo[x]) lo[x] = yb; if (yb > hi[x]) hi[x] = yb; }
+      }
+    }
+  }
+  const fv = (x, y) => !(idb[x] && d.yb[wbuf[x] >> 7] >= y);
+  const pv = (x, y) => y >= lo[x] && y <= hi[x] && fv(x, y);
+  const plot = d.mode === MODE_HIRES
+    ? (x, y) => { bm[y * d.vw + (x >> 3)] |= 0x80 >> (x & 7); st.pix++; }
+    : (x, y) => { bm[y * d.vw + (x >> 2)] |= 0xC0 >> (2 * (x & 3)); st.pix++; };
+  for (const [i, j] of cells) {
+    for (let side = 0; side < 4; side++) {
+      if (pitV(i + NBI[side], j + NBJ[side])) continue;
+      const E = ends(i, j, side);
+      if (!E) continue;
+      const [e0, e1] = E;
+      if (!walled(cellT(i + NBI[side], j + NBJ[side]))) {
+        line(d, e0[0], rowOf(d, e0[1], S.cbot), e1[0], rowOf(d, e1[1], S.cbot), fv, plot);
+      }
+      line(d, e0[0], rowOf(d, e0[1], cpit), e1[0], rowOf(d, e1[1], cpit), pv, plot);
+    }
+  }
+  for (let b = p.bmin; b <= p.bmax; b++) {
+    for (let a = p.amin; a <= p.amax; a++) {
+      const p00 = pitV(a - 1, b - 1), p10 = pitV(a, b - 1), p01 = pitV(a - 1, b), p11 = pitV(a, b);
+      if (!((p00 !== p10 || p01 !== p11) && (p00 !== p01 || p10 !== p11))) continue;
+      const e = p.corner(a, b);
+      if (!e[1]) continue;
+      if (e[0] >= 0 && e[0] < nc && idb[e[0]] && wbuf[e[0]] > e[1]) continue;   // behind a nearer surface
+      line(d, e[0], rowOf(d, e[1], S.cbot), e[0], rowOf(d, e[1], cpit), pv, plot);
     }
   }
 }

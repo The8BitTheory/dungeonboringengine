@@ -23,6 +23,7 @@ LIBMODE  = 1
 .endif
 E_MODE   = 7            ; GEOMSET: DWG mode does not match the lib build
 E_NOLDR  = 8            ; set-up function (INIT, MAPINIT, SPRITESET, GEOMSET) without the loader dbew.ini at LDR
+E_NOX    = 9            ; INIT: dbew.x (XTRA, bank 1 $3000) missing or of another build
 LDR      = $8000        ; set-up loader dbew.ini (bank 1, frame buffer area; spec "Set-up loader"): header, table, code
 .if LIBMODE
 MAXNC    = 320          ; double: NC = width_px / 2 <= 320
@@ -55,12 +56,14 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
 .define XFERXSEG "LIBCODE"
 .define LOWSEG "WLOW"            ; sim65: $1300 (wire/test/sim/wsim.cfg)
 .define LDRSEG "WLDR"            ; sim65: $8000 (wsim.cfg)
+.define XTRASEG "WXTRA"         ; sim65: $3000 (wsim.cfg)
 .else
 .define LIBSEG "CODE"
 .define XFERSEG "XFER"
 .define XFERXSEG "XFERX"
 .define LOWSEG "LOW"            ; bank 0 $1300-$1BFF (dbew.lo, loaded next to the stub): common RAM during every lib call
 .define LDRSEG "LDR"            ; bank 1 $8000-$9F3F (dbew.ini): set-up code, only until the first VIEW clears the area
+.define XTRASEG "XTRA"          ; bank 1 $3000-$3FFF (dbew.x): resident code (abyss), below the BASIC variable end
 .endif
 
 .ifndef SIM
@@ -71,6 +74,8 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
         .word   LOW_BASE
         .segment "LDRHDR"
         .word   LDR
+        .segment "XTRAHDR"
+        .word   $3000
 .endif
 LOW_BASE = $1300
 LOW_SIZE = $0900
@@ -87,6 +92,9 @@ low_start:
 ; clears $8000-$9F3F, after that the set-up functions return E_NOLDR until the file is loaded again (spec "Set-up loader").
 ; Header: "DBW", version, code_end of the resident lib (= entry+3 ... entry+8: ldrcall compares the 6 bytes), then the
 ; function table indexed by 2 F (addresses - 1).
+        .segment XTRASEG
+xtra_sig:.byte  "DBW", WBW_VERSION    ; dbew.x: same 6 bytes as entry+3 (INIT compares them)
+        .word   code_end
         .segment LDRSEG
 ldr_hdr:.byte   "DBW", WBW_VERSION
         .word   code_end
@@ -186,7 +194,13 @@ range:  lda     #E_RANGE
 ; ---------------------------------------------------------------- 0 INIT (loader)
         .segment LDRSEG
         .assert <bss_start = 0, error, "WBSS must start on a page"
-f_init: lda     #>bss_start     ; clear the WBSS pages (bss_start ... end of the page of bss_end - 1)
+f_init: ldy     #5              ; dbew.x loaded (signature = build of this lib)?
+:       lda     xtra_sig,y
+        cmp     entry+3,y
+        bne     @nox
+        dey
+        bpl     :-
+        lda     #>bss_start     ; clear the WBSS pages (bss_start ... end of the page of bss_end - 1)
         sta     ZP0+1
         lda     #0
         sta     ZP0
@@ -216,6 +230,8 @@ f_init: lda     #>bss_start     ; clear the WBSS pages (bss_start ... end of the
         ldx     #WBW_VERSION
         ldy     #0
         rts
+@nox:   lda     #E_NOX
+        jmp     ret0
 e_format: lda   #E_FORMAT       ; (set-up functions only: MAPINIT, GEOMSET, SPRITESET)
         jmp     ret0
 e_mode: lda     #E_MODE

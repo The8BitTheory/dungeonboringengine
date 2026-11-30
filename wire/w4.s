@@ -779,7 +779,12 @@ lx_w4n: jmp     lx_s
 
         .segment LOWSEG         ; bank 0 $1300-$1BFF (dbew.lo; code space)
 ; vis2: column ax is a clip column and the face (focc, fid, lac) is visible in layer 2 there -> C = 1, X = column
-vis2:   lda     w4f
+vis2:   lda     focc            ; abyss lines (pit.s): no W4 rows
+        and     #$30
+        beq     :+
+        clc
+        rts
+:       lda     w4f
         beq     vis2_n
         lda     ax+1
         bne     vis2_n

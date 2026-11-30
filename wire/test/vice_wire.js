@@ -65,6 +65,7 @@ function build() {
     run('ld65', ['-C', join(ROOT, 'wire', 'wlib.cfg'), '-m', join(b, `wlib${sfx}-xc.map`), '-Ln', join(b, `wlib${sfx}-xc.lbl`), '-o', join(b, `dbew${sfx}-xc.lib`), join(b, `wlib${sfx}-xc.o`)]);
     renameSync(join(b, `dbew${sfx}-xc.lib.lo`), join(b, `dbew${sfx}-xc.lo`));
     renameSync(join(b, `dbew${sfx}-xc.lib.ini`), join(b, `dbew${sfx}-xc.ini`));
+    renameSync(join(b, `dbew${sfx}-xc.lib.x`), join(b, `dbew${sfx}-xc.x`));
   }
   run('ca65', ['-t', 'none', '-o', join(b, 'zt.o'), join(HERE, 'zt.s')]);
   run('ld65', ['-C', join(HERE, 'zt.cfg'), '-o', join(b, 'zt.bin'), join(b, 'zt.o')]);
@@ -249,8 +250,8 @@ function plan(variant) {
 function basic(pl, z64k, wvRender) {
   const L = [];
   const add = (s) => L.push(s);
-  add('1 poke 57,0:poke 58,64:clr:trap 9000');
-  add(`10 bank 0:poke 3148,96:poke 3149,96:poke 3150,96:bload"${STUB}",b0,u8:bload"zt",b0,u8:bload"dbew.lo",b0,u8:bload"dbew.lib",b1,u8:bload"dbew.ini",b1,u8`);
+  add('1 poke 57,0:poke 58,48:clr:trap 9000');                 // dbew.x at bank 1 $3000
+  add(`10 bank 0:poke 3148,96:poke 3149,96:poke 3150,96:bload"${STUB}",b0,u8:bload"zt",b0,u8:bload"dbew.lo",b0,u8:bload"dbew.lib",b1,u8:bload"dbew.ini",b1,u8:bload"dbew.x",b1,u8`);
   add('12 bload"dmp",b1,u8:bload"dwg",b1,u8:if ds<>0 then r=60:goto 8995');
   add('20 sys 3328:rreg a,x,y:if a<>0 or x<>1 then r=10:goto 8995');
   add('30 bank 15:poke 54784,25:poke 54785,(peek(54785) and 15) or 128');
@@ -302,7 +303,7 @@ function makeDisk(pl, variant, d64, xc, lbl) {
   const dir = join(OUT, variant);
   mkdirSync(dir, { recursive: true });
   const files = [[STUB, join(ROOT, 'build', STUB)], ['zt', join(b, 'zt.bin')], ['dbew.lib', join(b, `${libStem(pl, xc)}.lib`)], ['dbew.lo', join(b, `${libStem(pl, xc)}.lo`)],
-    ['dbew.ini', join(b, `${libStem(pl, xc)}.ini`)]];
+    ['dbew.ini', join(b, `${libStem(pl, xc)}.ini`)], ['dbew.x', join(b, `${libStem(pl, xc)}.x`)]];
   writeFileSync(join(dir, 'dmp'), pl.dmp);
   writeFileSync(join(dir, 'dwg'), pl.dwg.bytes);
   files.push(['dmp', join(dir, 'dmp')], ['dwg', join(dir, 'dwg')]);

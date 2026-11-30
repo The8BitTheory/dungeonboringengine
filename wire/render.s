@@ -192,6 +192,7 @@ rfb_r:  jsr     rclear
         jsr     redges
         jsr     redges2         ; W4: edge pass of layer 2 (clip columns)
         jsr     rfloor          ; floor dots (pose floor block)
+        jsr     rpits           ; abyss (pit.s)
         jsr     rspr            ; W3: sprite list (objects, items)
         jsr     rcol0           ; W5: colour of the cell columns, mark ranges
         jsr     rdraw
@@ -677,11 +678,9 @@ rmk1 = *
 rmk2 = *
         cmp     #$84
         beq     rfaces_cf
-        bit     flrow           ; floor dots: row j <= depth -> floor cell?
-        bpl     rfaces_next
-        jmp     rflrec
+        jmp     rpitc           ; abyss cell? then floor dots (pit.s)
 rfaces_cf:
-        jsr     cellfaces
+        jsr     rpwall          ; abyss: cell with walls, then cellfaces (pit.s)
 rfaces_next:
         clc
         lda     celld+1
@@ -3061,7 +3060,11 @@ lxtpl:  .byte   $A5, zlac1, $D1, ZP0, $A5, zlac2, $F1, ZP1, $90  ; lda zlac1 / c
 
 ; x-major loop setup: pointers at column ax (Y = 0), pixel column, patched constants, zero page state
 lxsetup:
-        lda     #<(lx_s-lxv5-2) ; W4: invisible pixels of a frame with clip columns go to lx_w4
+        lda     focc            ; abyss lines (focc $10 floor / $20 pit): own template (pit.s)
+        and     #$30
+        beq     :+
+        jmp     plxset
+:       lda     #<(lx_s-lxv5-2) ; W4: invisible pixels of a frame with clip columns go to lx_w4
         ldx     w4f
         beq     :+
         lda     #<(lx_t4-lxv5-2)
@@ -3102,7 +3105,8 @@ lxsetup:
         lda     #>wh
         adc     ax+1
         sta     ZP1+1
-:       jsr     pxcol
+:
+lxset_t:jsr     pxcol           ; (pit.s plxset continues here)
         lda     d_vh
         sta     lxvh+1
         lda     fdw
@@ -3547,6 +3551,10 @@ lrstep_c:
 ; visibility of column ax (0 ... NC - 1): occluding face idb[x] = fid; otherwise w (lac) >= wbuf[x]. C = 1 visible
 vis:    lda     focc
         beq     vis_w
+        and     #$30            ; abyss lines (pit.s)
+        beq     :+
+        jmp     pvis
+:       lda     focc
         clc
         lda     #<idb
         adc     ax
@@ -4873,6 +4881,7 @@ ftmp:   .res    1
 
 ; rpose (zrec = pose block, ph copied): floor block, row limit; cell masks cleared
 rflinit:
+        jsr     rpinit          ; abyss (pit.s)
         lda     #0
         sta     fjlim
         ldx     #MAXFJ-1
@@ -5510,3 +5519,5 @@ fmulu:  stx     fsx
         sta     fr+1
         ldx     fsx
         rts
+
+        .include "pit.s"

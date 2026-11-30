@@ -1793,3 +1793,39 @@ Tests: sim65 full set all ok; vice_wire full all equal; vice_demo demo-vector 72
 position line included); Z64K 2,13 S and 3,13 S without the line. Disk `build/demo-vector/vector-demo-blitz-007.d81`.
 Test tools: prof_view `--case a/b/...` (frame sequences), `--diff`, `--cases`, `--labels`, `--wbuf` (depth buffer, W4
 arrays and sprite count lib vs model); prof6502 inclusive cycles per JSR target (`cpu.incl`).
+
+## Abyss (2026-11-30, on top of 7078091)
+
+User decision (preview `wire/proto/abyss.js` accepted): pits drawn with the rim at floor level, the bottom edges at the
+pit depth and vertical lines only at the corners where the pit boundary turns (no seams), all only where visible
+through the pit opening; depth = room height (1 wall height). From 12,8 E the bottom is not visible (the sight line
+over the near rim at Z 1.95 reaches the bottom 1.5 below the eye at Z 5.85, the far rim is at 5.95 and beyond the view
+depth); a pit bottom of length L is visible only when its near rim is nearer than L / 2.
+
+- `[abyss] depth = D` (1 ... 3 wall heights; needs `[styles]`, NC <= 256, pose rectangle <= 16 x 16) -> DWG byte 39.
+- Model (normative, `pits()` in wire.js, after the floor dots, before patterns / sprites): pit = cell of the pose
+  rectangle inside the map without walls and floor style 0; cells outside the rectangle are no pit and have no walls.
+  Hidden pit cells (all corners in front of the near plane, every column of their x range has a surface nearer than the
+  nearest corner) draw nothing. Spans per column from the boundary sides of the visible pit cells (ddaY of the floor
+  line, class c_bot). Visibility: floor fv = not (idb and YB[class] >= y) (as the floor dots), pit pv = span and fv.
+  Per visible pit cell and boundary side: rim (c_bot, fv; not if the neighbour has walls) and bottom (cpit = c_bot +
+  D (c_bot - c_top), pv); corners where the boundary turns: vertical line c_bot ... cpit (pv), skipped behind a nearer
+  surface. Edge ends as for faces (corner table or near table).
+- Lib (`wire/pit.s`, new resident file `dbew.x` at bank 1 $3000-$3FFF, taken from the BASIC variables: programs set
+  the variable end to $3000 with `poke 58,48`; INIT returns E_NOX = 9 if dbew.x is missing or of another build):
+  rfaces marks pit / wall cells per row (rpitc, rpwall), rpinit per pose; rpits: visible mask (phid), spans (pspan,
+  OSTEP), per-column arrays (PFL / PFN floor, PLO / PHI pit as LO / LEN; PHI and PFN in the sprite list area $F900-$FAFF,
+  which rspr fills afterwards), lines through the lib's `line` with two new visibility modes (focc $10 floor / $20
+  pit: x-major template "lda zly / sec / sbc (ZP0),y / cmp (ZP1),y / bcs", y-major `pvis`; vis2 off), culling of pit
+  lines outside the visible pit extent and clipping of the corner lines to it, c_bot rows of pass 1 cached for pass 2.
+  Sizes: XTRA $F62 of $1000, CODE +6, LOW +19.
+- Fixed on the way: `hires-styled-floor` (views.js) inherits `[abyss]` from demo-vector/view.toml, so the hires mode with
+  NC = 256 is covered (line limit 256 = byte 0 was a bug in an intermediate version).
+- Tests: sim65 full set all ok, `--full --no-cycles` vector-styled-col-spr 3528/3528 and hires-styled-floor-spr
+  5040/5040; vice_wire full all equal; vice_demo demo-vector 72/72 equal.
+- Measurements (lib cycles per render, JS profiler; demo map): views with a visible pit 13,8 E 381 590 (rpits 265 000),
+  12,8 E 326 081 (213 000), 11,8 E 284 845 (153 000); hidden pits cost almost nothing (early exit). Optimisation
+  steps (13,8 E): first version 588 926 -> boundary-only spans 446 618 -> extent culling 436 531 -> hidden cells,
+  corner table rows 441 554 (tour faster) -> fast line modes 414 924 -> row cache, line culling, corner clipping
+  381 590. Rejected: a constant-cost span DDA (Q, R by division) was slower (shallow edges need at most one OSTEP step).
+  vice_demo demo-vector mean **361 ms** per animated key (before the abyss 286; keys at the pit 600-800 ms).

@@ -8,7 +8,7 @@
 //   --blitz     Blitz! compilation (improved runtime, --fastmath auto; disk dbew-demo-blitz.d81)
 //   --keys S    key hook build for tests: demo.bas takes the keys from S (W S A D Q E T, no X) instead of GETKEY and ends
 //               with the debug cartridge ($D7FF = 0) when they are used up (disk dbew-demo-keys.d81)
-// Files: boot (VDC-BASIC v3 boot loader with RUN"DEMO"), vdcbasic3, dbe0.2.stub, dbew.lib, dbew.lo, dbew.ini (set-up loader), demo (demo.bas
+// Files: boot (VDC-BASIC v3 boot loader with RUN"DEMO"), vdcbasic3, dbe0.2.stub, dbew.lib, dbew.lo, dbew.ini (set-up loader), dbew.x (bank 1 $3000), demo (demo.bas
 // tokenized from $4001), demo.dmp ($4000), wire.dwg ($6000).
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -77,7 +77,7 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
   if (existsSync(disk)) rmSync(disk);
   sh('c1541', ['-format', 'dbew demo,01', 'd81', disk, '-write', boot, 'boot', '-write', join(VDC, 'vdcbasic3.bin'), 'vdcbasic3',
     '-write', join(ROOT, 'build', `dbe${VERSION}.stub`), `dbe${VERSION}.stub`,
-    '-write', join(LIBDIR, 'dbew.lib'), 'dbew.lib', '-write', join(LIBDIR, 'dbew.lo'), 'dbew.lo', '-write', join(LIBDIR, 'dbew.ini'), 'dbew.ini', '-write', prog, 'demo',
+    '-write', join(LIBDIR, 'dbew.lib'), 'dbew.lib', '-write', join(LIBDIR, 'dbew.lo'), 'dbew.lo', '-write', join(LIBDIR, 'dbew.ini'), 'dbew.ini', '-write', join(LIBDIR, 'dbew.x'), 'dbew.x', '-write', prog, 'demo',
     ...Object.entries(files).flatMap(([n, p]) => ['-write', p, n])]);
   return { disk, files, cfg, dwg, map: m, sw, sprites };
 }
