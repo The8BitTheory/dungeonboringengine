@@ -96,7 +96,7 @@ rc0_r:  rts
 
 ; ---------------------------------------------------------------- W5 floor marks (spec "Floor colours"; model floorMark)
         .segment XFERXSEG
-fmk:    .res    MAXAH           ; per cell row: ramp index + 1 of the floor W at the bottom row of the cell (0: none)
+fmk:    .res    MAXAH           ; per cell row: ramp index + 1 of the floor W at the top row of the cell (0: none)
 pmc:    .res    1
 pmv:    .res    1
 
@@ -178,19 +178,14 @@ xext:   lda     b_bf
 
         .segment LDRSEG
 ; GEOMSET (ZP0 = DWG): fmk[r] = chi[W >> 8] + 1, W = ((y << 8) - hz256) * 4096 / c_floor (floor division, <= 65535),
-; y = min(8 r + 7, VH - 1); 0 if (y << 8) <= hz256 (row above the horizon)
+; y = 8 r (top row of the cell); 0 if (y << 8) <= hz256 (row at or above the horizon)
 clfmk:  ldx     #0
 clf_l:  stx     cx0
         txa
         asl
         asl
         asl
-        ora     #7
-        cmp     d_vh
-        bcc     :+
-        lda     d_vh
-        sbc     #1              ; (C = 1)
-:       sta     cc              ; y
+        sta     cc              ; y
         ldy     #28             ; num = y * 256 - hz256
         sec
         lda     #0

@@ -1833,7 +1833,8 @@ the bottom 1.5 below the eye at Z 5.85, the far rim is at 5.95, beyond the view 
 User report: the left and the right rim of the abyss had different colours (the W5 colour of a cell column follows the
 nearest surface of the column, i.e. the wall behind the floor). Rule (model `floorMark` / `colorize`, lib color.s): a
 floor pixel (floor dot, abyss rim or stroke) marks its attribute cell with min(mark, fmk[r]), fmk[r] = ramp index of the
-floor W at the bottom row y = min(8 r + 7, VH - 1) of the cell row, W = ((y << 8) - hz256) * 4096 / c_floor (floor
+floor W at the top row y = 8 r of the cell row (first version: the bottom row; user report at 8,12 E: the far
+wall's bottom line changed colour where floor dots shared its cells, the nearest floor point is lighter than the wall), W = ((y << 8) - hz256) * 4096 / c_floor (floor
 division, <= 65535; none above the horizon). Sprites then overwrite the marks of the cells they write (painter order,
 the last wins; the model used min before, equivalent for sprites alone). Colour = ramp[min(base, mark)] as before.
 
@@ -1844,4 +1845,5 @@ the last wins; the model used min before, equivalent for sprites alone). Colour 
 - Tests: sim65 full set all ok, `--full --no-cycles` vector-styled-col-spr / hires-styled-floor-spr all ok; vice_wire
   all equal; vice_demo demo-vector and demo/wire 72/72 equal; Z64K 10,12 E, 13,8 E.
 - Measurements: vice_demo demo-vector mean **340 ms** per animated key (331 before; floor dots and abyss lines mark
-  their cells), demo/wire 259 ms unchanged. Disk build 012.
+  their cells), demo/wire 259 ms unchanged. Disk build 012; top-row variant 339 ms, Z64K 8,12 E with a uniform
+  wall bottom line, build 013.

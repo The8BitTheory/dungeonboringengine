@@ -497,12 +497,13 @@ export function parseDwg(c) {
     const o = u16(36), n = c[o];
     d.color = { n, l2: c[o + 1] === 0xFF ? null : c[o + 1] === 0xFE ? 'depth' : c[o + 1], aoff: u16(o + 2), ah: c[o + 4], thr: [...c.subarray(o + 5, o + 4 + n)],
       ramp: [...c.subarray(o + 12, o + 12 + n)], work: o + CTAB };
-    // floor marks per attribute row: ramp index of the floor W at the bottom row of the cell (W = ((y << 8) - hz256)
-    // * 4096 / c_floor, floor division, <= 65535); 255 = row above the horizon
+    // floor marks per attribute row: ramp index of the floor W at the top row y = 8 r of the cell (its farthest floor point:
+    // never nearer than a wall whose bottom edge lies in the cell; W = ((y << 8) - hz256) * 4096 / c_floor, floor division,
+    // <= 65535); 255 = row at or above the horizon
     const hz = s16(c[28], c[29]), cf = s16(c[32], c[33]);
     d.color.fmk = [];
     for (let r = 0; r < d.color.ah; r++) {
-      const y = Math.min(8 * r + 7, d.vh - 1), num = y * 256 - hz;
+      const y = 8 * r, num = y * 256 - hz;
       d.color.fmk.push(num <= 0 || cf <= 0 ? 255 : colorIndex(d.color, Math.min(65535, Math.floor((num * 4096) / cf))));
     }
   }
@@ -669,7 +670,7 @@ function floorDots(d, p, tile, pos, wbuf, idb, bm, st, marks = null) {
 
 /**
  * W5 floor mark (spec "Floor colours"): a floor pixel (x, y) (floor dot, abyss rim or stroke) marks its attribute cell
- * with the ramp index of the floor distance of the cell row (d.color.fmk[r], from the bottom row of the cell; 255: none,
+ * with the ramp index of the floor distance of the cell row (d.color.fmk[r], from the top row of the cell; 255: none,
  * row above the horizon): marks[k] = min(marks[k], fmk[r]).
  */
 function floorMark(d, marks, x, y) {
