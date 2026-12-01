@@ -301,7 +301,7 @@ ZP0 / ZP1 are used, which need no saving by the stub; all code and data touched 
 
 - `vice_demo.js` compares VRAM `$0000-$8FFF` (both bitmaps and both attribute areas) with the model at every prompt
   and models the automap popup with `amapDraw` / `amapMark` [F lines 29, 44, 192-198, 345]. Rows 166-199 are skipped.
-- **T-major-1: no sim65 test of AMDRAW.** The SIM build replaces `amcall` by `E_NOAM` and leaves amap.s out
+- **T-major-1 (done 2026-12-01: `wire/test/sim_amap.js`, 189 scenes, all equal; W1 spec automap section): no sim65 test of AMDRAW.** The SIM build replaces `amcall` by `E_NOAM` and leaves amap.s out
   (wlib.s:160-163, 646-648) [F]. Never executed in any test: mode 0, an own glyph table, P1 = `$FFFF`, W = 40 / H = 25,
   windows beyond all four map edges at once, maps 255 wide, marker bit 7, the error returns 5, 6 and 10 [F: the tour
   uses 18 x 18, mode 1, built-in table only]. Fix: include amap.s in the sim build with the VDC data port mocked as the
