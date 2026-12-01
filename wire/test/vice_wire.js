@@ -250,7 +250,7 @@ function plan(variant) {
 function basic(pl, z64k, wvRender) {
   const L = [];
   const add = (s) => L.push(s);
-  add('1 poke 57,0:poke 58,44:clr:trap 9000');                 // dbew.x at bank 1 $2C00
+  add('1 poke 57,0:poke 58,32:clr:trap 9000');                 // dbew.x at bank 1 $2000
   add(`10 bank 0:poke 3148,96:poke 3149,96:poke 3150,96:bload"${STUB}",b0,u8:bload"zt",b0,u8:bload"dbew.lo",b0,u8:bload"dbew.lib",b1,u8:bload"dbew.ini",b1,u8:bload"dbew.x",b1,u8`);
   add('12 bload"dmp",b1,u8:bload"dwg",b1,u8:if ds<>0 then r=60:goto 8995');
   add('20 sys 3328:rreg a,x,y:if a<>0 or x<>1 then r=10:goto 8995');

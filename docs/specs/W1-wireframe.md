@@ -174,7 +174,7 @@ branch. `GEOMSET` rejects a DWG of the other mode with A = 7 (`E_MODE`).
 | `dbe0.2.stub` (DBE) | 0 `$0D00-$0DDC` | CODE | 221 | stub, calls the lib in bank 1 |
 | `dbe0.2.keys` (DBE, optional) | 0 `$0F90-$0FF5` | CODE | 102 | keyboard helper, section "RUN/STOP ignored, RUN/STOP types ESC" |
 | `dbew.lo` | 0 `$1300-$1BB0` | LOW | 2 225 | version byte, build id, render inner loops; common RAM, runs with I/O on or off |
-| `dbew.x` | 1 `$2C00-$3E57` | XTRA | 4 696 | resident code: abyss, ladders, shades, SETCELL / SETITEM; INIT checks its signature |
+| `dbew.x` | 1 `$2000-$3257` | XTRA | 4 696 | resident code: abyss, ladders, shades, SETCELL / SETITEM; INIT checks its signature |
 | `dbew.am` (optional) | 1 `$5800-$5C46` | AMAP | 1 095 | automap module, section "Automap module dbew.am" |
 | `dbew.ini` | 1 `$8000-$8799` | LDR | 1 946 | set-up loader (INIT, MAPINIT, GEOMSET, SCREENSET, SPRITESET); lies in the frame buffer until the first `VIEW` clears it |
 | `dbew.lib` | 1 `$9F40-$DFC0` | XFERX, XFER, CODE | 4 256 + 783 + 11 201 (+ fill) | main code, load address `$9F40` |
@@ -184,8 +184,9 @@ branch. `GEOMSET` rejects a DWG of the other mode with A = 7 (`E_MODE`).
 `bload"dbew.lib",b1` · `bload"dbew.ini",b1` · `bload"dbew.x",b1` · `bload"dbew.am",b1` · `bload"dbe0.2.keys",b0` ·
 `sys 3984,3` (keyboard helper) · `sys 3328` (INIT), then `bload` of the DMP, DWG and sprite set and the set-up calls
 (MAPINIT, GEOMSET, SCREENSET, SPRITESET) before the first `VIEW`. The hires build uses the `dbew-h.*` files. The BASIC
-variables end at `$2C00` (`poke 57,0:poke 58,44`), so `dbew.x` lies above them (the limit was `$4000` before
-2026-11-30, `$3800` before the ladders). Zero page as DBE (`$FA–$FD`; `$63–$72` only in `VIEW` and `GEOMSET`, saved by
+variables end at `$2000` (`poke 57,0:poke 58,32`, since 2026-12-01 / build 026; `$2C00` before, `$4000` before
+2026-11-30, `$3800` before the ladders), so `dbew.x` lies above them, at the lowest address the lib sees beside its 8 KB of
+common RAM. Zero page as DBE (`$FA–$FD`; `$63–$72` only in `VIEW` and `GEOMSET`, saved by
 the stub).
 
 **Frame buffer and W4 buffers** (bank 1 `$8000–$9F3F`): VW · VH ≤ **8 000** (= 160 × 200 logical double; 12 288 until
@@ -241,8 +242,8 @@ lib call**; rows marked "lib-visible" lie there, BASIC text and VDC-BASIC above 
 
 | Range | Owner / content | Used | Free |
 |---|---|---|---|
-| `$0400–$2BFF` | BASIC variables, arrays, strings (`poke 58,44`); not visible to the lib below `$2000` | about 1 200 | about 9 000 |
-| `$2C00–$3FFF` | `dbew.x` (XTRA, `$2C00–$3E57`) | 4 696 | 424 |
+| `$0400–$1FFF` | BASIC variables, arrays, strings (`poke 58,32`); not visible to the lib | about 3 030 (measured 2026-12-01: variables + arrays 1 259, string peak 1 767) | about 4 100 |
+| `$2000–$3FFF` | `dbew.x` (XTRA, `$2000–$3257`) | 4 696 | 3 496 |
 | `$4000–$47FF` | DMP `demo.dmp` (`$4000–$4313`); `up.dmp` / `down.dmp` (288 each) load to the same address | 788 | 1 260 |
 | `$4800–$57FF` | sprite set `goblin.sw` (`$4800–$53AF`) | 2 992 | 1 104 |
 | `$5800–$5FFF` | `dbew.am` (AMAP, `$5800–$5C46`: code, glyph table, nibble table, variables) | 1 095 | 953 |
@@ -2186,3 +2187,13 @@ differs (after the dbew.x check, A = 9). Build 025: double `$5CA5`, hires `$5C45
 build whose segments all kept their lengths still passes (no checksum of the contents). Tests: sim_view
 (`--full --no-cycles --only demo-styled-col-spr`) all ok; vice_wire `--mode full --plain` all equal; vice_demo
 (demo-vector, Blitz!) 72/72.
+
+## Memory plan phase 1: XTRA at $2000 (2026-12-01, build 026)
+
+`docs/analysis/memory-plan.md` M3: the BASIC variables end at `$2000` (`poke 58,32`; measured use about 3 KB of the
+7 168 bytes, see the plan), dbew.x is XTRA `$2000–$3FFF` (8 KB, header `$1FFE`, constant `XTRA_BASE` in wlib.s with a
+link-time assert against wlib.cfg; the first attempt kept a hard-coded load address `$2C00` in the XTRAHDR segment and
+INIT hung). Free in XTRA: 3 496 bytes (was 424). The sim65 layout is unchanged (WXTRA `$2C00`). Changed: wlib.cfg,
+wlib.s, line 1 of demo-vector/demo.bas and demo/wire/demo.bas, vice_wire.js. Tests: vice_demo demo-vector Blitz! default
+72/72 (mean 381 ms per animated key, unchanged), `--tour levels` 83/83 (502 ms, unchanged), `--tour automap` 35/35,
+interpreted 72/72, reference demo demo/wire Blitz! 72/72; vice_wire `--mode full --plain` all equal.

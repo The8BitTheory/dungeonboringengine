@@ -5,7 +5,7 @@
 ; cells (phid), draws the rim (class c_bot) of every side of a visible pit cell towards a non-pit cell without walls and
 ; a vertical stroke c_bot ... cs = c_bot + floor((c_bot - c_top) s / 16) at every corner where the boundary turns and a
 ; far side ends. Visibility per pixel (x, y): y >= PFL[x] (below the bottom edge of the surface of the column), through
-; the lib's line with focc = $10. Included by render.s; code in bank 1 $2C00-$3FFF (dbew.x, XTRASEG).
+; the lib's line with focc = $10. Included by render.s; code in bank 1 $2000-$3FFF (dbew.x, XTRASEG).
         .segment XTRASEG
 PFL     = $F900                 ; per column (x < NC <= 256): first row visible on the floor: no surface 0, else
                                 ;   YB[class] + 1 (255: none) (sprite list area $F900-$FAFF: rspr fills it after rpits)

@@ -8,7 +8,7 @@
 ; Z < near256 or a column quotient >= 7936 is not drawn. Visibility through the lib's line with focc = $10 (PFL / PFN):
 ; per ladder only the columns it can touch: hatch down as the floor dots (pfillf), hatch up rows above YT[class] (pfillc);
 ; rails and rungs as plain runs with one test W >= wbuf per column (lvrun, lhrun). W5 marks: fmo = chi[W >> 8] + 1 of the centre (pfmk uses it instead of fmk).
-; Included by pit.s; code in bank 1 $2C00-$3FFF (dbew.x, XTRASEG).
+; Included by pit.s; code in bank 1 $2000-$3FFF (dbew.x, XTRASEG).
 MAXLAD  = 8
 lon:    .res    1               ; ladders on (block present, a style <> 0)
 lfs:    .res    1               ; floor style of a ladder down (0 = none)

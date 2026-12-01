@@ -44,6 +44,9 @@ game decision of its own (not part of this plan). M5 (MAPINIT resident) still re
 - Build id over all segments (3971c51, E_NOLO = 11); sim65 test of AMDRAW `wire/test/sim_amap.js` (189 scenes, all
   equal); W1 spec section 8 current (build 024/025).
 
+- **Phase 1 (M3) done** (build 026): XTRA `$2000–$3FFF`, 3 496 bytes free; tests and timings unchanged (W1 spec
+  "Memory plan phase 1").
+
 ## Phases
 
 Each phase is its own commit with a numbered demo build.

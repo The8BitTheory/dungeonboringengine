@@ -23,9 +23,10 @@ LIBMODE  = 1
 .endif
 E_MODE   = 7            ; GEOMSET: DWG mode does not match the lib build
 E_NOLDR  = 8            ; set-up function (INIT, MAPINIT, SPRITESET, GEOMSET) without the loader dbew.ini at LDR
-E_NOX    = 9            ; INIT: dbew.x (XTRA, bank 1 $2C00) missing or of another build
+E_NOX    = 9            ; INIT: dbew.x (XTRA, bank 1 $2000) missing or of another build
 E_NOAM   = 10           ; AMINIT / AMDRAW: dbew.am (automap module, bank 1 $5800) missing or of another build
 E_NOLO   = 11           ; INIT: dbew.lo (bank 0 $1300) of another build
+XTRA_BASE = $2000         ; dbew.x load address (= XTRA in wlib.cfg; BASIC variable end, poke 58,32)
 AM_BASE  = $5800        ; dbew.am (amap.s)
 LDR      = $8000        ; set-up loader dbew.ini (bank 1, frame buffer area; spec "Set-up loader"): header, table, code
 .if LIBMODE
@@ -67,7 +68,7 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
 .define XFERXSEG "XFERX"
 .define LOWSEG "LOW"            ; bank 0 $1300-$1BFF (dbew.lo, loaded next to the stub): common RAM during every lib call
 .define LDRSEG "LDR"            ; bank 1 $8000-$9F3F (dbew.ini): set-up code, only until the first VIEW clears the area
-.define XTRASEG "XTRA"          ; bank 1 $2C00-$3FFF (dbew.x): resident code (abyss, ladders, shades), below the BASIC variable end
+.define XTRASEG "XTRA"          ; bank 1 $2000-$3FFF (dbew.x): resident code (abyss, ladders, shades), below the BASIC variable end
 .define AMSEG "AMAP"            ; bank 1 $5800-$5FFF (dbew.am): automap module (optional)
 .endif
 
@@ -80,7 +81,7 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
         .segment "LDRHDR"
         .word   LDR
         .segment "XTRAHDR"
-        .word   $2C00
+        .word   XTRA_BASE
         .segment "AMHDR"
         .word   AM_BASE
 .endif
@@ -105,6 +106,9 @@ low_start:
         .segment XTRASEG
 xtra_sig:.byte  "DBW", WBW_VERSION    ; dbew.x: same 6 bytes as entry+3 (INIT compares them)
         .word   BUILD_ID
+.ifndef SIM
+        .assert xtra_sig = XTRA_BASE, lderror, "dbew.x: load address XTRA_BASE <> start of XTRA (wlib.cfg)"
+.endif
         .segment LDRSEG
 ldr_hdr:.byte   "DBW", WBW_VERSION
         .word   BUILD_ID
