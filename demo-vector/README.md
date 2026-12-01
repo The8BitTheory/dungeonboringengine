@@ -67,9 +67,10 @@ camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASI
   horizontal lines" and "Pre-rendered pattern faces via VMC / VCL"): a fast horizontal line path (prototype, rejected),
   pre-rendered pattern faces composed by VMC / VCL (≈ −28 % on frontal stairs, ≈ 2 % averaged over this map's views);
   scripts in wire/proto/vmc/, popup / journal mockups wire/proto/mockups.mjs.
-- Automap (2026-11-30): module dbew.am (bank 1 right behind dbew.x, `$3938`; the address follows from the build, AMINIT F 17 / AMDRAW F 18, spec "Automap module dbew.am"); key M
-  shows the explored map (mode 1, radius 1) as a popup over the view, any key closes it. Seen cells are lost when a level
-  is loaded again (no working copy). Test: `vice_demo.js ... --tour automap`.
+- Automap (2026-11-30): module dbew.am (bank 1 right behind dbew.x; the address follows from the build, AMINIT F 17 / AMDRAW F 18, spec "Automap module dbew.am"); key M
+  shows the explored map (mode 1) as a popup over the view, any key closes it. Since build 034 every move reveals what the
+  player sees (AMINIT Y = 255): own row + 4 ahead, 2 left and 2 right, no view through walls (BLOCKSIGHT); since build 033
+  the seen cells of a level survive level changes (VCOPY). Tests: `vice_demo.js ... --tour automap`, `--tour levelmap`.
 - Rules: all screen texts and docs in English (user, 2026-11-30); Blitz! sorts BASIC lines, the interpreter (key hook
   builds for Z64K) does not: keep demo.bas lines in ascending order.
 - Open: floor seen through openings gets no dots; gratings still cost ≈ 31 000 cycles per frame (pixel work); the user

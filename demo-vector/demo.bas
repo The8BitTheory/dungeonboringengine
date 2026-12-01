@@ -33,8 +33,8 @@
 205 w=x:pc=peek(3072)+256*peek(3073)
 # start direction from the DMP header (byte 10 of the DMP at md); the program keeps it (turns of MOVE)
 206 bank 1:dr=peek(md+10):bank 0
-# AMINIT (automap module dbew.am): mode 1 = only cells seen, mark radius 1 (AMDRAW 0 x 0 after every move marks them)
-207 f=17:x=1:y=1:p0=0:p1=0:gosub 9500:if a<>0 then 9100
+# AMINIT (automap module dbew.am): mode 1 = only cells seen, mark 255 = what the player sees (own row + 4 ahead, 2 left and right, no view through walls; AMDRAW 0 x 0 after every move marks them)
+207 f=17:x=1:y=255:p0=0:p1=0:gosub 9500:if a<>0 then 9100
 210 f=12:x=0:y=0:p0=mg:p1=65535:gosub 9500:if a<>0 then 9100
 220 poke 3076,0:poke 3077,128:poke 3078,0:poke 3079,136:f=15:x=0:y=0:p0=0:p1=16384:gosub 9500:if a<>0 then 9100
 # SPRITESET (set 0 = goblin at ms; 255 = not in the lib yet: go on), 2 goblins (design: at most 2 monsters) with fixed routes (data 620-640) and the object

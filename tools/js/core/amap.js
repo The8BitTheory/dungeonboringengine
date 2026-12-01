@@ -6,7 +6,8 @@
 // Glyph of a cell: mode 1 ("seen only") and content bit 6 clear -> 0; else tile automap_char if <> 0, else 1 (wall)
 // for flag AUTOMAP, 2 (floor) otherwise. Content bit 7 (marker) ORs glyph 11 over it (colour of glyph 11).
 // The player cell shows glyph 12 + direction (N E S W) instead.
-// Marking (AMDRAW with mark radius r > 0, mode 1): every map cell with |x - px| <= r and |y - py| <= r gets bit 6.
+// Marking (AMDRAW, mode 1): mark radius r = 1 ... 254: every map cell with |x - px| <= r and |y - py| <= r gets bit 6;
+// r = 255 (AM_REVEAL): the cells the player sees (amapReveal: 5 columns, own row + 4 ahead, BLOCKSIGHT blocks).
 
 export const AM_BLANK = 0, AM_WALL = 1, AM_FLOOR = 2, AM_MARK = 11, AM_PLAYER = 12;
 // Built-in glyph table: 16 glyphs x 8 rows (bit 7 = left logical pixel), then 16 colours (VDC RGBI).
@@ -49,6 +50,57 @@ export function amapMark(m, px, py, r) {
   for (let y = py - r; y <= py + r; y++) for (let x = px - r; x <= px + r; x++) {
     if (x >= 0 && y >= 0 && x < m.width && y < m.height) m.content[y * m.width + x] |= 0x40;
   }
+}
+
+/** View-based reveal (AMINIT Y = 255, 2026-12-01): frustum of rows f = 0 (the player's row) ... 4 ahead and columns
+ *  s = -2 ... +2 (left to right). AM_RAYS: per target cell (f, s) the cells the segment from the centre of the player's cell
+ *  to the target's centre crosses (singles: each must let the view through) and the corner pairs it passes exactly
+ *  between (blocked only if both block); exact grid traversal, generated once and frozen here (the asm has the same table). */
+export const AM_VDEPTH = 4, AM_VHALF = 2, AM_REVEAL = 255;
+export const AM_RAYS = [
+  // [f, s, singles [[f, s] ...], corner pairs [[[f, s], [f, s]] ...]]
+  [0, -1, [], []], [0, 1, [], []], [0, -2, [[0, -1]], []], [0, 2, [[0, 1]], []],
+  [1, 0, [], []], [1, -1, [], [[[1, 0], [0, -1]]]], [1, 1, [], [[[1, 0], [0, 1]]]],
+  [1, -2, [[0, -1], [1, -1]], []], [1, 2, [[0, 1], [1, 1]], []],
+  [2, 0, [[1, 0]], []], [2, -1, [[1, 0], [1, -1]], []], [2, 1, [[1, 0], [1, 1]], []],
+  [2, -2, [[1, -1]], [[[1, 0], [0, -1]], [[2, -1], [1, -2]]]], [2, 2, [[1, 1]], [[[1, 0], [0, 1]], [[2, 1], [1, 2]]]],
+  [3, 0, [[1, 0], [2, 0]], []], [3, -1, [[1, 0], [2, -1]], [[[2, 0], [1, -1]]]], [3, 1, [[1, 0], [2, 1]], [[[2, 0], [1, 1]]]],
+  [3, -2, [[1, 0], [1, -1], [2, -1], [2, -2]], []], [3, 2, [[1, 0], [1, 1], [2, 1], [2, 2]], []],
+  [4, 0, [[1, 0], [2, 0], [3, 0]], []], [4, -1, [[1, 0], [2, 0], [2, -1], [3, -1]], []], [4, 1, [[1, 0], [2, 0], [2, 1], [3, 1]], []],
+  [4, -2, [[1, 0], [1, -1], [2, -1], [3, -1], [3, -2]], []], [4, 2, [[1, 0], [1, 1], [2, 1], [3, 1], [3, 2]], []],
+];
+const FWD = [[0, -1], [1, 0], [0, 1], [-1, 0]];      // N E S W: step forward
+
+/**
+ * Marks (content bit 6) the cells the player at (px, py) looking in dir sees, and returns the 5 x 5 grid (rows f, columns
+ * s + 2; 1 = seen) for tests. Transparent = inside the map and no BLOCKSIGHT (tile flag 2): walls block; windows, gratings,
+ * open doors and the abyss do not. A cell is seen if its ray (AM_RAYS) is clear: every single transparent and no corner
+ * pair with both cells opaque. An opaque cell (wall) is also seen if it shares a side with a seen transparent cell of the
+ * frustum (its face is in view); nothing behind it is. Cells outside the map are never seen and block.
+ */
+export function amapReveal(m, px, py, dir) {
+  const [fx, fy] = FWD[dir & 3], rx = -fy, ry = fx;   // right = forward turned clockwise
+  const at = (f, s) => [px + f * fx + s * rx, py + f * fy + s * ry];
+  const inMap = (x, y) => x >= 0 && y >= 0 && x < m.width && y < m.height;
+  const tr = (f, s) => { const [x, y] = at(f, s); return inMap(x, y) && !(m.tiles[m.cells[y * m.width + x]].flags & 2); };
+  const vis = Array.from({ length: AM_VDEPTH + 1 }, () => new Array(2 * AM_VHALF + 1).fill(0));
+  vis[0][AM_VHALF] = 1;
+  for (const [f, s, single, pairs] of AM_RAYS) {
+    const [x, y] = at(f, s);
+    if (!inMap(x, y)) continue;
+    if (single.every(([a, b]) => tr(a, b)) && pairs.every(([[a, b], [c, d]]) => tr(a, b) || tr(c, d))) vis[f][s + AM_VHALF] = 1;
+  }
+  for (const [f, s] of AM_RAYS) {                     // walls next to a seen transparent cell
+    const [x, y] = at(f, s);
+    if (!inMap(x, y) || tr(f, s) || vis[f][s + AM_VHALF]) continue;
+    if ([[f - 1, s], [f + 1, s], [f, s - 1], [f, s + 1]].some(([a, b]) => a >= 0 && a <= AM_VDEPTH && Math.abs(b) <= AM_VHALF
+      && vis[a][b + AM_VHALF] === 1 && tr(a, b))) vis[f][s + AM_VHALF] = 2;
+  }
+  for (let f = 0; f <= AM_VDEPTH; f++) for (let s = -AM_VHALF; s <= AM_VHALF; s++) {
+    const [x, y] = at(f, s);
+    if (vis[f][s + AM_VHALF]) { vis[f][s + AM_VHALF] = 1; m.content[y * m.width + x] |= 0x40; }
+  }
+  return vis;
 }
 
 /** Glyph index and marker of a cell (see the header). */

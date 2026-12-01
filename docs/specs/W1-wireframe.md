@@ -2289,3 +2289,25 @@ down, back, automap: the main level's seen cells survive; down again: the lower 
 almost nothing, so the gain of skipping the disk shows only on a real drive or with true drive emulation, not measured).
 `--esc` was flaky (the game sometimes took the ESC before the test looked): it now catches the key with a watchpoint on
 NDX `$D0`; 5 runs ok.
+
+## Automap: view-based reveal (2026-12-01, build 034)
+
+User request: every move reveals as many cells as the viewport shows, "4 ahead, 2 left, 2 right" (example: at X6 Y12
+looking E the view reaches X10), but only what is really seen: no view behind walls; windows and gratings are
+transparent. AMINIT Y = 255 (`AM_REVEAL`; 1 ... 254 stay the Chebyshev radius) makes AMDRAW mark the cells of the
+frustum f = 0 (own row) ... 4 ahead, s = -2 ... +2 that the player sees. Normative model `amapReveal` (tools/js/core/amap.js):
+transparent = inside the map and no BLOCKSIGHT (tile flag 2; in the demo maps walls and stairs block, windows, gratings,
+the open door and the abyss do not); a cell is seen if its ray (table `AM_RAYS`: the cells the segment from the centre of
+the player's cell to the target's centre crosses, exact grid traversal; a pass exactly through a corner is blocked only if
+both side cells block) is clear; an opaque cell is also seen if it shares a side with a seen transparent cell of the
+frustum (its face is in view; centre rays alone would hide corridor side walls). A first "reachable through open cells"
+rule was rejected: it saw around corners (X10 Y10 from X6 Y12 E through the wall at X8 Y11). asm `am_reveal` in wire/amap.s
+with the same table (137 bytes, generated from AM_RAYS); the module grew from 1 095 to 1 931 bytes (code, table, 125
+bytes of per-call arrays). demo.bas 207: AMINIT Y = 255; vice_demo.js model `mark()` uses amapReveal.
+Tests: sim_amap.js (new "reveal" scenes: the three demo-vector maps, every cell x 4 directions, mark only, content compared
+after every call; synthetic maps with random BLOCKSIGHT including 3 x 2, 255 x 9, 9 x 255 and corner positions):
+202 scenes all equal (the custom glyph tables of the sim layout moved to `$5600` / `$5700`, DMP area `$1600`); vice_demo
+demo-vector automap 35/35 (Blitz! and interpreted), levelmap 21/21, default 72/72, levels 83/83; Z64K shots of the popup
+after 1, 7, 15 keys checked. Cost: mean per animated key 381 -> 394 ms (default tour), 503 -> 514 ms (levels): about
+12 ms per key in FAST (25 x am_mul and tileflags per call); not optimised yet. Data area: dbew.am `$39E8–$4175`, DWG
+`$4176`, DMP slot `$5902`, goblin set `$5C16`, end `$67C6`, 6 202 bytes free (two more goblin-sized sets fit, 218 left).

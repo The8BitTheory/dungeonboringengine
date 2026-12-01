@@ -7,7 +7,7 @@
 //   real build; vaddr / vput write into logs instead of the VDC) and runs scenes: MAPINIT (map in place at $4000),
 //   SETPOS, AMINIT, AMDRAW ... Per AMDRAW the sequence of (VRAM address, 2 W bytes) writes, the log counts and the
 //   content bytes of the map (marking, bit 6) are compared with amapDraw() / amapMark(); likewise the return codes.
-// Sim memory (wsim.cfg): module $5800-$5CFF (checked), custom glyph tables $5D00 / $5E00,
+// Sim memory (wsim.cfg): module $5800-$5FFF (checked), custom glyph tables $5600 / $5700 (2026-12-01: the module grew by the reveal),
 //   map DMP $4000-$57FF (6 KB: maps up to about 2 800 cells), logs: address low / high bytes $0D00 / $0E00 (one page each),
 //   data bytes $6000-$9F3F (16 192 bytes = the bitmap of 40 x 25 cells; with attributes at most 899 cells).
 import { spawn, spawnSync } from 'node:child_process';
@@ -24,7 +24,7 @@ const OUT = join(ROOT, 'build', 'wire', 'sim');
 const args = process.argv.slice(2);
 const opt = (n, d) => (args.includes(n) ? Number(args[args.indexOf(n) + 1]) : d);
 const SEED = opt('--seed', 20261201), NRANDOM = opt('--random', 120);
-const DMP_AT = 0x4000, DMP_MAX = 0x1800, ALO = 0x0D00, AHI = 0x0E00, BUF = 0x6000, BUF_MAX = 0x9F40 - 0x6000;
+const DMP_AT = 0x4000, DMP_MAX = 0x1600, ALO = 0x0D00, AHI = 0x0E00, BUF = 0x6000, BUF_MAX = 0x9F40 - 0x6000;
 const BUILTIN = A.amapTable();
 
 // ------------------------------------------------------------------ build, run (as sim_view.js)
@@ -124,7 +124,7 @@ function withContent(m, R, p7, p6) {
 }
 
 // ------------------------------------------------------------------ the model of a scene
-const SLOT = [0x5D00, 0x5E00];                         // custom glyph tables
+const SLOT = [0x5600, 0x5700];                         // custom glyph tables
 /** Runs the ops against amap.js; returns the expected results per op. */
 function modelOps(m0, ops, mapOk) {
   const m = m0.clone();
@@ -140,7 +140,8 @@ function modelOps(m0, ops, mapOk) {
       else if (op.W > 40 || op.H > 25) e.a = 6;
       else {
         e.a = 0;
-        if (st.mode === 1 && st.rad > 0) A.amapMark(m, st.px, st.py, st.rad);
+        if (st.mode === 1 && st.rad === A.AM_REVEAL) A.amapReveal(m, st.px, st.py, st.dir);   // r = 255: view-based reveal
+        else if (st.mode === 1 && st.rad > 0) A.amapMark(m, st.px, st.py, st.rad);
         e.writes = [];
         if (op.W > 0 && op.H > 0) {
           const { bm, at } = A.amapDraw(m, st.px, st.py, st.dir, op.W, op.H, st.mode, st.table);
@@ -257,9 +258,9 @@ async function main() {
   const am = /^WAMAP\s+([0-9A-F]+)\s+([0-9A-F]+)/m.exec(mapTxt);
   if (!am) throw new Error('segment WAMAP missing in the map file');
   const amEnd = parseInt(am[2], 16);
-  if (parseInt(am[1], 16) !== 0x5800 || amEnd >= 0x5D00) throw new Error(`module $${am[1]}-$${am[2]}: expected $5800 ... below $5D00`);
+  if (parseInt(am[1], 16) !== 0x5800 || amEnd >= 0x6000) throw new Error(`module $${am[1]}-$${am[2]}: expected $5800 ... below $6000`);
   for (const l of ['sim_al', 'sim_ah', 'sim_vd']) if (LB[l] === undefined) throw new Error(`label ${l} missing`);
-  console.log(`module $5800-$${amEnd.toString(16).toUpperCase()}, custom tables $5D00 / $5E00`);
+  console.log(`module $5800-$${amEnd.toString(16).toUpperCase()}, custom tables $5600 / $5700`);
 
   const R = rng(SEED);
   const jobs = [];
@@ -297,7 +298,7 @@ async function main() {
     add(`parity mode ${mode}`, withContent(demo, R, 0.1, 0.2), ops);
   }
   // 3. long and tall maps (255 columns / 255 rows), windows across all four edges
-  for (const [w, h] of [[255, 1], [255, 10], [1, 255], [10, 255], [254, 11], [2, 255]]) {
+  for (const [w, h] of [[255, 1], [255, 10], [1, 255], [10, 255], [250, 11], [2, 255]]) {
     const m0 = synthMap(R, w, h, 9);
     for (const mode of [0, 1]) {
       const ops = [init(R, mode, mode ? 2 : 0, false)];
@@ -309,8 +310,25 @@ async function main() {
       add(`long ${w}x${h} mode ${mode}`, m0, ops);
     }
   }
-  // 4. marking: radius 0 ... 3 and 255 (whole map), W = 0 / H = 0 (mark only), repeated calls accumulate
-  for (const rad of [0, 1, 2, 3, 255]) {
+  // 4b. view-based reveal (r = 255): the three demo-vector maps, every cell x 4 directions (mark only, content compared
+  //     after each call), plus synthetic maps with random BLOCKSIGHT including edge-hugging positions and 255-wide maps
+  for (const f of ['map.toml', 'map-up.toml', 'map-down.toml']) {
+    const m0 = clearSeen(M.loadsToml(readFileSync(join(ROOT, 'demo-vector', f), 'utf8'), f));
+    for (let y0 = 0; y0 < m0.height; y0 += 4) {
+      const ops = [init(R, 1, 255, false)];
+      for (let y = y0; y < Math.min(m0.height, y0 + 4); y++) for (let x = 0; x < m0.width; x++) for (let d = 0; d < 4; d++) ops.push(pos(x, y, d), drawOp(R, 0, 0, 0xFFFF));
+      add(`reveal ${f} rows ${y0}-`, m0, ops);
+    }
+  }
+  for (const [w, h] of [[3, 2], [5, 5], [7, 6], [255, 9], [9, 255]]) {
+    const m0 = clearSeen(synthMap(R, w, h, 9));
+    const ops = [init(R, 1, 255, false)];
+    for (let k = 0; k < 60; k++) ops.push(pos(rint(R, w), rint(R, h), rint(R, 4)), drawOp(R, k % 5 ? 0 : 1 + rint(R, 12), k % 5 ? 0 : 1 + rint(R, 12)));
+    for (const [x, y] of [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]]) for (let d = 0; d < 4; d++) ops.push(pos(x, y, d), drawOp(R, 0, 0, 0xFFFF));
+    add(`reveal synth ${w}x${h}`, m0, ops);
+  }
+  // 4. marking: radius 0 ... 3 (255 is the reveal, 4b), W = 0 / H = 0 (mark only), repeated calls accumulate
+  for (const rad of [0, 1, 2, 3, 254]) {
     const ops = [init(R, 1, rad, false)];
     for (const [x, y, W, H] of [[0, 0, 0, 0], [19, 15, 0, 7], [10, 8, 6, 0], [10, 8, 1, 1], [3, 12, 40, 25], [0, 15, 20, 20], [19, 0, 20, 20]]) {
       ops.push(pos(x, y, (x + y) & 3), drawOp(R, W, H, 0xFFFF));

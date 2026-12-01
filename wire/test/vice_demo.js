@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import * as W from '../../tools/js/core/wire.js';
 import { move } from '../../tools/js/core/move.js';
-import { amapDraw, amapMark } from '../../tools/js/core/amap.js';
+import { amapDraw, amapReveal } from '../../tools/js/core/amap.js';
 import { encodePng } from '../../tools/js/core/io/png.js';
 import * as vs from '../../test/lib/vice.js';
 // --game DIR: the demo folder (build.js, demo.bas; default demo/wire, e.g. demo-vector for the vector demo game)
@@ -203,7 +203,7 @@ class Model {
   start() { const p = this.xy(this.pos); this.view(...this.render(p.x, p.y, this.dir, 0, true)); this.mark(); }
 
   /** AMDRAW 0 x 0 (demo.bas 231, 2140, 7065): mode 1, radius 1 around the player. */
-  mark() { const p = this.xy(this.pos); amapMark({ width: this.map.width, height: this.map.height, content: this.amc }, p.x, p.y, 1); }
+  mark() { const p = this.xy(this.pos); amapReveal({ ...this.map, content: this.amc }, p.x, p.y, this.dir); }   // AMINIT Y = 255: what the player sees
 
   /** Automap popup (demo.bas 6800-6820): AMDRAW 18 x 18 on both pages over the view (bitmap +1282, attributes +162);
    *  the next key restores the saved area. */
