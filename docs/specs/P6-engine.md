@@ -136,7 +136,7 @@ Call `SYS 3331,F,X,Y`, result `RREG A,X,Y`. A = error code (3.1). All addresses 
 | 13 | `TEXSET` | X = kind (0 wall, 1 floor, 2 ceiling), P0 = DTS (0 = clear), P1 = VRAM base | checks `"DT"`, version 1, kind = X, ID, NE, D, stride; A = 1, 4, 5, 6 (also DTS below `$4000`, VCL type 9, 6a) |
 | 14 | `BGSET` | P0 = DBG (0 = no wallpaper), P1 = VRAM base, X = fill byte without DBG; **Y ≠ 0: distance fill on, P2 low = fill byte** (5.7a, P6l; Y = 0 off) | checks `"DB"`, version, VW, VH, ID; A = 1, 4, 5, 6. Y and P2 are always adopted (also on error after adopting X, like X) |
 | 15 | `BUFSET` | P0 = buffer start, P1 = buffer end (exclusive); X bit 0 = fixed list address (P6j) | A = 0; 6 if start < `$1300`, end > `$1C00` or length < 64 (old buffer and mode remain; window `$1300–$1BFF`, P6d-opt). Fixed list address: 3.3, 5.11; `INIT` switches it off |
-| 16 | `SETITEM` | P0 = cell, X = content byte (item and automap bits) | A = 0; 6 outside |
+| 16 | `SETITEM` | P0 = cell, X = content byte, Y = automap bits to clear (0 keeps bit 6 "seen" and bit 7 marker; `$40`, `$80`, `$C0` = whole byte): content = old AND (`$C0` EOR Y) OR X | A = 0; 6 outside |
 | ≥ 17 | – | – | A = 255 |
 
 ### 3.1 Error codes
@@ -1020,3 +1020,14 @@ User decision: The wallpaper must no longer be the distance view unintentionally
 - VICE: `vice_demo.py --only i` (demo with fill `$11`, 75 prompts equal to the model, 1 and 2 MHz); `vice_smoke` and `vice_zp` (test build moved), interpreted and Blitz!.
 - Demo finding: In the chamber with the abyss, the floor gap of depth D shows a strip of landscape below the fill (panorama rows below the horizon, `bg.toml`); this is the wallpaper in the abyss, not the distance view, and stays so according to rule 4.
 
+
+## SETITEM with automap mask, test entry (2026-12-01)
+
+User decision: one SETITEM behaviour in both engines (DBE and dbew, shared `engine/map.s`); the framework covers the
+common case. **content = old AND ($C0 EOR Y) OR X**: Y = 0 keeps "seen" (bit 6) and the marker (bit 7) when an item is
+placed or taken; Y = $40 / $80 / $C0 clears "seen" / the marker / both (content = X). Crypt's call (`crypt.bas` 4610,
+X = old AND 192, Y = 0) gives the same bytes as before; the bot plays to VICTORY. SETCELL and SETITEM share one entry
+(`ldy #2` / `bit` skip / `ldy #0`). `dbe0.2.lib` changed on purpose (md5 now 57dad504…), CODE 10 bytes free. Test build:
+the stub entry jumps to `t_pre` in TESTLO (F >= 250 -> test functions, else `dispatch`), so the dispatcher in CODE is the
+same as in the game build; reserve in the test build up to `$DBF7`: 2 bytes. Tests: `run_sim.js` ok, `vice_smoke.py
+--only c` ok, `wire/test/sim_view.js` SETITEM check (both dbew builds).

@@ -70,20 +70,19 @@ MAXPEND = 16            ; pending area per depth (covering sides or fronts witho
         .segment "LIBBSS"
 bss_start:                      ; first part of LIBBSS (view.s adds more variables)
         .segment LIBSEG
-entry:  jmp     dispatch
+entry:
+.ifdef DBE_TEST
+        jmp     t_pre           ; test build: functions 250-253 first (TESTLO), the dispatcher stays as in the game build
+.else
+        jmp     dispatch
+.endif
         .byte   "DBE", DBE_VERSION
 
 dispatch:
         stx     argx
         sty     argy
         cmp     #NFUNC
-.ifdef DBE_TEST
-        bcc     @norm
-        jmp     t_disp          ; F >= NFUNC: test functions 250-253 (TESTLO), otherwise notimpl
-@norm:
-.else
         bcs     notimpl
-.endif
         asl
         tax
         lda     functab+1,x
@@ -926,6 +925,10 @@ gt_s2:  .byte   6,2, 34,5, 35,6, $FF                            ; D, stride (ID 
 .ifdef DBE_TEST
 ; ---------------------------------------------------------------- 250-253 (test only; TESTLO in front of the lib, $AF00)
         .segment "TESTLO"
+t_pre:  cmp     #250            ; entry of the test build: F < 250 -> dispatch
+        jcc     dispatch
+        stx     argx
+        sty     argy
 t_disp: cmp     #250
         bne     @t1
         jmp     t_probe

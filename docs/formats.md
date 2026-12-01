@@ -90,7 +90,7 @@ Map and direction: 0 N, 1 E, 2 S, 3 W; cell = row · W + column.
 | 13 | `TEXSET` | X = kind (0 wall, 1 floor, 2 ceiling), P0 = DTS (0 = delete), P1 = VRAM base | A = 1 format, 4 geometry, 5 without GEOMSET, 6 pool or DTS below `$4000` |
 | 14 | `BGSET` | P0 = DBG (0 = no wallpaper), P1 = VRAM base, X = fill byte without DBG, Y = **far-view fill** (0 off, ≠ 0 on; always specify Y), P2 low = fill byte of the far view | A = 1, 4, 5, 6 as with `TEXSET`. Far view: section "DBG v1" |
 | 15 | `BUFSET` | P0 = buffer start, P1 = buffer end (exclusive); X bit 0 = **fixed list address** | A = 0; 6 if start < `$1300`, end > `$1C00` or length < 64 (old buffer and mode remain). Fixed list address: `VIEW` writes a VCL jump (type 10, VDC-BASIC v3 from P2e) to the list start at the buffer start, VCLADR = P0 = buffer start on every call; VMS lists from start + 3 (3 bytes less space), otherwise everything the same. `INIT` switches the mode off |
-| 16 | `SETITEM` | P0 = cell, X = content byte (item and automap bits) | A = 0; 6 outside |
+| 16 | `SETITEM` | P0 = cell, X = content byte, Y = automap bits to clear (0 keeps bit 6 "seen" and bit 7 marker; `$40`, `$80`, `$C0` = whole byte): content = old AND (`$C0` EOR Y) OR X | A = 0; 6 outside |
 | ≥ 17 | – | – | A = 255 |
 
 ### Error codes

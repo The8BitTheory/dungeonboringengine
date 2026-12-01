@@ -687,47 +687,40 @@ f_cell: lda     map_ok
         rts
 
 ; ---------------------------------------------------------------- 6 SETCELL, 16 SETITEM
+; SETITEM: content = old & ($C0 EOR Y) | X. Y = automap bits to clear: 0 keeps 6 "seen" and 7 marker (X may set them),
+; $40 clears "seen", $80 the marker, $C0 both (content = X); other bits of Y must be 0.
+.ifdef WIRE
+        .segment XTRASEG        ; dbew: the same code, resident in XTRA (CODE is full)
+.endif
+f_setitem:
+        ldy     #2              ; layer: 2 content (SETITEM), 0 tile (SETCELL)
+        .byte   $2C             ; (bit abs: skips the ldy #0)
 f_setcell:
+        ldy     #0
         lda     map_ok
         jeq     e_state
-        lda     map_nt+1
-        bne     @in
+        tya
+        bne     setl            ; SETITEM: any content byte
+        lda     map_nt+1        ; SETCELL: X < NT
+        bne     setl
         lda     argx
         cmp     map_nt
         jcs     range
-@in:    ldy     #0
-        beq     setl
-.ifdef WIRE
-; dbew: SETITEM keeps the automap bits of the content byte (content = old & $C0 | X; X sets bits 6 / 7 but never
-; clears them). Resident in XTRA because CODE is full; DBE (dbe0.2.lib) keeps the plain store below.
-        .segment XTRASEG
-f_setitem:
-        lda     map_ok
-        jeq     e_state
-        ldy     #2
-        jsr     cell_range
-        jcs     range
-        jsr     getcell
-        ldy     #0
-        lda     (ZP0),y
-        and     #$C0
-        ora     argx
-        sta     (ZP0),y
-        jmp     ok
-        .segment LIBSEG
-.else
-f_setitem:
-        lda     map_ok
-        jeq     e_state
-        ldy     #2
-.endif
 setl:   jsr     cell_range
         jcs     range
-        jsr     getcell
+        jsr     getcell         ; (Y = layer kept: 0 SETCELL, 2 SETITEM)
+        tya
+        beq     @st             ; SETCELL: tile = X
         ldy     #0
-        lda     argx
+        lda     argy            ; SETITEM: keep the automap bits not named in Y
+        eor     #$C0
+        and     (ZP0),y
+@st:    ora     argx
         sta     (ZP0),y
         jmp     ok
+.ifdef WIRE
+        .segment LIBSEG
+.endif
 
 ; ---------------------------------------------------------------- 10 ITEMSET
 f_itemset:

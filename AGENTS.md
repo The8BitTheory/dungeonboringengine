@@ -27,7 +27,8 @@ Tags: `v0.1` (engine 0.1), **`dbew-0.1`** (wireframe view as starting point for 
 - Engine: `sh engine/build.sh`. Wireframe lib: `sh wire/build.sh` (both modes and the loaders).
 - DBE demo: `node demo/build.js` → `build/demo/dbe-demo.d81`.
 - Wireframe demo: `node demo/wire/build.js [--blitz] [--nosprites] [--nostyles] [--nocolor]` → `build/demo/wire/dbew-demo[-blitz].d81` (builds both libs first; `--blitz`: Blitz! improved runtime, fast math auto). Demo data: map `demo/demo.toml` (abyss patched to walkable), DWG from `demo/wire/view.toml` at bank 1 `$6000`, goblins at `$4800`.
-- `dbe0.2.lib` must stay byte-identical when `engine/map.s` changes for the wireframe lib (compare md5 before / after).
+- `dbe0.2.lib` must stay byte-identical when `engine/map.s` changes for the wireframe lib (compare md5 before / after),
+  unless the user decides one behaviour for both engines (as for SETITEM, 2026-12-01; then run the DBE tests and the Crypt bot).
 
 ## Wireframe tests (`dbew`)
 

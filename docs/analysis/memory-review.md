@@ -3,9 +3,8 @@
 > Status (2026-12-01): analysis by Fable (read-only review), nothing implemented yet. Open questions are at the end;
 > the user has not decided them.
 >
-> **Note by the main agent (2026-12-01):** A-minor-1 (SETITEM) matched the documented DBE interface ("X = content
-> byte"). The user decided that the vector engine (dbew) is the jam engine, so dbew now keeps bits 6 / 7 (WIRE-only
-> routine in XTRA); DBE and `dbe0.2.lib` are unchanged. See W1-wireframe.md "SETITEM keeps the automap bits".
+> **Note by the main agent (2026-12-01):** A-minor-1 (SETITEM) is done with one behaviour for both engines: content =
+> old AND ($C0 EOR Y) OR X (Y = automap bits to clear). See W1-wireframe.md "SETITEM keeps the automap bits".
 
 **LARGE RESTRUCTURING: no.** The code itself does not need to be rewritten or re-architected. What is needed is a
 re-layout: a handful of load addresses and `.segment` assignments (config level: `wlib.cfg`, `view.toml` `load`,
