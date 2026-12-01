@@ -309,6 +309,64 @@ Deviations from 2.1 and decisions for review:
 - Open: the build index stays a file next to the project (`.build-index`); the Blitz! nondeterminism means Blitz!
   builds can only be compared by their compiler input.
 
+### 10.2 E1 status (2026-12-01)
+
+Built (commits 17c0c77, e8cce64 on `vector-demo`): the app `tools/dbew-editor/` (`README.md` there: how to open, keys,
+panels), browser only, plain DOM, no build step; everything goes through one `Project` (`tools/js/core/project.js`),
+every panel redraws on its change events, undo / redo over the whole project, Ctrl+S writes `toToml()` (comments
+kept); folder access is `tools/web/js/fs.js` (imported), `?http=/&open=PATH` opens read-only over HTTP.
+
+- Map tab (4.1, 4.2): map list (select / add / rename / delete with `usedBy`), grid (tile colours, item, link, event,
+  automap marker, start and party markers), the selection of 4.1 (click, drag, Ctrl toggle, Shift rectangle, Ctrl+A,
+  Esc, Ctrl+C / Ctrl+V, digit keys), inspector with *(mixed)* (tile, item 0 … 63, raw event list, start + direction,
+  automap marker), map properties (name, file, tile set, outside tile, resize).
+- Tiles tab (4.3): tile sets, tile table and form (rename with references, index, walls per face or all, floor,
+  ceiling, flags, automap glyph), add / delete tile, preview from four sides.
+- 3D view (7): `wire.js` render of the project's baked `[view]` at the party pose, drawn as the VDC page
+  (`tools/js/core/wpage.js`: bitmap + attributes, frame of `demo.bas` line 120, lines doubled); walk W S A D Q E through
+  `move.js`; M: automap popup of `amap.js` with the seen bits the walk reveals; re-rendered on every change.
+- Problems and budget (3, 8): `validate()` messages and the builder-level checks, click jumps to the map cell / tile;
+  bank 1 layout, VRAM level slots, lib limits.
+- New core modules (no DOM, no fs): `gridsel.js` (selection), `mapcells.js` (cell values of a map: decode, encode with
+  minimal text change, copy / paste, resize), `dbewlayout.js` (bank 1 layout, VRAM slots, `links` / `linkData`,
+  builder-level checks; **factored out of `dbew-build.js`**, which now uses it and re-exports `links` / `linkData`),
+  `wpage.js` (VDC page, automap overlay, CRC).
+
+Deviations and decisions for review:
+
+- Cell encoding (`mapcells.js`): a changed cell keeps its legend character when it still fits, else takes an existing
+  character whose entry matches (tile, item, a prefix of the events), else a new one from `LEGEND_POOL` (no digits:
+  integer-like keys reorder in JS objects); events the character does not carry go to `[[maps.ID.events]]`, the marker
+  to `[[maps.ID.marks]]`; characters no longer used after the change leave the legend. Undo restores the text exactly.
+- Walk shows the final view per key only (no intermediate animation frames); events are not run (as 7 says).
+- No objects in the view yet (monsters E4, item floor sprites E3): the sprite set is built (`wspr.js`, budget) and an
+  option draws set 0 on the selected cell to preview it.
+- Event list with a mixed selection: the form shows the first cell's list; editing sets that list on all selected
+  cells. Paste goes to the last clicked cell.
+- Tile preview from two cells away (one cell away the face fills the view).
+- dbew.am: read from `build/wire/dbew.am` of the opened folder (both modes) when present, else `AM_ESTIMATE`
+  (`$39FC`, 2066 bytes: lib build f38ea93); the budget names the source.
+- While `validate()` reports errors, the problems panel lists only those (the builder checks need valid maps).
+- Not tested headless: the folder picker and saving to disk (need a user gesture); the HTTP mode is read-only.
+
+Tests (2026-12-01, e8cce64):
+
+- `tools/js/test/dbew-editor.test.js` (9 tests: selection, cells round trip of the three demo maps, set tile + undo,
+  item / events / marker, copy / paste, resize, layout = build 041 values, builder-level problems, VDC page) and
+  `project.test.js`: 24/24, ≈ 1.5 s.
+- Byte identity of the refactored builder: `build()` into a temp folder (`libs: false`, no index; `.build-index` stays
+  41) before (f38ea93) and after, three variants (Blitz! with sprites and trap exit; interpreted without sprites and
+  styles with `keys`; interpreted default): all files identical (DMPs, `wire.dwg`, `goblin.sw`, `demo-prep.bas`,
+  `demo-blitz-src.prg`, interpreted `demo.prg` and d81) except the Blitz! output (`blitz/c.prg`, `demo.prg`, d81; not
+  deterministic, 10.1). VICE tours not run (inputs identical).
+- `tools/dbew-editor/smoke.sh` (headless Chrome, ≈ 5 s; ≈ 8 s with screenshots): app ready, grid 20 × 16, no problems,
+  budget; the CRC of the start view page (`73df17db`) equals a node render of the same pose (`wire.js` + `wpage.js`:
+  the page `vice_demo.js`'s model writes for prompt 0 without sprites, frame + bitmap + attributes); `?test=edit`:
+  mouse rectangle, tile set in the inspector (view changes), Ctrl+Z restores the text and the view, copy / paste and
+  quick tile then undo, one walk step; sprite drawn on a selected cell; Tiles tab with four previews.
+- Note: with a forwarded X display (`DISPLAY` set by ssh -X) every headless Chrome start waits ≈ 16 s for its GPU
+  process; `smoke.sh` unsets `DISPLAY` (`tools/web/smoke.sh` has the same delay, unchanged).
+
 ## 11. Open questions
 
 none at the moment.

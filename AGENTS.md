@@ -29,6 +29,7 @@ pixels, ≤ 64 colours; engine preparation only before the jam, no generative AI
 | `wire/` | `dbew`: `wlib.s` (API), `render.s`, `w4.s`, `color.s`, `xfer.s`, `pit.s`, `amap.s` (automap module), `mode_d.*` / `mode_h.*`, `wlib.cfg`, `build.sh`; `wire/test/` tests, `wire/proto/` prototypes |
 | `tools/js/core/` | normative JS models (asm output must be byte-identical): `view.js`, `move.js`, `map.js`, `wire.js`, `wspr.js`, `amap.js`, `project.js` (dbew game project, E0 of `docs/specs/E1-dbew-editor.md`), … |
 | `tools/js/cli/dbe.js`, `tools/web/` | command line and browser editors (`docs/tools-manual.md`) |
+| `tools/dbew-editor/` | dbew game editor (browser, E1 of `docs/specs/E1-dbew-editor.md`; `README.md` there, `smoke.sh`) |
 | `tools/js/cli/dbew-build.js`, `dbew-convert.js`, `dbew-project.js` | dbew game builder (project file -> d81), converter of separate game files, file side of the project model |
 | `demo/`, `demo/wire/` | reference demos of DBE and `dbew` |
 | `demo-vector/` | the vector demo game on `dbew` (branch `vector-demo`): all data in `game.toml`, program `demo.bas`; state in its `README.md` |
