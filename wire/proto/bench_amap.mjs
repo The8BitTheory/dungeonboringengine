@@ -5,13 +5,14 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import * as M from '../../tools/js/core/map.js';
+import { mapFrom } from '../../tools/js/cli/dbew-project.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const D = tmpdir() + '/';
 const PRG = join(ROOT, 'build', 'wire', 'sim', 'wsim-am.prg');
 const le = (v) => [v & 255, (v >> 8) & 255];
-const m = M.loadsToml(readFileSync(join(ROOT, 'demo-vector', 'map.toml'), 'utf8'), 'm');
+const m = mapFrom(join(ROOT, 'demo-vector', 'game.toml'), 'main');
 const dmp = M.toDmp(m, 0x4000).subarray(2);
 const free = []; for (let c = 0; c < m.width * m.height; c++) if (!(m.tiles[m.cells[c]].flags & 1)) free.push(c);
 function cycles(rad, calls) {

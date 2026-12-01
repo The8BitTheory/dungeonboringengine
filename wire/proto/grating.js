@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Grating cost prototype (2026-11-30): what do grating faces (wall style 2, non-occluding, 4 vertical lines) cost per VIEW?
 // Lib cycles of wv_render (JS 6502 profiler on build/wire/sim/wsim.prg, run sim_view.js first) and VDC accesses of the
-// transfer (encodeVdc, no previous extents) for all views that see a grating tile of demo-vector/map.toml, three variants:
+// transfer (encodeVdc, no previous extents) for all views that see a grating tile of the demo-vector main map, three variants:
 //   A  normal map;  B  grating tiles without walls (as if the grating were ignored: open cell);
 //   C  B plus the grating lines drawn over afterwards (same pixels as A, so transfer = A; extra compute only the lines).
 // Usage: node wire/proto/grating.js [config] (default vector-styled-col)
@@ -12,6 +12,7 @@ import * as W from '../../tools/js/core/wire.js';
 import * as M from '../../tools/js/core/map.js';
 import { Cpu } from '../test/prof6502.js';
 import { viewOf } from '../test/views.js';
+import { mapFrom } from '../../tools/js/cli/dbew-project.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const cfgName = process.argv[2] || 'vector-styled-col';
@@ -22,7 +23,7 @@ if (BARS === '2') vtext = vtext.replace(/^\[styles\.2\]\s*\nlines = .*$/m, '[sty
 const cfg = W.parseWire(vtext);
 const d = W.parseDwg(W.bakeDwg(cfg).content);
 const dwg = W.bakeDwg(cfg).content;
-const mA = M.loadsToml(readFileSync(join(ROOT, 'demo-vector', 'map.toml'), 'utf8'), 'map.toml');
+const mA = mapFrom(join(ROOT, 'demo-vector', 'game.toml'), 'main');
 const mB = mA.clone ? mA.clone() : structuredClone(mA);
 const gi = mA.tiles.findIndex((t) => t.name === 'grating');
 mB.tiles = mA.tiles.map((t, i) => (i === gi ? { ...t, walls: [0, 0, 0, 0] } : t));

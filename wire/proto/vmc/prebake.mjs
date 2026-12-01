@@ -5,7 +5,8 @@ const R = new URL('../../../', import.meta.url).pathname;   // repository root
 const W = await import(R + 'tools/js/core/wire.js');
 const M = await import(R + 'tools/js/core/map.js');
 const fs = await import('node:fs');
-const cfg = W.parseWire(fs.readFileSync(R + 'demo-vector/view.toml', 'utf8'));
+const PR = (await import(R + 'tools/js/cli/dbew-project.js')).loadProject(R + 'demo-vector/game.toml');
+const cfg = PR.wire();
 const d = W.parseDwg(W.bakeDwg(cfg).content);
 const nostyle = (s) => ({ ...d, color: null, styles: { ...d.styles, pat: d.styles.pat.map((p, i) => (i === s ? [] : p)) } });
 const dc = { ...d, color: null };
@@ -44,7 +45,7 @@ for (const s of STY) {
 }
 console.log(`total VRAM ${Object.values(res).reduce((q, r) => q + r.bytes, 0)} bytes`);
 // 2. frequency: demo-vector map, every walkable cell x 4 directions x all poses: frontal pattern faces fully visible
-const m = M.loadsToml(fs.readFileSync(R + 'demo-vector/map.toml', 'utf8'), 'm');
+const m = PR.map('main');
 const tile = W.mapAccess(m);
 const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];
 let views = 0, withFace = 0; const per = {}; STY.forEach((s) => { per[s] = 0; });

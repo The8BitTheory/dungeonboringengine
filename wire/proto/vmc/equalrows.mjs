@@ -6,9 +6,9 @@
 const R = new URL('../../../', import.meta.url).pathname;   // repository root
 const W = await import(R + 'tools/js/core/wire.js');
 const M = await import(R + 'tools/js/core/map.js');
-const fs = await import('node:fs');
-const d = W.parseDwg(W.bakeDwg(W.parseWire(fs.readFileSync(R + 'demo-vector/view.toml', 'utf8'))).content);
-const m = M.loadsToml(fs.readFileSync(R + 'demo-vector/map.toml', 'utf8'), 'm');
+const PR = (await import(R + 'tools/js/cli/dbew-project.js')).loadProject(R + 'demo-vector/game.toml');
+const d = W.parseDwg(W.bakeDwg(PR.wire()).content);
+const m = PR.map('main');
 const t = W.mapAccess(m);
 const rowAcc = (row, vw) => {                          // accesses of one row as encodeVdc (range lo..hi, runs >= 3: 2)
   let lo = 0, hi = vw; while (lo < vw && !row[lo]) lo++; while (hi > lo && !row[hi - 1]) hi--;

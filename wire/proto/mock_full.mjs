@@ -11,13 +11,15 @@ const R = new URL('../../', import.meta.url).pathname;
 const W = await import(R + 'tools/js/core/wire.js');
 const M = await import(R + 'tools/js/core/map.js');
 const { encodePng, decodePng } = await import(R + 'tools/js/core/io/png.js');
+const { loadProject } = await import(R + 'tools/js/cli/dbew-project.js');
+const PR = loadProject(R + 'demo-vector/game.toml');
 const OUT = process.argv[2];
 const ROM = readFileSync(process.env.HOME + '/.local/share/vice/C128/chargen-390059-01.bin');
 const RGBI = [[0,0,0],[85,85,85],[0,0,170],[85,85,255],[0,170,0],[85,255,85],[0,170,170],[85,255,255],[170,0,0],[255,85,85],[170,0,170],[255,85,255],[170,85,0],[255,255,85],[170,170,170],[255,255,255]];
 const WHITE = 15, LGREY = 14, DGREY = 1, RED = 9, BLUE = 3;
-const cfg = W.parseWire(readFileSync(R + 'demo-vector/view.toml', 'utf8'));
+const cfg = PR.wire();
 const d = W.parseDwg(W.bakeDwg(cfg).content);
-const m = M.loadsToml(readFileSync(R + 'demo-vector/map.toml', 'utf8'), 'map');
+const m = PR.map('main');
 const tile = W.mapAccess(m);
 
 // 12 x 12 asset tile -> 1-bit rows; method: 'otsu' (luminance threshold), 'sil' (alpha), 'nodark' (alpha minus dark outline)

@@ -3,22 +3,23 @@
 // variants by world cell parity ((x + y) & 1, variant 1 = variant 0 mirrored across the view axis), in view coordinates
 // (u lateral, w depth, -0.5 ... 0.5 from the cell centre). Exact projection per point; visible where W > wbuf[x].
 // Measures VDC accesses with page extents (encodeVdc) over all floor cells x 4 directions x poses, with and without marks.
-// Usage: node wire/proto/floor.js [view.toml] [--pattern NAME] [--png DIR] [--seams]
+// Usage: node wire/proto/floor.js [view.toml | game.toml] [--pattern NAME] [--png DIR] [--seams]
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import * as W from '../../tools/js/core/wire.js';
 import * as M from '../../tools/js/core/map.js';
 import { encodePng } from '../../tools/js/core/io/png.js';
+import { viewTomlOf, mapFrom } from '../../tools/js/cli/dbew-project.js';
 
 const args = process.argv.slice(2);
 const opt = (k, def) => (args.includes(k) ? args[args.indexOf(k) + 1] : def);
 const pngDir = opt('--png', null);
-const vt = args.find((a) => a.endsWith('.toml')) || 'demo-vector/view.toml';
-let text = readFileSync(vt, 'utf8');
+const vt = args.find((a) => a.endsWith('.toml')) || 'demo-vector/game.toml';   // a view.toml or a game project ([view])
+let text = viewTomlOf(vt);
 if (!args.includes('--seams')) text = text.replace(/^tile_seams\s*=.*$/m, '');
 const cfg = W.parseWire(text);
 const dwg = W.bakeDwg(cfg);
 const d = W.parseDwg(dwg.content);
-const m = M.loadsToml(readFileSync('demo-vector/map.toml', 'utf8'), 'map.toml');
+const m = mapFrom('demo-vector/game.toml', 'main');
 const tile = W.mapAccess(m);
 const cam = W.camera(cfg);
 const poses = W.poseList(cfg);

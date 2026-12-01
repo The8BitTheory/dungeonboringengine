@@ -4,19 +4,22 @@
 // lines only at the corners where the boundary turns. Visibility: a point below the floor is visible if the ray from the
 // eye crosses the floor plane inside a pit cell (otherwise solid ground hides it) and its W >= wbuf[x] (nearer walls).
 // Lines are sampled in 3D (preview only, no exact DDA). Writes a PNG: per view the current image and the preview.
-// Usage: node wire/proto/abyss.js OUT.png x,y,v,pose ...  [--view demo-vector/view.toml] [--map demo-vector/map.toml]
+// Usage: node wire/proto/abyss.js OUT.png x,y,v,pose ...  [--view VIEW.toml | GAME.toml] [--game GAME.toml] [--map ID | MAP.toml]   (default demo-vector/game.toml, map main)
 import { readFileSync, writeFileSync } from 'node:fs';
 import * as W from '../../tools/js/core/wire.js';
 import * as M from '../../tools/js/core/map.js';
 import { encodePng } from '../../tools/js/core/io/png.js';
+import { viewTomlOf, mapFrom } from '../../tools/js/cli/dbew-project.js';
 
 const args = process.argv.slice(2);
 const opt = (k, def) => (args.includes(k) ? args[args.indexOf(k) + 1] : def);
 const out = args[0];
 const cases = args.slice(1).filter((a) => /^\d+,\d+,\d+,\d+$/.test(a)).map((a) => a.split(',').map(Number));
-const cfg = W.parseWire(readFileSync(opt('--view', 'demo-vector/view.toml'), 'utf8'));
+const game = opt('--game', 'demo-vector/game.toml');
+const cfg = W.parseWire(viewTomlOf(opt('--view', game)));
 const d = W.parseDwg(W.bakeDwg(cfg).content);
-const m = M.loadsToml(readFileSync(opt('--map', 'demo-vector/map.toml'), 'utf8'), 'map.toml');
+const mapArg = opt('--map', 'main');
+const m = mapArg.endsWith('.toml') ? mapFrom(mapArg) : mapFrom(game, mapArg);
 const tile = W.mapAccess(m);
 const cam = W.camera(cfg);
 const poses = W.poseList(cfg);

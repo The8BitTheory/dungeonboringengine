@@ -50,7 +50,7 @@ const ACTION = { W: 0, S: 1, A: 2, D: 3, Q: 4, E: 5, T: 6 };
 // tour: moves, blocked moves (walls ahead / behind / aside), turns, turn around
 const TOUR = 'WWWWSSADADQWWEETWWWQDQWWAAWDDSEEWWWWTWWSSSDAQWAAEWDTWWWWWWSSSA';
 // --tour levels (demo-vector, 2026-11-30): ladder down and back up, stairs down and back, stairs up and back, ladder up and
-// back down (demo-vector/map*.toml); every link asks first (popup, demo.bas 6900): Y after each, once N (stairs down)
+// back down (maps of demo-vector/game.toml); every link asks first (popup, demo.bas 6900): Y after each, once N (stairs down)
 // --tour automap (demo-vector, 2026-11-30): walks through the yard and along the corridors, key M (automap popup over the view,
 // demo.bas 6800-6820) at several places, closed by space; the popup is compared with tools/js/core/amap.js
 const AM_TOUR = 'M ' + 'WWWW' + 'M ' + 'QWWEWWW' + 'M ' + 'TWWWWWWQ' + 'M ' + 'WWWWW' + 'M ';

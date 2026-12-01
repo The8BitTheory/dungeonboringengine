@@ -17,6 +17,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as M from '../../tools/js/core/map.js';
 import * as A from '../../tools/js/core/amap.js';
+import { loadProject } from '../../tools/js/cli/dbew-project.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
@@ -115,7 +116,8 @@ function synthMap(R, w, h, nt) {
   const content = Uint8Array.from({ length: w * h }, () => (R() < 0.15 ? 0x80 : 0) | (R() < 0.4 ? 0x40 : 0) | (R() < 0.2 ? ri(8) : 0));
   return new M.Map('synth', w, h, tiles, cells, content, [], 0, 0, 0);
 }
-const demoMap = () => M.loadsToml(readFileSync(join(ROOT, 'demo-vector', 'map.toml'), 'utf8'), 'map.toml');
+const DEMO = loadProject(join(ROOT, 'demo-vector', 'game.toml'));   // the vector demo game (maps main, up, down)
+const demoMap = () => DEMO.map('main');
 /** Copy with random markers (bit 7, probability p7) and seen bits (bit 6, p6) over the content (item bits kept). */
 function withContent(m, R, p7, p6) {
   const c = m.clone();
@@ -312,8 +314,8 @@ async function main() {
   }
   // 4b. view-based reveal (r = 255): the three demo-vector maps, every cell x 4 directions (mark only, content compared
   //     after each call), plus synthetic maps with random BLOCKSIGHT including edge-hugging positions and 255-wide maps
-  for (const f of ['map.toml', 'map-up.toml', 'map-down.toml']) {
-    const m0 = clearSeen(M.loadsToml(readFileSync(join(ROOT, 'demo-vector', f), 'utf8'), f));
+  for (const f of Object.keys(DEMO.data.maps)) {
+    const m0 = clearSeen(DEMO.map(f));
     for (let y0 = 0; y0 < m0.height; y0 += 4) {
       const ops = [init(R, 1, 255, false)];
       for (let y = y0; y < Math.min(m0.height, y0 + 4); y++) for (let x = 0; x < m0.width; x++) for (let d = 0; d < 4; d++) ops.push(pos(x, y, d), drawOp(R, 0, 0, 0xFFFF));

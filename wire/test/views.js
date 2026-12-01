@@ -5,6 +5,8 @@
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadProject } from '../../tools/js/cli/dbew-project.js';
+import { stringify } from '../../tools/js/core/project.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REF = readFileSync(join(HERE, 'viewref.toml'), 'utf8');
@@ -16,10 +18,12 @@ const noColor = (t) => drop(t, 'color');
 const dbl = (t) => t.replace(/^mode\s*=\s*"hires"/m, 'mode = "double"').replace(/^width_px\s*=\s*256/m, 'width_px = 288');
 // W5 test colour view: hires 256 x 148 (last cell row partial), origin on a cell row, ramp of the demo, 3 animation steps (the
 // DWG and its work area must fit into $6000-$7FFF)
-// vector demo game view (demo-vector/view.toml, tile_seams); `hires-styled-seam`: hires reference with tile seams
-const VEC = readFileSync(join(HERE, '..', '..', 'demo-vector', 'view.toml'), 'utf8');
+// vector demo game view ([view] of demo-vector/game.toml, as view.toml text); `hires-styled-seam`: hires reference with tile seams
+const VECP = loadProject(join(HERE, '..', '..', 'demo-vector', 'game.toml'));
+const VEC = VECP.viewToml();
+const VV = VECP.data.view;
 // the demo-vector stair styles 5 / 6 (slanted, shaded lines; 2026-11-30) for the hires configs
-const STAIRS = VEC.slice(VEC.indexOf('\n[styles.5]'), VEC.indexOf('\n# Ladders'));
+const STAIRS = `\n${stringify({ styles: { 5: VV.styles[5], 6: VV.styles[6] } })}`;
 const HCOL = REF.replace(/^origin\s*=.*$/m, 'origin = 1280').replace(/^height\s*=.*$/m, 'height = 148')
   .replace(/^turn_steps\s*=.*$/m, 'turn_steps = 3').replace(/^step_steps\s*=.*$/m, 'step_steps = 3')
   + '\n[color]\nramp = [15, 7, 3, 6, 2, 2]\nlayer2 = 2\n' + STAIRS;
@@ -34,8 +38,9 @@ const DL2 = DEMO.replace(/^ramp\s*=.*$/m, 'ramp   = [15, 7, 3, 6, 2, 2]').replac
 const HSEAM = REF.replace(/^depth\s*=.*$/m, (l) => `${l}\ntile_seams = true`);
 // hires reference with floor dots (the demo-vector [floor] dots, depth 2; fov 80, view depth 4: pose rectangle <= 16 cells wide, DWG <= $2000)
 // and the demo-vector [ladder] (2026-11-30)
-const HFLOOR = REF.replace(/^fov\s*=.*$/m, 'fov = 80').replace(/^depth\s*=.*$/m, 'depth = 4') + VEC.slice(VEC.indexOf('\n[floor]')).replace(/^depth\s*=.*$/m, 'depth = 2')
-  + VEC.slice(VEC.indexOf('\n[ladder]'), VEC.indexOf('\n', VEC.indexOf('rungs', VEC.indexOf('\n[ladder]'))));
+// (and the demo-vector [abyss])
+const HFLOOR = REF.replace(/^fov\s*=.*$/m, 'fov = 80').replace(/^depth\s*=.*$/m, 'depth = 4')
+  + `\n${stringify({ floor: { ...VV.floor, depth: 2 }, abyss: VV.abyss, ladder: VV.ladder })}`;
 
 export const VIEWS = {
   hires: noStyles(REF),
