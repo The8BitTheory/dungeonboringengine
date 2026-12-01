@@ -1,4 +1,4 @@
-// dbew editor (docs/specs/E1-dbew-editor.md, phase E1): shell. Opens a dbew game project (one TOML) from a folder
+// dbew editor (docs/specs/E1-dbew-editor.md, phases E1 / E2): shell. Opens a dbew game project (one TOML) from a folder
 // (File System Access API, tools/web/js/fs.js; ?http=/&open=PATH: read-only over HTTP for tests), tabs, keys, save,
 // undo / redo, the test hook (?test=edit) of tools/dbew-editor/smoke.sh.
 import { Project as Folder, HttpProject } from '../../web/js/fs.js';
@@ -10,6 +10,7 @@ import { Inspector } from './inspector.js';
 import { View } from './view.js';
 import { Tiles } from './tiles.js';
 import { Problems } from './problems.js';
+import { Records } from './records.js';
 import { el } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
@@ -29,8 +30,17 @@ function showTab(tab) {
   st.notify('tab');
 }
 
-/** Jump to the place of a problem / an "edit tile" request. */
+/** Jump to the place of a problem / an "edit tile" request / a user of a text or flag. */
 function jump(at) {
+  if (at.text !== undefined || at.flag !== undefined) {
+    if (at.text !== undefined) st.sel_text = at.text; else st.sel_flag = at.flag;
+    showTab(at.text !== undefined ? 'texts' : 'flags');
+    return;
+  }
+  if (at.map && at.event !== undefined) {               // an event of a map: its cell
+    const ev = st.pr.data.maps?.[at.map]?.events?.[at.event];
+    if (ev && Array.isArray(ev.at)) at = { map: at.map, x: ev.at[0], y: ev.at[1] };
+  }
   if (at.tileset !== undefined) {
     st.tileset = at.tileset; if (at.tile) st.tile = at.tile;
     showTab('tiles');
@@ -49,7 +59,7 @@ function jump(at) {
 function marks() {
   const d = st.pr.data, s = st.savedData || {};
   const ch = (k) => JSON.stringify(d[k]) !== JSON.stringify(s[k]);
-  const dirty = { map: ch('maps') || ch('game'), tiles: ch('tilesets') || ch('view') || ch('sprites') };
+  const dirty = { map: ch('maps') || ch('game'), tiles: ch('tilesets') || ch('view') || ch('sprites'), texts: ch('texts'), flags: ch('flags') };
   for (const b of document.querySelectorAll('#tabs [role=tab]')) b.classList.toggle('dirty', !!dirty[b.dataset.tab]);
   $('save').disabled = !st.dirty;
   $('undo').disabled = !st.pr.canUndo; $('redo').disabled = !st.pr.canRedo;
@@ -105,6 +115,7 @@ function onKey(e) {
   if (inField || !st.pr) return;
   if (ctrl && (k === 'z' || k === 'y')) { e.preventDefault(); undo(k === 'y' || e.shiftKey); return; }
   if (st.tab !== 'map' || !st.mapId) return;
+  if (k === 'escape' && st.pick) { st.pick = null; st.notify('select'); return; }
   const d = st.cells();
   if (ctrl && k === 'a') { e.preventDefault(); st.sel.all(); st.notify('select'); return; }
   if (k === 'escape') { st.sel.none(); st.notify('select'); return; }
@@ -136,6 +147,8 @@ async function init() {
   view = new View(right, st);
   new Inspector(right, st, { editTile: (ts, tile) => jump({ tileset: ts, tile }) });
   new Tiles($('tab-tiles'), st);
+  new Records($('tab-texts'), st, 'text', { jump });
+  new Records($('tab-flags'), st, 'flag', { jump });
   new Problems($('bottom'), $('badge'), st, { jump });
   st.on((r) => { if (st.pr && (r.has('project') || r.has('open'))) marks(); });
   $('badge').onclick = () => $('bottom').scrollIntoView({ behavior: 'smooth' });
@@ -230,7 +243,58 @@ async function testEdit() {
   $('walk').click();
   st.selectMap('main');
   await flush();
+  await testEvents(out, fail, at, key, text0);
   $('test').textContent = fail.length ? `test FAIL: ${fail.join('; ')}` : `test ok: ${out.join(', ')}`;
+}
+
+/** E2 part of the smoke test: add an event in the inspector, edit its form, pick a target cell in the grid, rename the
+ *  text it uses in the Texts tab (the events follow), the problems panel sees a broken reference, undo restores all. */
+async function testEvents(out, fail, at, key, text0) {
+  const cv = $('grid');
+  const click = (x, y) => { cv.dispatchEvent(new MouseEvent('mousedown', at(x, y))); window.dispatchEvent(new MouseEvent('mouseup', at(x, y))); };
+  click(6, 12);
+  await flush();
+  const ks = $('in-evkind');
+  ks.value = 'trap'; ks.dispatchEvent(new Event('change'));
+  $('in-evadd').click();
+  await flush();
+  const evs = () => st.pr.data.maps.main.events;
+  const last = () => evs()[evs().length - 1];
+  if (JSON.stringify(last()) !== JSON.stringify({ at: [6, 12], kind: 'trap', damage: [1, 3], text: 'sign' })) fail.push(`add event: ${JSON.stringify(last())}`);
+  const card = () => [...document.querySelectorAll('#in-events .evcard')].pop();
+  const min = card()?.querySelector('input[type=number]');
+  if (!min) fail.push('no damage field');
+  else { min.value = '2'; min.dispatchEvent(new Event('change')); await flush(); }
+  if (JSON.stringify(last().damage) !== '[2,3]') fail.push(`damage: ${JSON.stringify(last().damage)}`);
+  if (!/trap 2-3/.test($('gridinfo').textContent)) fail.push(`grid info: ${$('gridinfo').textContent}`);
+  // kind teleport, pick its target in the grid
+  const kind = card().querySelector('select.evkind');
+  kind.value = 'teleport'; kind.dispatchEvent(new Event('change'));
+  await flush();
+  const pick = card().querySelector('button.pick');
+  pick.click();
+  await flush();
+  click(10, 9);
+  await flush();
+  if (JSON.stringify(last()) !== JSON.stringify({ at: [6, 12], kind: 'teleport', map: 'main', to: [10, 9], dir: 'keep' })) fail.push(`pick: ${JSON.stringify(last())}`);
+  else out.push('event add / form / pick ok');
+  // Texts tab: rename "dart" -> "arrow": the trap at 4,10 follows; a dangling reference is a problem
+  showTab('texts'); st.sel_text = 'dart'; st.notify('tab'); await flush();
+  const tid = $('texts-id');
+  tid.value = 'arrow'; tid.dispatchEvent(new Event('change'));
+  await flush();
+  const trap = evs().find((e) => e.kind === 'trap');
+  if (trap?.text !== 'arrow' || !st.pr.data.texts.arrow) fail.push(`rename text: ${trap?.text}`);
+  const ti = evs().findIndex((e) => e.kind === 'trap');
+  st.pr.set(['maps', 'main', 'events', ti, 'text'], 'nothing');
+  await flush();
+  if (!new RegExp(`maps\\.main\\.events\\[${ti + 1}\\]\\.text: unknown text "nothing"`).test($('problems').textContent)) fail.push(`problems: ${$('problems').textContent.slice(0, 120)}`);
+  else out.push('texts tab rename + problems ok');
+  showTab('map');
+  for (let i = 0; i < 6; i++) key('z', true);
+  await flush();
+  if (st.pr.toToml() !== text0) fail.push('undo of the event edits');
+  else out.push('event undo ok');
 }
 
 init().catch((e) => { status(e.message, true); console.error(e); document.body.dataset.ready = 'error'; });

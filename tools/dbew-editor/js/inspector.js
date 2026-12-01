@@ -1,8 +1,10 @@
 // Map tab inspector (docs/specs/E1-dbew-editor.md 4.2): one form for the whole selection (a field whose value differs
-// between the selected cells shows "(mixed)"; setting it sets all), and the map properties. E1 fields: tile, item number
-// on the floor (content 0 ... 63), events as a raw type / param list, start cell + direction, automap marker.
+// between the selected cells shows "(mixed)"; setting it sets all), and the map properties. Fields: tile, item number
+// on the floor (content 0 ... 63), events (E2: one form per event, js/events.js), start cell + direction, automap marker.
 import * as C from '../../js/core/mapcells.js';
+import * as R from '../../js/core/dbewres.js';
 import { el, select, field } from './ui.js';
+import { eventCard, newEvent } from './events.js';
 
 const same = (vals) => vals.every((v) => JSON.stringify(v) === JSON.stringify(vals[0]));
 
@@ -49,23 +51,20 @@ export class Inspector {
       if (Number.isInteger(v) && v >= 0 && v <= 63) set((c) => { c.item = v; }, 'set item');
       else this.draw();
     };
-    // events (raw type / param list; E2 brings the event types)
+    // events (E2): one form per event of the (first) cell; editing sets the list for all selected cells
     const evs = cells.map((c) => c.events);
     const evMixed = !same(evs);
     const list = structuredClone(evs[0]);
-    const writeEvents = (l) => set((c) => { c.events = structuredClone(l); }, 'set events');
-    const rows = list.map((e, k) => {
-      const ty = el('input', { class: 'narrow', value: String(e.type), title: 'type: 1 ... 255 or enemy / teleport / exit / text (128 = level link)' });
-      const pa = el('input', { class: 'narrow', type: 'number', min: '0', max: '255', value: String(e.param ?? 0) });
-      const upd = () => {
-        const t = /^\d+$/.test(ty.value.trim()) ? parseInt(ty.value, 10) : ty.value.trim();
-        list[k] = { type: t, param: parseInt(pa.value, 10) || 0 };
-        writeEvents(list);
-      };
-      ty.onchange = upd; pa.onchange = upd;
-      return el('div', { class: 'evrow' }, ty, pa, el('button', { title: 'remove', onclick: () => { list.splice(k, 1); writeEvents(list); } }, '×'));
-    });
-    const addEv = el('button', { onclick: () => { list.push({ type: 4, param: 0 }); writeEvents(list); } }, '+ event');
+    const writeEvents = (l, label = 'set events') => set((c) => { c.events = structuredClone(l); }, label);
+    const at0 = [sel[0] % d.w, Math.floor(sel[0] / d.w)];
+    const rows = list.map((e, k) => eventCard(st, e, at0, {
+      n: k, count: list.length,
+      write: (neu) => { if (neu) list[k] = neu; else list.splice(k, 1); writeEvents(list, neu ? `edit ${neu.kind} event` : 'remove event'); },
+      move: (dd) => { const j = k + dd; [list[k], list[j]] = [list[j], list[k]]; writeEvents(list, 'move event'); },
+    }));
+    const kindAdd = select(R.KIND_NAMES.filter((k) => !R.KINDS[k].placeholder).map((k) => [k, k]), 'text', () => {});
+    kindAdd.id = 'in-evkind';
+    const addEv = el('button', { id: 'in-evadd', onclick: () => { list.push(newEvent(st.pr.data, kindAdd.value, st.mapId, at0[0], at0[1])); writeEvents(list, `add ${kindAdd.value} event`); } }, '+ event');
     // start / automap marker
     const one = sel.length === 1 ? sel[0] : -1;
     const st0 = rec.start || [0, 0];
@@ -81,9 +80,10 @@ export class Inspector {
       el('h2', {}, `Cells: ${sel.length} selected`),
       field('Tile', tileSel, editBtn),
       field('Item on the floor', item, el('span', { class: 'muted small' }, '0 = none, 1 … 63')),
-      el('div', { class: 'field' }, el('span', {}, 'Events'),
-        el('div', {}, evMixed ? el('div', { class: 'muted small' }, '(mixed) editing sets this list for all selected cells') : null,
-          ...rows, addEv, el('div', { class: 'muted small' }, 'type, param (128 = level link, param = link number)'))),
+      el('div', { class: 'field evfieldset' }, el('span', {}, 'Events'),
+        el('div', { class: 'evlist', id: 'in-events' }, evMixed ? el('div', { class: 'muted small' }, '(mixed) editing sets this list for all selected cells') : null,
+          ...rows, el('div', { class: 'toolbar' }, kindAdd, addEv),
+          st.pick ? el('div', { class: 'small pickhint' }, `click the ${st.pick.label} in the grid (Esc: cancel)`) : null)),
       field('Start', startCb, el('span', { class: 'small' }, one < 0 ? 'one cell only' : 'party starts here'), dirSel),
       field('Automap marker', markCb),
     );

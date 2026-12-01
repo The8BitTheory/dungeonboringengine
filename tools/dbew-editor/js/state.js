@@ -28,6 +28,8 @@ export class State {
     this.tab = 'map';
     this.tileset = null; this.tile = null;              // Tiles tab
     this.clip = null;                                   // copied cells (mapcells.js copy)
+    this.pick = null;                                   // event form: {label, cb(x, y)} = the next grid click picks a target cell
+    this.sel_text = null; this.sel_flag = null;         // Texts / Flags tab
     this.files = new Map();                             // pictures relative to the project file -> bytes (null: missing)
     this.am = null;                                     // {load, length} of build/wire/dbew.am, null: estimate
     this.d = {};                                        // derived data, cleared on every change
@@ -176,11 +178,13 @@ export class State {
   }
 }
 
-/** Place of a message (map / tile set): {map, x, y} | {tileset, tile} | {map} | null. */
+/** Place of a message (map / tile set / text / flag): {map, x, y} | {map, event} | {tileset, tile} | {text} | {flag} | {map} | null. */
 export function locate(msg) {
   let m = /^maps\.([A-Za-z0-9_-]+)/.exec(msg);
   if (m) {
     const at = { map: m[1] };
+    const ev = /^maps\.[A-Za-z0-9_-]+\.events\[(\d+)\]/.exec(msg);
+    if (ev) { at.event = +ev[1] - 1; return at; }
     const rc = /row (\d+), column (\d+)/.exec(msg);
     if (rc) { at.y = +rc[1] - 1; at.x = +rc[2] - 1; }
     const c = /cell (\d+)/.exec(msg);
@@ -189,6 +193,8 @@ export function locate(msg) {
   }
   m = /^tilesets\.([A-Za-z0-9_-]+)(?:\.([A-Za-z0-9_-]+))?/.exec(msg);
   if (m) return { tileset: m[1], tile: m[2] || null };
+  m = /^(texts|flags)\.([A-Za-z0-9_-]+)/.exec(msg);
+  if (m) return m[1] === 'texts' ? { text: m[2] } : { flag: m[2] };
   m = /^sprites\.([A-Za-z0-9_-]+)/.exec(msg);
   if (m) return null;
   return null;

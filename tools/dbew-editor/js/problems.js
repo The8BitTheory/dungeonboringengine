@@ -1,6 +1,8 @@
 // Problems and budget (docs/specs/E1-dbew-editor.md 3, 8): every error and warning of the project (validate) and of the
-// builder (dbewlayout.js checks; a click jumps to the map cell or the tile), the bank 1 data area as the builder packs
-// it, the VRAM level slots and the lib limits.
+// builder (dbewlayout.js checks, with the events / texts / flags of dbewres.js compile; a click jumps to the map cell,
+// the tile, the text or the flag), the bank 1 data area as the builder packs it (game.res included), the VRAM level
+// slots, the lib and template limits.
+import * as R from '../../js/core/dbewres.js';
 import * as L from '../../js/core/dbewlayout.js';
 import * as P from '../../js/core/project.js';
 import { el, hex } from './ui.js';
@@ -47,6 +49,7 @@ export class Problems {
         row('DWG', m.dwg, m.dmp - m.dwg, 'view geometry and styles'),
         row('DMP slot', m.dmp, m.dmpSlot, `largest level: ${big[0]}`),
         row('sprite sets', m.sw, swLen, lay.sws.map(([id]) => id).join(', ') || 'none'),
+        row('game.res', m.res, m.resLen, `${lay.res.compiled.texts.length} texts, ${lay.res.compiled.flags.length} flags, ${lay.res.compiled.events.length} events, ${lay.res.compiled.changes.length} tile changes; arrays: ${m.arrays} bytes of BASIC variables (warning above ${L.ARRAY_BUDGET})`),
         row('free', m.end, m.free, 'up to the frame buffer at $8000')),
       el('table', { class: 'budget' },
         el('tr', {}, el('th', {}, 'VRAM level slots'), el('th', {}, 'address'), el('th', {}, 'bytes'), el('th', {}, '')),
@@ -59,16 +62,19 @@ export class Problems {
   limits(lay) {
     const p = this.st.pr.data;
     const items = Math.max(0, ...lay.maps.map(([, mm]) => mm.content.filter((c) => c & 0x3F).length));
-    const par = Math.max(0, ...lay.maps.flatMap(([, mm]) => mm.events.map((e) => e.param)));
-    let nl = 0;
-    try { nl = L.links(lay.maps).length; } catch { /* in the problems */ }
+    const c = lay.res.compiled;
+    const perMap = Math.max(0, ...c.eo.slice(1).map((v, i) => v - c.eo[i]));
     const r = (k, v, lim) => el('tr', { class: v > lim ? 'over' : '' }, el('td', {}, k), el('td', { class: 'num' }, String(v)), el('td', { class: 'num' }, String(lim)));
     return el('table', { class: 'budget' },
       el('tr', {}, el('th', {}, 'lib limits'), el('th', {}, 'now'), el('th', {}, 'max')),
       r('sprite sets', Object.keys(p.sprites || {}).length, L.LIMITS.spriteSets),
       r('cells with an item (largest map)', items, L.LIMITS.itemsPerMap),
       r('objects in the object list', 0, L.LIMITS.objects),
-      r('event param', par, L.LIMITS.eventParam),
-      r('level link ends', nl, L.LIMITS.links));
+      r('events (largest map; DMP param = local index)', perMap, R.RLIMITS.eventsPerMap),
+      r('events in all (game.res)', c.events.length, R.RLIMITS.events),
+      r('texts', c.texts.length, R.RLIMITS.texts),
+      r('flags', c.flags.length, R.RLIMITS.flags),
+      r('tile changes', c.changes.length, R.RLIMITS.changes),
+      r('BASIC variable bytes of the arrays', lay.mem.arrays, L.ARRAY_BUDGET));
   }
 }

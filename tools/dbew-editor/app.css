@@ -56,7 +56,22 @@ canvas { image-rendering: pixelated; display: block; }
 .viewcard .toolbar { margin: 0 0 8px; }
 .field { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
 .field > span:first-child { min-width: 120px; color: var(--muted); font-size: 13px; }
-.evrow { display: flex; gap: 4px; margin-bottom: 4px; }
+.evlist { display: flex; flex-direction: column; gap: 6px; min-width: 300px; }
+.evcard { border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+.evhead { display: flex; gap: 4px; align-items: center; }
+.evhead .grow { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.evmark { display: inline-block; min-width: 16px; text-align: center; color: #fff; border-radius: 3px; font: 11px var(--mono); padding: 1px 2px; }
+.evfield, .evchange { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 3px 0 0 20px; font-size: 13px; }
+.evfield > span:first-child { min-width: 78px; color: var(--muted); }
+.evfield select { max-width: 230px; }
+.pickhint { color: var(--accent); }
+#grid.picking { cursor: crosshair; }
+table.records td.bad, .msgprev.bad { color: var(--err); }
+.msgprev { font: 13px/1.25 var(--mono); background: #000; color: #fff; padding: 4px 6px; margin: 0; min-width: 37ch; }
+.recform { min-width: 360px; max-width: 520px; }
+.users { margin: 0; padding-left: 16px; }
+.users li.link { cursor: pointer; text-decoration: underline dotted; }
+textarea { font: 13px var(--mono); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 .flags { display: flex; flex-wrap: wrap; gap: 4px 12px; max-width: 360px; }
 .flag { font-size: 13px; }
 .face { display: inline-flex; gap: 3px; align-items: center; font-size: 12px; }
