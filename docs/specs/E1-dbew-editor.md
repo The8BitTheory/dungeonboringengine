@@ -21,7 +21,7 @@ not the textured DBE). Decisions already made (2026-12-01):
 | U13 | The editor holds the **values** (extra fields); the build writes them into **predefined arrays** with fixed names (e.g. item stats: first index = item id, second = field: 0 damage, 1 armour, 2 price …). The engine's **loader fills them during engine init** (ideally the set-up loader, so no resident memory is lost); after init all arrays are filled; the documentation lists them. |
 | U14 | Pictures are separate files (referenced from the TOML); `game.bas` is a separate file and must compile with Blitz!. |
 | U15 | **Texts out of the program code** as far as possible: everything narrative or defined in the editor certainly; short texts in the code are acceptable. |
-| U16 | The **loader creates the arrays** itself (no `DIM` in `game.bas`; sizes follow the data). Blitz! internals: `~/git/blitz-compiler/blitz128`. |
+| U16 | The **loader creates the arrays** itself (no `DIM` in `game.bas`; sizes follow the data), ideally **through BASIC's own DIM** with the dimensions read from the resource file first; alternatively engine init has BASIC execute the DIM, again from the resource file. Blitz! internals: `~/git/blitz-compiler/blitz128`. |
 | U17 | Where texts appear (message line, popup) is decided by the game's BASIC code, not by the engine. |
 | U18 | Texts are printed with VDC-BASIC `VMP`, so they reach BASIC as **string arrays** filled by the loader (names, messages); ideally the descriptors point into the text resource (no copy in the string heap). |
 
