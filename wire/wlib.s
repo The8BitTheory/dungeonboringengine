@@ -1027,10 +1027,10 @@ snd_view:
         plp
 @r:     rts
 snd_voff: .byte 0, 7, 14
-; built-in sounds (PAL, frequency register = Hz * 17.03): step "tock" triangle 900 Hz, decay 24 ms; turn "tick" triangle
-; 2 kHz, decay 6 ms (lighter)
-snd_tab:.byte   <15327, >15327, 0, 0, $10, $01, $00
-        .byte   <34060, >34060, 0, 0, $10, $00, $00
+; built-in sounds (no tone, noise): step = short dark noise thump (frequency $0800, attack 2 ms, decay 6 ms); turn =
+; bright noise swish that swells and fades (frequency $6000, attack 24 ms, decay 6 ms, no hard onset)
+snd_tab:.byte   $00, $08, 0, 0, $80, $00, $00
+        .byte   $00, $60, 0, 0, $80, $30, $00
 snd_on: .byte   0               ; SNDSET X
 snd_vo: .byte   14              ; voice offset (voice 3)
 snd_tp: .word   snd_tab

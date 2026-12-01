@@ -2352,10 +2352,12 @@ clears it. Blocked moves, further frames, the level change view and VIEWs withou
 on: **20 SNDSET** X = 0 off (default) / 1 on (sets the SID volume `$D418` to 15, filters off), Y = SID voice 1 ... 3 (0 = 3),
 P0 = sound table in bank 1 below `$D000` (0 = built-in; 2 x 7 bytes, step then turn: frequency lo / hi, pulse width lo /
 hi, control without gate, AD, SR); A = 6 for X > 1 or Y > 3. Notes without sustain that die away; each sound restarts the
-voice (gate off, envelope, gate on). Built-in: step triangle 900 Hz (register 15 327), AD `$01` (decay 24 ms); turn
-triangle 2 kHz (34 060), AD `$00` (6 ms). Code and data in XFER (below `$D000`, I/O on for the SID writes, interrupts
+voice (gate off, envelope, gate on). Built-in (revised after listening: less ringing, steps not tones, the turn a swish
+without a hard onset): step noise, frequency `$0800`, AD `$00` (attack 2 ms, decay 6 ms: a short dark thump); turn noise,
+frequency `$6000`, AD `$30` (attack 24 ms, decay 6 ms: a bright swish that swells and fades). First version: triangle
+900 Hz / 2 kHz. Code and data in XFER (below `$D000`, I/O on for the SID writes, interrupts
 off): XFER `$B000–$B3D6` (41 bytes free); MOVE / VIEW hooks in XTRA (+20 bytes); CODE +2 (functab). demo.bas 208 switches
-it on (voice 3). Test: `vice_demo.js --sound` watches the stores to `$D40F` (voice 3 frequency hi: `$3B` step, `$85`
+it on (voice 3). Test: `vice_demo.js --sound` watches the stores to `$D40F` (voice 3 frequency hi: `$08` step, `$60`
 turn) and compares the sounds per prompt with the model's successful moves (WSAD step, QET turn): default 72/72 (Blitz!
 and interpreted), `--burst 3` 25/25 (one sound per move also without frames), levels 83/83, levelmap 21/21; reference
 demo 72/72, sim_view all ok, vice_wire all equal. How it sounds is for the user to judge (not measured).

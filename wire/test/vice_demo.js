@@ -312,7 +312,7 @@ async function runVice(disk, boot, port, outdir) {
       }
       if (SOUND && pc !== GETIN && pc !== STOPSCAN) {           // watchpoint: a store to $D40F (A = frequency hi)
         const ra = /\.;[0-9a-f]{4} ([0-9a-f]{2})/.exec(await m.cmd('r'));
-        snd.push(ra[1] === '3b' ? 'S' : ra[1] === '85' ? 'T' : '?' + ra[1]);
+        snd.push(ra[1] === '08' ? 'S' : ra[1] === '60' ? 'T' : '?' + ra[1]);
         continue;
       }
       if (escArmed && pc !== GETIN) {                             // --esc: watchpoint on NDX ($D0): a key was put in (or taken)
