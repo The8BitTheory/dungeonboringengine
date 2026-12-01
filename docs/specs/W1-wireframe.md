@@ -2354,7 +2354,7 @@ P0 = sound table in bank 1 below `$D000` (0 = built-in; 2 x 7 bytes, step then t
 hi, control without gate, AD, SR); A = 6 for X > 1 or Y > 3. Notes without sustain that die away; each sound restarts the
 voice (gate off, envelope, gate on). Built-in (revised after listening: less ringing, steps not tones, the turn a swish
 without a hard onset): step noise, frequency `$0800`, AD `$00` (attack 2 ms, decay 6 ms: a short dark thump); turn noise,
-frequency `$6000`, AD `$30` (attack 24 ms, decay 6 ms: a bright swish that swells and fades). First version: triangle
+frequency `$6000`, AD `$20` (attack 16 ms, decay 6 ms: a bright swish that swells and fades; 24 ms was too long). First version: triangle
 900 Hz / 2 kHz. Code and data in XFER (below `$D000`, I/O on for the SID writes, interrupts
 off): XFER `$B000–$B3D6` (41 bytes free); MOVE / VIEW hooks in XTRA (+20 bytes); CODE +2 (functab). demo.bas 208 switches
 it on (voice 3). Test: `vice_demo.js --sound` watches the stores to `$D40F` (voice 3 frequency hi: `$08` step, `$60`
