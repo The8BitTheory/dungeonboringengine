@@ -525,5 +525,16 @@ for (const mode of [0, 1]) {
   if (errs.length) { fails += errs.length; console.log(`FAIL ${name} build loader: ${errs.join('; ')}`); }
   else console.log(`${name} build: loader (first VIEW clears it, then E_NOLDR, reload works) ok`);
 }
+// SETITEM (dbew): content = old & $C0 | X (automap bits 6 / 7 stay); cell outside the map: A = 6
+for (const mode of [0, 1]) {
+  const name = mode ? 'double' : 'hires';
+  const sc = new Scene().seg(DMP_AT, dmp).call(0).call(1, 0, 0, [DMP_AT, 0, 0, 0])
+    .call(16, 0xC0, 0, [0, 0, 0, 0]).call(16, 5, 0, [0, 0, 0, 0]).call(5, 0, 0, [0, 0, 0, 0])
+    .call(16, 1, 0, [m.width * m.height, 0, 0, 0]);
+  const it = (await run(prgOf(mode), sc, 0)).items;
+  const got = [it[2].a, it[3].a, it[4].a, it[4].y, it[5].a].join();
+  if (got !== '0,0,0,197,6') { fails++; console.log(`FAIL ${name} build SETITEM: A, A, A, content, A = ${got} (want 0,0,0,197,6)`); }
+  else console.log(`${name} build: SETITEM keeps bits 6 / 7, range check ok`);
+}
 console.log(fails ? `FAILED: ${fails}` : 'all ok');
 process.exit(fails ? 1 : 0);

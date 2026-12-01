@@ -2049,3 +2049,12 @@ automap on screen. Times (VICE, Blitz): key M 648-661 ms (2 × save, 2 × AMDRAW
 ≈ +3 ms per key. `--tour levels` 83/83 equal (mean 502 ms). Z64K shots after the keys 1, 26, 33 of the automap tour
 checked by eye. Key hook builds: a `getkey` outside lines 2000 / 6950 now fails the build (the popup reads its key
 through `gosub 6950`; a first version waited forever in Z64K).
+
+## SETITEM keeps the automap bits (2026-12-01)
+
+The memory review (docs/analysis/memory-review.md, A-minor-1) found that SETITEM stores X as the whole content byte,
+so placing or removing an item cleared "seen" (bit 6) and the marker (bit 7). The vector engine is the jam engine, so
+dbew now differs from DBE here: **dbew SETITEM writes content = old & $C0 | X** (X can set bits 6 / 7 but never clears
+them; clearing needs a new function or MAPINIT). `engine/map.s` `.ifdef WIRE`; the routine lives in XTRA (CODE was
+full): CODE -10 bytes (now 14 free), XTRA +35 bytes (452 free). DBE keeps the plain store: `dbe0.2.lib` md5 unchanged
+(2757b277…). Test: sim_view.js "SETITEM keeps bits 6 / 7" (both builds: $C0 then 5 -> CELL content $C5; cell W·H -> A = 6).

@@ -697,10 +697,30 @@ f_setcell:
         jcs     range
 @in:    ldy     #0
         beq     setl
+.ifdef WIRE
+; dbew: SETITEM keeps the automap bits of the content byte (content = old & $C0 | X; X sets bits 6 / 7 but never
+; clears them). Resident in XTRA because CODE is full; DBE (dbe0.2.lib) keeps the plain store below.
+        .segment XTRASEG
 f_setitem:
         lda     map_ok
         jeq     e_state
         ldy     #2
+        jsr     cell_range
+        jcs     range
+        jsr     getcell
+        ldy     #0
+        lda     (ZP0),y
+        and     #$C0
+        ora     argx
+        sta     (ZP0),y
+        jmp     ok
+        .segment LIBSEG
+.else
+f_setitem:
+        lda     map_ok
+        jeq     e_state
+        ldy     #2
+.endif
 setl:   jsr     cell_range
         jcs     range
         jsr     getcell
