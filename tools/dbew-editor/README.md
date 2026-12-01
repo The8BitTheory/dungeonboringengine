@@ -7,7 +7,7 @@ the core modules of `tools/js/core` directly and runs offline from the repositor
 ## Open
 
 ```sh
-python3 -m http.server            # any static web server in the repository root
+python3 -m http.server --bind 127.0.0.1   # repository root; only this machine (without --bind: all interfaces)
 ```
 
 Open `http://localhost:8000/tools/dbew-editor/` in Chrome or Edge (File System Access API), click **Open project
