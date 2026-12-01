@@ -27,6 +27,23 @@ game decision of its own (not part of this plan). M5 (MAPINIT resident) still re
 | `$B400–$DFFF` | CODE, 63 bytes free | render code only, about 1.2 KB free |
 | loader `dbew.ini` | INIT, MAPINIT, GEOMSET, SPRITESET | without MAPINIT: one disk load less per level change |
 
+## Phase 0 results (2026-12-01)
+
+- **BASIC variable use** (measured on build 024 code, Blitz! and interpreted, default / levels / automap tours; two RAM
+  init patterns, BASIC pointers `$2D–$3A` at every prompt; the Blitz! runtime keeps them valid too):
+
+  | | Blitz! | interpreted |
+  |---|---|---|
+  | variables + arrays (VARTAB..STREND) | `$0400–$08EA`, 1 259 B (arrays about 1 000 B, DIMmed once) | `$0400–$08BC`, 1 213 B |
+  | string peak (down from `$2BFF`, levels tour, mostly garbage before collection) | 1 767 B (lowest `$2519`) | 1 812 B (lowest `$24EC`) |
+  | live strings after init | about 443 B | about 340 B |
+  | total | about 3 030 B | about 3 025 B |
+
+  With the end at `$2000`: about 4.1 KB of the 7 168 bytes stay free; garbage collection only runs earlier (time not
+  measured). Not covered: quit and error exits, larger levels / more monsters, new DIMs. Verdict: **M3 goes ahead.**
+- Build id over all segments (3971c51, E_NOLO = 11); sim65 test of AMDRAW `wire/test/sim_amap.js` (189 scenes, all
+  equal); W1 spec section 8 current (build 024/025).
+
 ## Phases
 
 Each phase is its own commit with a numbered demo build.
