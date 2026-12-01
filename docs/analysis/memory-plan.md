@@ -58,6 +58,11 @@ game decision of its own (not part of this plan). M5 (MAPINIT resident) still re
   CODE 1 803 bytes free (was 63), XTRA 1 042 (8 KB area), loader 1 257 bytes (was 1 946), bank 1 data area 5 040 bytes free in
   one block (was 4 holes), level change without loading the loader; BASIC variables 7 168 bytes (about 3 KB used).
 
+- **Review 2 changed the layout** (build 032, `docs/analysis/memory-review2.md`, decisions S2 / S3): dbew.am now lies
+  directly behind dbew.x, the data start right behind it (no fixed `$4000` / `$4600`), `rpose` / `w2pose` are back in CODE,
+  the build id is a weighted sum. Current numbers: CODE 1 109 bytes free, data area 7 217 bytes free (W1 spec section 8 and
+  "Review 2 follow-up"). The CODE / XTRA / `$4000` / `$4600` / 5 040 figures above record the state of builds 026-030.
+
 ## Phases
 
 Each phase is its own commit with a numbered demo build.

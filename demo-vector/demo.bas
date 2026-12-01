@@ -1,7 +1,7 @@
 # Vector demo game (demo-vector/README.md), started 2026-11-29 as a copy of the wireframe demo demo/wire/demo.bas (tag dbew-0.1).
 # Needs VDC-BASIC v3 (BOOT) for the frame around the view and dbe0.2.stub / dbew.lo (bank 0 $1300) / dbew.lib (bank 1 $9F40) /
 # dbew.ini (set-up loader, bank 1 $8000: INIT, GEOMSET, SPRITESET; the first VIEW clears it, a later set-up loads it again; MAPINIT is resident, a level change needs no loader).
-# dbew.x (bank 1 $2000-$3FFF, resident code: abyss, ladders, shades, ...) lies above the BASIC variables: line 1 ends them at $2000 (was $4000; $3800 until the ladders, $2C00 until 2026-12-01).
+# dbew.x (bank 1 from $2000, about 6.5 KB: resident code incl. map functions; dbew.am and then the data DWG / DMP slot / sprite set follow directly behind it, addresses in line 16) lies above the BASIC variables: line 1 ends them at $2000 (was $4000; $3800 until the ladders, $2C00 until 2026-12-01).
 # Runs in FAST (2 MHz) all the time (80 columns only). W3 sprites: lines marked @S: exist only in the build with goblins (build.js default, --nosprites removes them), lines marked @N:
 # only without. RUN/STOP does not break and types ESC (27, so VICE can keep its PC ESC -> RUN/STOP mapping): DBE keyboard
 # helper dbe0.2.keys (bank 0 $0F90, engine/keys.s), line 21 sys 3984,3; 8995 restores the Kernal vectors (sys 3984,0) on quit
@@ -37,7 +37,7 @@
 207 f=17:x=1:y=1:p0=0:p1=0:gosub 9500:if a<>0 then 9100
 210 f=12:x=0:y=0:p0=mg:p1=65535:gosub 9500:if a<>0 then 9100
 220 poke 3076,0:poke 3077,128:poke 3078,0:poke 3079,136:f=15:x=0:y=0:p0=0:p1=16384:gosub 9500:if a<>0 then 9100
-# SPRITESET (set 0 = goblin at $4800; 255 = not in the lib yet: go on), 2 goblins (design: at most 2 monsters) with fixed routes (data 620-640) and the object
+# SPRITESET (set 0 = goblin at ms; 255 = not in the lib yet: go on), 2 goblins (design: at most 2 monsters) with fixed routes (data 620-640) and the object
 # list ($0C50: count, $0C51: 6 bytes each: cell, set 0, direction $FF, phase (fc + g) and 3, sub-position centre) as in demo/demo.bas
 @S:221 f=9:x=0:y=0:p0=ms:p1=0:gosub 9500:if a<>0 and a<>255 then 9100
 @S:222 ng=2:dim rl(1),rt(1,15),gi(1)
@@ -103,7 +103,7 @@
 6930 gosub 6950:py=-(k$="Y")
 6940 for pg=0 to 1:b=pg*16384+8966:a=32768+pg*2048+1126:vmc pg*1024+45056,b,28,32,80:vmc pg*128+47104,a,28,4,80:next:return
 6950 getkey k$:return
-# Level change to link lk: load the map and the set-up loader (the first VIEW cleared it), MAPINIT, SETPOS at the target;
+# Level change to link lk: load the map (MAPINIT is resident, no loader needed), MAPINIT, SETPOS at the target;
 # goblins only on the main level (MAPINIT empties the object list); keys typed ahead are dropped
 7000 c=lp(lk):d=ld(lk):if d=255 then d=dr
 7010 mi=lt(lk):bload(m$(mi)),b1,u8:if ds<>0 then 9100

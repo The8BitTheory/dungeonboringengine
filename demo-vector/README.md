@@ -32,7 +32,7 @@ user decision "B": with rungs; spec "Ladders"); stepping onto one changes the le
 type 128 with the link number as parameter, once in each of two maps; `build.js` pairs them (`links`) and writes the table
 into demo.bas (DATA 650 ...): the target of stairs is their one walkable neighbour, facing away from them; the target of a
 ladder is the ladder cell itself, the direction stays. demo.bas 7000-7120: link lookup per step, level change =
-`bload` of the DMP (all at $4000) and of `dbew.ini` (the set-up loader, cleared by the first VIEW), MAPINIT, SETPOS, VIEW;
+`bload` of the DMP (all into the one DMP slot; MAPINIT is resident, no loader needed), MAPINIT, SETPOS, VIEW;
 goblins only on the main level (MAPINIT empties the object list); keys typed ahead are dropped. Before the change a
 popup asks (demo.bas 6900-6950, "GO DOWN?  (Y/N)" etc.; the covered area is saved and restored with VDC block copies;
 spec "Level question popup"). All screen texts and docs are in English (user rule). Tile indices of the maps
@@ -52,10 +52,10 @@ camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASI
   perspective inside a face); panels (window, grating) without reveal faces. VICE tour 340 ms per animated key
   (with the position line, abyss in view on the tour).
 - Abyss: simplified look "C" (rim + short strokes at the far corners, `[abyss] stroke = 0.3`; spec "Abyss"), lib code
-  in dbew.x at bank 1 $2C00 (demo.bas ends the BASIC variables at $2C00; $3800 before the ladders). Views at the pit ~210 000-230 000 cycles
+  in dbew.x (bank 1 from $2000; demo.bas ends the BASIC variables at $2000). Views at the pit ~210 000-230 000 cycles
   per frame (normal ~120 000). Floor pixels (dots, abyss lines) are coloured by their floor distance (spec "Floor colours").
 - Levels: stairs (doorway look A) and ladders (look B, hatch + ladder with rungs) to two small levels above and below
-  (section "Levels" above). Ladder and shade code in dbew.x (now 5 KB at $2C00-$3FFF, BASIC variables end at $2C00). A
+  (section "Levels" above). Ladder and shade code in dbew.x (now part of dbew.x at $2000-$3937, BASIC variables end at $2000). A
   ladder in view costs ≈ 45 000 cycles per frame (rails and rungs as plain runs); VICE sprite tour 378 ms per animated
   key (the ladder at 9,8 is in view on the tour).
   A level change in VICE 400-550 ms (stairs) / 900-1230 ms (ladder: the step's frames too), disk loads included (a3af4c9,
@@ -66,7 +66,7 @@ camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASI
   horizontal lines" and "Pre-rendered pattern faces via VMC / VCL"): a fast horizontal line path (prototype, rejected),
   pre-rendered pattern faces composed by VMC / VCL (≈ −28 % on frontal stairs, ≈ 2 % averaged over this map's views);
   scripts in wire/proto/vmc/, popup / journal mockups wire/proto/mockups.mjs.
-- Automap (2026-11-30): module dbew.am (bank 1 $5800, AMINIT F 17 / AMDRAW F 18, spec "Automap module dbew.am"); key M
+- Automap (2026-11-30): module dbew.am (bank 1 right behind dbew.x, `$3938`; the address follows from the build, AMINIT F 17 / AMDRAW F 18, spec "Automap module dbew.am"); key M
   shows the explored map (mode 1, radius 1) as a popup over the view, any key closes it. Seen cells are lost when a level
   is loaded again (no working copy). Test: `vice_demo.js ... --tour automap`.
 - Rules: all screen texts and docs in English (user, 2026-11-30); Blitz! sorts BASIC lines, the interpreter (key hook

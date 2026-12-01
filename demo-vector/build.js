@@ -3,7 +3,7 @@
 // build/demo-vector/ with the disk vector-demo-NNN.d81 (NNN = build index, see below).
 //   node demo-vector/build.js [--view FILE] [--nostyles] [--keys STRING]   (view default demo-vector/view.toml, maps MAPS below)
 //   --nosprites no goblins: demo.bas without the @S: lines (W3 sprite set, SPRITESET, object list); default: sprites on, goblin.sw
-//               ($4800, built from build/demo/art/goblin.png which this script generates with DBE's makeGoblinPng) on the disk
+//               (placed by the data packing below, built from build/demo/art/goblin.png which this script generates with DBE's makeGoblinPng) on the disk
 //   --nostyles  DWG without the [styles] table (until W2 exists in the assembly renderer)
 //   --nocolor   DWG without the [color] table (W5 depth colours; the view then stays white on black)
 //   --blitz     Blitz! compilation (improved runtime, --fastmath auto; disk vector-demo-blitz-NNN.d81)
@@ -12,8 +12,8 @@
 // ("vector demo NNN"). Test builds (build() from vice_demo.js: key hook, trap exit) keep their fixed names.
 //   --keys S    key hook build for tests: demo.bas takes the keys from S (W S A D Q E T, no X) instead of GETKEY and ends
 //               with the debug cartridge ($D7FF = 0) when they are used up (disk vector-demo-keys.d81)
-// Files: boot (VDC-BASIC v3 boot loader with RUN"DEMO"), vdcbasic3, dbe0.2.stub, dbe0.2.keys (keyboard helper), dbew.lib, dbew.lo, dbew.ini (set-up loader), dbew.x (bank 1 $2000), dbew.am (automap module, bank 1 $5800), demo (demo.bas
-// tokenized from $4001), demo.dmp / up.dmp / down.dmp (the levels, map.toml / map-up.toml / map-down.toml, all at $4000), wire.dwg ($6000).
+// Files: boot (VDC-BASIC v3 boot loader with RUN"DEMO"), vdcbasic3, dbe0.2.stub, dbe0.2.keys (keyboard helper), dbew.lib, dbew.lo, dbew.ini (set-up loader), dbew.x (bank 1 $2000), dbew.am (automap module, bank 1 right behind dbew.x; the address follows from the build), demo (demo.bas
+// tokenized from $4001), demo.dmp / up.dmp / down.dmp (the levels, map.toml / map-up.toml / map-down.toml, one common DMP slot), wire.dwg. The bank 1 data (DWG, DMP slot, sprite set) is packed behind dbew.am; the addresses are generated (line 16 of demo.bas).
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -71,7 +71,7 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
   const files = { 'wire.dwg': join(out, 'wire.dwg') };
   for (const [f, b] of dmps) { files[f] = join(out, f); writeFileSync(files[f], b); }
   let sw = null;
-  if (sprites) {                                        // goblin set: png from the DBE demo build, SW v1 at $4800
+  if (sprites) {                                        // goblin set: png from the DBE demo build, SW v1 at mem.sw
     const png = join(ROOT, 'build', 'demo', 'art', 'goblin.png');
     mkdirSync(dirname(png), { recursive: true });
     makeGoblinPng(png);
@@ -112,7 +112,7 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
   return { disk, files, cfg, dwg, map: m, maps, sw, sprites, index, mem };
 }
 
-/** Maps of the demo: DMP file on the disk (all load at $4000), TOML source; index 0 = the main level (start). */
+/** Maps of the demo: DMP file on the disk (all load into the one DMP slot, mem.dmp), TOML source; index 0 = the main level (start). */
 export const MAPS = [['demo.dmp', 'map.toml'], ['up.dmp', 'map-up.toml'], ['down.dmp', 'map-down.toml']];
 const LINK = 128;                                       // event type of a level link (param = link number, 1 ... 255)
 

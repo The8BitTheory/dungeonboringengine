@@ -111,8 +111,9 @@ low_start:
 ; clears $8000-$9F3F, after that the set-up functions return E_NOLDR until the file is loaded again (spec "Set-up loader").
 ; Header: "DBW", version, BUILD_ID (= entry+3 ... entry+8: ldrcall compares the 6 bytes), then the function table
 ; indexed by 2 F (addresses - 1).
-; BUILD_ID (end of this file): 16-bit sum of the end addresses of every segment of the build, so a file of another build
-; (dbew.x, dbew.am, dbew.ini, dbew.lo) is refused as soon as any segment of the build changed its length.
+; BUILD_ID (end of this file): 16-bit weighted sum (odd weights 1 ... 15 / 17) of the end addresses of every segment of the build,
+; so a file of another build (dbew.x, dbew.am, dbew.ini, dbew.lo) is refused as soon as any segment changed its length,
+; also when code only moved between two segments.
         .segment XTRASEG
 xtra_sig:.byte  "DBW", WBW_VERSION    ; dbew.x: same 6 bytes as entry+3 (INIT compares them)
         .word   BUILD_ID

@@ -691,7 +691,7 @@ f_cell: lda     map_ok
 ; SETITEM: content = old & ($C0 EOR Y) | X. Y = automap bits to clear: 0 keeps 6 "seen" and 7 marker (X may set them),
 ; $40 clears "seen", $80 the marker, $C0 both (content = X); other bits of Y must be 0.
 .ifdef WIRE
-        .segment XTRASEG        ; dbew: the same code, resident in XTRA (CODE is full)
+        .segment XTRASEG        ; dbew: the same code, resident in XTRA (cold code, since the memory plan; rpose / w2pose are back in CODE)
 .endif
 f_setitem:
         ldy     #2              ; layer: 2 content (SETITEM), 0 tile (SETCELL)

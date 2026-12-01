@@ -614,7 +614,7 @@ lvr_m:  lda     zxb
         inc     lra
         jmp     lvr_l
 lvr_x:  rts
-        .segment XFERXSEG       ; (code space: dbew.x is full)
+        .segment XFERXSEG       ; (code space: placed here when dbew.x was full; XTRA has room again since the memory plan, not moved)
 ; C = 1 if column X (0 ... NC - 1) shows the ladder: no surface, or wbuf[x] <= Wc
 lvis:   lda     idb,x
         beq     :+
