@@ -19,6 +19,8 @@
 //            the rest of the group after a blocked move (demo.bas empties the buffer then)
 //   --z64k   no monitor: key hook disks (build.js --keys), one Z64K run per checkpoint (keys up to it), the VDC frame at the end
 //            is dumped by wire/test/Z64KShot.java (reflection) and written as PNG to DIR (default build/demo/wire/shots).
+//   --stop   RUN/STOP held down from the first prompt on (after every keyboard scan of the Kernal IRQ, $F65D: $91 = $7F);
+//            demo-vector ignores it (STOP vector $0328 -> $0FFD), so the tour must still reach every prompt.
 // Time per key: monitor stopwatch from the key to the next prompt (clocks = us at 1 MHz; the demo runs the moves with FAST).
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -80,6 +82,8 @@ function spriteTour(map) {
 
 let KEYS = (opt('keys', opt('tour') === 'levels' ? LEVEL_TOUR : opt('tour') === 'automap' ? AM_TOUR : TOUR)).toUpperCase();
 const STYLES = flag('styles');
+const STOPKEY = flag('stop');                           // --stop: RUN/STOP held down all the time (Kernal UDTIM: $91 = $7F after every scan, $F65D); the game must ignore it
+const STOPSCAN = 0xF65D;                                // rts of the Kernal keyboard scan, right after sta $91 (kernal 318020-05)
 const BLITZ = flag('blitz');                            // Blitz! compilation of demo.bas (no BASIC line in $3B/$3C: every GETIN with an empty buffer is the prompt)
 const SPRITES = flag('sprites');                      // W3: goblins (default off until the assembly renderer draws sprites)
 const BURST = parseInt(opt('burst', '1'), 10);    // --burst N: N keys at once into the keyboard buffer (type-ahead; a blocked move empties it)
@@ -285,6 +289,7 @@ async function runVice(disk, boot, port, outdir) {
         m.send('quit\n');
         return;
       }
+      if (pc === STOPSCAN) { await m.cmd('> 0091 7f'); continue; }
       if (pc !== GETIN) continue;
       await m.cmd('bank ram00');
       if ((await m.mem(0xD0))[0]) continue;                       // a key is in the buffer: GETIN fetches it
@@ -298,6 +303,7 @@ async function runVice(disk, boot, port, outdir) {
       await m.cmd(`bsave "${vramf}" 0 0000 ${(VTOP - 1).toString(16)}`);
       await m.cmd('bank ram00');
       res.prompts.push({ i, cyc, show, vram: new Uint8Array(readFileSync(vramf)) });
+      if (STOPKEY && i < 0) { const v = await m.mem(0x328, 2); res.stopvec = v[0] | (v[1] << 8); await m.bp(STOPSCAN); }   // held from the first prompt on (it would stop the boot)
       i++;
       if (i >= GROUPS.length) { m.send('quit\n'); return; }
       const g = GROUPS[i];
@@ -416,6 +422,7 @@ async function main() {
   const port = await pickPort();
   const dir = db.OUT;
   const res = await runVice(build.disk, join(dir, 'boot.prg'), port, dir);
+  if (STOPKEY) console.log('RUN/STOP held: STOP vector at the first prompt $' + (res.stopvec ?? 0).toString(16).toUpperCase());
   if (res.errors.length) console.log(`BASIC error ${JSON.stringify(res.errors)}`);
   const exp = GROUPS.length + 1;
   if (res.prompts.length !== exp) console.log(`ERROR: ${res.prompts.length} prompts, expected ${exp}`);

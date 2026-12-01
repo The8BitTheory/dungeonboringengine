@@ -18,7 +18,9 @@ Build: `node demo-vector/build.js --blitz` (every build from the command line ge
 runnable d81 with the index in its name). Test: `node wire/test/vice_demo.js --game demo-vector --blitz --sprites --styles`
 (key tour, both VRAM pages compared with the model, ms per animated key; `--z64k --shots DIR --at 0,11,22` for screenshots).
 The test's goblin model reads the routes from `demo.bas` (DATA lines 620–630); game logic that changes the goblins or the
-map at run time needs the test model extended along with it. Keys are read only in lines 2000 and 6950 (`gosub 6950`
+map at run time needs the test model extended along with it. RUN/STOP is ignored (2026-12-01): line 11 points the Kernal STOP vector `$0328`
+to a 3-byte routine at `$0FFD` ("not pressed"), line 8995 restores it on quit and errors; test `vice_demo.js ... --stop`
+(RUN/STOP held from the first prompt on; the reference demo without the redirect stops after the first key). Keys are read only in lines 2000 and 6950 (`gosub 6950`
 elsewhere): the key-hook build for Z64K replaces exactly these two `getkey`s, and `build.js` refuses any other. `--tour levels`: a tour through all level links (ladder down
 and back, stairs down and back, stairs up and back, ladder up and back); the test model changes the level as demo.bas does.
 
