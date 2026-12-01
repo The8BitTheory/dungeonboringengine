@@ -3,15 +3,16 @@
 # dbew.ini (set-up loader, bank 1 $8000: INIT, MAPINIT, GEOMSET, SPRITESET; the first VIEW clears it, a later set-up loads it again).
 # dbew.x (bank 1 $2C00-$3FFF, resident code: abyss, ladders, shades) lies below the BASIC variables: line 1 ends them at $2C00 (was $4000; $3800 until the ladders).
 # Runs in FAST (2 MHz) all the time (80 columns only). W3 sprites: lines marked @S: exist only in the build with goblins (build.js default, --nosprites removes them), lines marked @N:
-# only without. RUN/STOP is ignored: line 11 points the Kernal STOP vector ($0328) to $0FFD (lda #1: rts = "not pressed",
-# set by one SYS to a small routine at $0FF2 so that no STOP check sees a half-set vector); 8995 restores it on quit and errors. Keys: W forward, S back, A/D sideways, Q/E turn, T turn around, M automap, X quit. Every move is animated (MOVE P3 frames).
+# only without. RUN/STOP does not break and types ESC (27, so VICE can keep its PC ESC -> RUN/STOP mapping): DBE keyboard
+# helper dbe0.2.keys (bank 0 $0F90, engine/keys.s), line 21 sys 3984,3; 8995 restores the Kernal vectors (sys 3984,0) on quit
+# and errors. Keys: W forward, S back, A/D sideways, Q/E turn, T turn around, M automap, X quit. Every move is animated (MOVE P3 frames).
 # Bank 1: DMP $4000, DWG $6000, frame buffer $8000 (holds dbew.ini until the first VIEW). VRAM: page 0 at 0, page 1 at 16384 (640 x 200 bitmap each), attributes
 # (W5 depth colours, cell = 8 x 8 native pixels) of page 0 at 32768, of page 1 at 34816 (80 x 25 bytes each).
 1 poke 57,0:poke 58,44:clr:trap 9000
 2 if peek(dec("1c03"))<>dec("30") then print"needs vdc-basic v3 (run boot)":end
 10 print"wireframe demo ...":bank 0:fast:poke 2592,10
-11 s0=peek(808):s1=peek(809):v0=253:v1=15:gosub 8980
-20 bload"dbe0.2.stub",b0,u8:bload"dbew.lo",b0,u8:bload"dbew.lib",b1,u8:bload"dbew.ini",b1,u8:bload"dbew.x",b1,u8:bload"dbew.am",b1,u8:if ds<>0 then 9100
+20 bload"dbe0.2.stub",b0,u8:bload"dbew.lo",b0,u8:bload"dbew.lib",b1,u8:bload"dbew.ini",b1,u8:bload"dbew.x",b1,u8:bload"dbew.am",b1,u8:bload"dbe0.2.keys",b0,u8:if ds<>0 then 9100
+21 sys 3984,3:ky=1
 30 sys 3328:rreg a,x,y:if a<>0 or x<>1 then 9100
 40 bload"demo.dmp",b1,u8:bload"wire.dwg",b1,u8:if ds<>0 then 9100
 @S:41 bload"goblin.sw",b1,u8:if ds<>0 then 9100
@@ -115,10 +116,8 @@
 7100 if x=0 then c=peek(3072)+256*peek(3073):else s=(dr+asc(mid$("0231",ac+1,1))-48)and3:c=pc+dx(s)+dy(s)*w
 7110 for i=0 to nl-1:if lm(i)=mi then if lc(i)=c then lk=i:i=nl
 7120 next:return
-8980 poke 4093,169:poke 4094,1:poke 4095,96:poke 4082,169:poke 4083,v0:poke 4084,141:poke 4085,40:poke 4086,3
-8985 poke 4087,169:poke 4088,v1:poke 4089,141:poke 4090,41:poke 4091,3:poke 4092,96:sys 4082:return
 8990 gosub 8995:slow:rst 3:print chr$(147);:end
-8995 if s1 then v0=s0:v1=s1:gosub 8980
+8995 if ky then sys 3984,0:ky=0
 8996 return
 9000 trap:gosub 8995:slow:print"?error";er;"in line";el:end
 9100 trap:gosub 8995:slow:print"load or setup error, ds=";ds;" a=";a:end

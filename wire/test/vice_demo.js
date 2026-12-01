@@ -21,6 +21,8 @@
 //            is dumped by wire/test/Z64KShot.java (reflection) and written as PNG to DIR (default build/demo/wire/shots).
 //   --stop   RUN/STOP held down from the first prompt on (after every keyboard scan of the Kernal IRQ, $F65D: $91 = $7F);
 //            demo-vector ignores it (STOP vector $0328 -> $0FFD), so the tour must still reach every prompt.
+//   --esc    at the first prompt one RUN/STOP press is emulated in the Kernal matrix scan (SCNKEY $C576 / $C5A5: row 7,
+//            column 7); the keyboard buffer must then hold ESC (27) and nothing else; ends there (no tour).
 // Time per key: monitor stopwatch from the key to the next prompt (clocks = us at 1 MHz; the demo runs the moves with FAST).
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -84,6 +86,8 @@ let KEYS = (opt('keys', opt('tour') === 'levels' ? LEVEL_TOUR : opt('tour') === 
 const STYLES = flag('styles');
 const STOPKEY = flag('stop');                           // --stop: RUN/STOP held down all the time (Kernal UDTIM: $91 = $7F after every scan, $F65D); the game must ignore it
 const STOPSCAN = 0xF65D;                                // rts of the Kernal keyboard scan, right after sta $91 (kernal 318020-05)
+const ESCKEY = flag('esc');                             // --esc: one RUN/STOP press emulated in the Kernal matrix scan at the first prompt; expects ESC (27) in the keyboard buffer
+const SCAN_ANY = 0xC576, SCAN_BIT = 0xC5A5;             // kernal 318020-05 SCNKEY: cpx #$FF after ldx $DC01 (any key?), bit loop head (A = column bits, Y = key index)
 const BLITZ = flag('blitz');                            // Blitz! compilation of demo.bas (no BASIC line in $3B/$3C: every GETIN with an empty buffer is the prompt)
 const SPRITES = flag('sprites');                      // W3: goblins (default off until the assembly renderer draws sprites)
 const BURST = parseInt(opt('burst', '1'), 10);    // --burst N: N keys at once into the keyboard buffer (type-ahead; a blocked move empties it)
@@ -279,7 +283,7 @@ async function runVice(disk, boot, port, outdir) {
     const errAt = ev[0] | (ev[1] << 8);
     await m.bp(errAt);
     await m.bp(GETIN);
-    let i = -1;
+    let i = -1, press = false, escArmed = false;
     for (;;) {
       let pc;
       try { [pc] = await m.go(); } catch (e) { if (e instanceof vs.Exited) return; throw e; }
@@ -290,8 +294,23 @@ async function runVice(disk, boot, port, outdir) {
         return;
       }
       if (pc === STOPSCAN) { await m.cmd('> 0091 7f'); continue; }
+      if (pc === SCAN_ANY) { if (press) await m.cmd('r x = 7f'); continue; }            // a key is down
+      if (pc === SCAN_BIT) {                                                          // row 7 (Y = 56): column 7 = RUN/STOP down
+        if (press) {
+          const r = /\.;[0-9a-f]{4} ([0-9a-f]{2}) [0-9a-f]{2} ([0-9a-f]{2})/.exec(await m.cmd('r'));
+          if (parseInt(r[2], 16) === 56) { await m.cmd(`r a = ${(parseInt(r[1], 16) & 0x7f).toString(16)}`); press = false; }
+        }
+        continue;
+      }
       if (pc !== GETIN) continue;
       await m.cmd('bank ram00');
+      if (escArmed && press) continue;                            // --esc: wait until the Kernal has scanned the emulated press
+      if (escArmed) {                                             // --esc: the emulated RUN/STOP press has been scanned
+        const n = (await m.mem(0xD0))[0];
+        res.escbuf = n ? await m.mem(0x34A, n) : [];
+        m.send('quit\n');
+        return;
+      }
       if ((await m.mem(0xD0))[0]) continue;                       // a key is in the buffer: GETIN fetches it
       const [l0, l1] = await m.mem(0x3B, 2);
       if (!BLITZ && (l0 | (l1 << 8)) !== 2000) continue;                    // not the prompt of demo.bas (line 2000)
@@ -304,6 +323,7 @@ async function runVice(disk, boot, port, outdir) {
       await m.cmd('bank ram00');
       res.prompts.push({ i, cyc, show, vram: new Uint8Array(readFileSync(vramf)) });
       if (STOPKEY && i < 0) { const v = await m.mem(0x328, 2); res.stopvec = v[0] | (v[1] << 8); await m.bp(STOPSCAN); }   // held from the first prompt on (it would stop the boot)
+      if (ESCKEY && i < 0) { press = true; escArmed = true; await m.bp(SCAN_ANY); await m.bp(SCAN_BIT); continue; }
       i++;
       if (i >= GROUPS.length) { m.send('quit\n'); return; }
       const g = GROUPS[i];
@@ -422,6 +442,13 @@ async function main() {
   const port = await pickPort();
   const dir = db.OUT;
   const res = await runVice(build.disk, join(dir, 'boot.prg'), port, dir);
+  if (ESCKEY) {
+    const b = res.escbuf || [];
+    console.log(`RUN/STOP pressed once: keyboard buffer [${b.join(', ')}]`);
+    const ok = b.length === 1 && b[0] === 27;
+    console.log(ok ? 'RUN/STOP -> ESC (27) ok' : 'FAIL: RUN/STOP should type ESC (27)');
+    process.exit(ok ? 0 : 1);
+  }
   if (STOPKEY) console.log('RUN/STOP held: STOP vector at the first prompt $' + (res.stopvec ?? 0).toString(16).toUpperCase());
   if (res.errors.length) console.log(`BASIC error ${JSON.stringify(res.errors)}`);
   const exp = GROUPS.length + 1;

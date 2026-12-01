@@ -1031,3 +1031,32 @@ X = old AND 192, Y = 0) gives the same bytes as before; the bot plays to VICTORY
 the stub entry jumps to `t_pre` in TESTLO (F >= 250 -> test functions, else `dispatch`), so the dispatcher in CODE is the
 same as in the game build; reserve in the test build up to `$DBF7`: 2 bytes. Tests: `run_sim.js` ok, `vice_smoke.py
 --only c` ok, `wire/test/sim_view.js` SETITEM check (both dbew builds).
+
+## Keyboard helper dbe0.2.keys (2026-12-01)
+
+Optional DBE file for every game (DBE and `dbew`), independent of the lib: `engine/keys.s`, `engine/keys.cfg`, built by
+`engine/build.sh` as `build/dbe0.2.keys` (PRG, bank 0 `$0F90–$0FF5`, 102 bytes; VIC sprite area, unused in 80-column
+games). User request: RUN/STOP must not break the game, and pressing it should give the ESC code, so that VICE (which maps
+the PC ESC key to RUN/STOP) needs no changed keyboard mapping. Game behaviour stays under BASIC control: the game decides
+by a call whether and which parts are on.
+
+| Call | Effect |
+|---|---|
+| `bload"dbe0.2.keys",b0` | load (address `$0F90`) |
+| `sys 3984,f` | A = f: bit 0 RUN/STOP does not break (Kernal STOP vector `$0328` -> `lda #1 : rts`, "not pressed"); bit 1 RUN/STOP types ESC (27) (KEYVEC `$033A` -> hook: key index 63 -> 72, then the Kernal decode) |
+| `sys 3984,0` | restore the vectors found at the first call (before the program ends) |
+
+- The first call saves both vectors; later calls switch between the saved ones and the helper's routines, in any order.
+- Both vectors are written with interrupts off (`php` / `sei` … `plp`): neither the IRQ keyboard scan nor a STOP check
+  can see a half-set vector.
+- ESC through key index 72: every decode table of the kernal (normal, SHIFT, C=, CTRL, caps) holds 27 there, so
+  RUN/STOP gives 27 with every modifier, with the key repeat of ESC. Without bit 1, SHIFT+RUN/STOP would still put the
+  RUN string into the buffer (decode $83, function key list `$C6DD`).
+- Context: SCNKEY calls `jmp ($033A)` with A = key index (`$D4`) after the matrix scan; the IRQ runs the Kernal in the
+  system bank (RAM bank 0 below `$4000` visible), also during lib calls (Kernal switch). Addresses from kernal
+  318020-05: SCNKEY `$C55D`, decode tables from `$FA80` (pointers `$033E…`), STOP status `$91` written at `$F65B`.
+- RUN/STOP + RESTORE (NMI, warm start) is not touched (user decision).
+- Tests (vector demo, `wire/test/vice_demo.js`): `--esc` emulates one RUN/STOP press in the matrix scan (breakpoints
+  `$C576`: X = `$7F` "a key is down", `$C5A5` at Y = 56: column 7 of row 7 down) and expects exactly `[27]` in the
+  keyboard buffer: interpreted and Blitz! ok. `--stop` holds RUN/STOP from the first prompt on: 72/72 prompts, interpreted
+  and Blitz! (STOP vector `$0FEE`). The reference demo without the helper stops after the first key.

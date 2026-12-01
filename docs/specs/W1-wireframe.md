@@ -185,7 +185,7 @@ one version byte at `$1300` (`low_start`). **Load sequence** (BASIC): `bload"dbe
 then the set-up calls (MAPINIT, GEOMSET, SCREENSET, SPRITESET) before the first VIEW; the demo disk carries all four
 files. **Third file `dbew.ini`** (since 2026-11-29): the set-up loader, PRG with load address `$8000` (segment `LDRSEG` =
 `LDR`, header `LDRHDR`, ld65 `<output>.ini`), it lies in the frame buffer area until the first VIEW clears it (section
-"Set-up loader"). The demo game uses bank 0 `$0FF2–$0FFF` for its RUN/STOP redirect (section "RUN/STOP ignored"). The test helper `wire/test/zt.s` lives
+"Set-up loader"). The demo game loads the DBE keyboard helper `dbe0.2.keys` to bank 0 `$0F90–$0FF5` (section "RUN/STOP ignored, RUN/STOP types ESC"). The test helper `wire/test/zt.s` lives
 at `$0E00–$0F4F` (VIC sprite area, free in C128 mode) with its result table at `$1000–$10FF` (key definitions, not used
 in the tests). Zero page as DBE (`$FA–$FD`; `$63–$72` only in
 `VIEW` and `GEOMSET`, saved by the stub). VRAM: two pages given by the game (e.g. `$0000` and `$4000`); only the
@@ -2059,20 +2059,11 @@ both). Spec and DBE side: P6-engine.md "SETITEM with automap mask". dbew assembl
 SETCELL / SETITEM block, `.ifdef WIRE` only switches the segment): CODE 63 bytes free (was 4), XTRA 424 free (was 487).
 Test: sim_view.js (both builds: $C0 then 5 -> $C5; 3 with Y = $40 -> $83; 7 with Y = $C0 -> 7; cell W·H -> A = 6).
 
-## RUN/STOP ignored (2026-12-01)
+## RUN/STOP ignored, RUN/STOP types ESC (2026-12-01)
 
-User request: the RUN/STOP key must not break the game; it is ignored (RUN/STOP + RESTORE stays as it is, user decision).
-Game behaviour, so it lives in BASIC (demo-vector/demo.bas), not in the lib:
-
-- Line 11 saves the Kernal STOP vector `$0328/$0329` (`s0`, `s1`; $F66E at boot) and points it to `$0FFD`
-  (`lda #1 : rts`: Z = 0, "not pressed") for every caller: the BASIC interpreter between statements, the ROM routines
-  and the Blitz! runtime. Both vector bytes are written by one `sys 4082` to a 11-byte routine at `$0FF2` (lines
-  8980 / 8985 poke it with the target), because two `poke`s would let the interpreter's STOP check between them jump
-  through a half-set vector.
-- Line 8995 restores the saved vector (only if one was saved) on quit (8990) and in the error exits 9000 / 9100.
-- Memory: bank 0 `$0FF2–$0FFF` (VIC sprite area, unused in 80-column mode; `zt.s` of the lib tests ends at `$0F4F`).
-  Visible in every configuration the program, the Kernal and the lib use (bank 0 below `$4000`, common RAM in lib calls).
-- Test: `vice_demo.js --stop` holds RUN/STOP from the first prompt on (breakpoint on the `rts` of the Kernal keyboard
-  scan `$F65D`, kernal 318020-05, then `$91 = $7F`; earlier it would stop the boot). Results: demo-vector interpreted
-  72/72 and Blitz! 72/72 prompts equal (Blitz! mean 381 ms per animated key); the reference demo `demo/wire` without the
-  redirect stops after the first key (1 of 72 prompts). Build 023.
+The game uses the DBE keyboard helper `dbe0.2.keys` (spec P6-engine.md "Keyboard helper dbe0.2.keys"): demo.bas line 20
+loads it to bank 0 `$0F90`, line 21 `sys 3984,3` (RUN/STOP does not break and types ESC), line 8995 `sys 3984,0` on
+quit (8990) and in the error exits 9000 / 9100 (only after it was installed). The game ignores ESC so far. A first version
+(2026-12-01, build 023) did the same with pokes in demo.bas; it moved into DBE so that every game can use it.
+Tests: `vice_demo.js --esc` (one emulated press -> keyboard buffer `[27]`, interpreted and Blitz!), `--stop` (RUN/STOP
+held, 72/72 prompts, interpreted and Blitz!, mean 381 ms per animated key).
