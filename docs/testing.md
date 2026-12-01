@@ -9,7 +9,7 @@ As of 2026-12-01 (moved here from `AGENTS.md`). Rules for agents (only relevant 
 - `node wire/test/sim_amap.js` — sim65 test of the automap module (`wire/amap.s`, F 17 / 18) against `tools/js/core/amap.js`: VRAM writes (bitmap and attribute rows), marking and return codes, 189 scenes / 2 206 AMDRAW, ≈ 5 s (own build `wsim-am.prg` with `-DSIM -DSIM_AM`; `--seed N`, `--random N`).
 - `node wire/test/vice_wire.js --mode full --plain` — the lib in VICE (VRAM, registers, transfer extents, accesses) for hires, double, small.
 - `node wire/test/vice_demo.js --blitz --sprites --styles` — key tour of the demo, both VRAM pages compared with the model at every prompt, ms per animated key; `--z64k --shots DIR --at 0,11,22,29` for Z64K screenshots (visual checks only there).
-- Vector demo game: `node demo-vector/build.js --blitz`; test `node wire/test/vice_demo.js --game demo-vector --blitz --sprites --styles`. `--stop` holds RUN/STOP down from the first prompt on (the game must ignore it); `--esc` emulates one RUN/STOP press
+- Vector demo game (data in `demo-vector/game.toml`): `node demo-vector/build.js --blitz` (wrapper of `node tools/js/cli/dbew-build.js demo-vector/game.toml`, `--no-index` / `--out DIR` for comparison builds); test `node wire/test/vice_demo.js --game demo-vector --blitz --sprites --styles`. `--stop` holds RUN/STOP down from the first prompt on (the game must ignore it); `--esc` emulates one RUN/STOP press
 and expects ESC (27) in the keyboard buffer (DBE keyboard helper `dbe0.2.keys`). `--sound`: step / turn sounds per prompt
 against the model (watch on `$D40F`). `--tour levelmap`: automap before and after
 a level round trip (levels kept in VRAM by VCOPY). `node wire/test/vice_vcopy.js` (`--z64k`): VCOPY F 19 in VICE / Z64K. After changing AM_RAYS in tools/js/core/amap.js:
@@ -35,6 +35,7 @@ Source: `dungeonboringengine/docs/analysis/fable-2026-11-26.md` 3.4. Paths refer
 | VDC-BASIC drawing commands | `test/ref` unit tests, `run_draw.py --quick`; for acceptance the full set and once `--emu z64k` | ≈ 30 s (d), Z64K 3 min 25 s (d) | engine, game |
 | VDC-BASIC only moved (size changed) | `run.sh test/smoke.bas test/layout.bas`, full `run_draw.py` in VICE, `vice_crawl.py` | ≈ 1 min (e) | Z64K |
 | `game/crawl.bas` logic or AI | `vice_crawl.py`, `--timing` one run per configuration | 25 s (d) + ≈ 1–2 min (e) | engine and VDC-BASIC tests |
+| `tools/js/core/project.js`, `tools/js/cli/dbew-*.js` (dbew game project, builder; E1 E0) | `cd tools/js && node --test test/project.test.js` (with the build 040 DMP / DWG / SW hashes); builder changes: comparison build with `--no-index --out DIR` against the previous builder (files byte-identical; Blitz! output differs between runs by design, compare `demo-blitz-src.prg`), then `vice_demo.js --game demo-vector --blitz --sprites --styles` (default and `--tour levels`) | ≈ 3 s (m); build ≈ 5 s, VICE ≈ 10 s per tour (m) | sim65, Z64K |
 | `tools/web/` (editor app, P8) | `tools/web/smoke.sh` (headless Chrome) plus the `tools/js` tests of the core modules it uses | ≈ 2 s (m) | sim65, VICE |
 | `tools/js/` infrastructure (io, cli) | `cd tools/js && node --test` (all, ≈ 1 min) | ≈ 1 min (m) | sim65, VICE |
 | `wire/amap.s`, `tools/js/core/amap.js` (automap module) | `node wire/test/sim_amap.js` (≈ 5 s) | ≈ 5 s (m) | VICE |

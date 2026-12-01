@@ -258,6 +258,57 @@ compiled behind the fixed fields.
 Tests: the core (model, references, compilation) with node tests in `tools/js/test`; the compiled DMP / tables against
 the generated BASIC with the existing VICE tests (`vice_demo.js` tours); a browser smoke test as `tools/web/smoke.sh`.
 
+### 10.1 E0 status (2026-12-01)
+
+Built (commits 381a31a, 56ec7d5, f586c90 on `vector-demo`):
+
+- `tools/js/core/project.js` (no DOM, no fs): `parse` / `parseWithComments` / `validate` (readable messages: unknown
+  start map, tile set, outside or legend tile, duplicate tile index or disk file, bad id, unknown keys, view errors of
+  `wire.js`, grid errors of `map.js` prefixed with `maps.ID`; duplicate TOML keys are TOML syntax errors) / `toToml`
+  (deterministic; full-line and trailing comments are kept per data path, so a hand-written file survives a save;
+  `load` written in hex). Accessors: `mapOf` (`map.js` Map, as `M.loadsToml` of the former map TOML; new
+  `M.loadsObject`), `wireCfg` (as `W.parseWire`), `viewToml` (the `[view]` as a standalone view.toml text),
+  `spriteInput` (input of `wspr.js` `buildSw`, which now also takes a parsed table with the view as a table), `levels`.
+  Editor model `Project`: `get` / `set` / `delete` by path (array or dotted), `subscribe` (event per changed path with
+  old / new value and cause), `undo` / `redo` (key order of tables restored, so level order survives), `transaction`,
+  `rename(kind, id, newId)` for map / tileset / tile (`'TILESET.TILE'`) / sprite with all references, `usedBy`.
+- `tools/js/cli/dbew-convert.js` (separate files -> project; identical tile tables share one tile set: the three demo
+  maps share `dungeon`), `tools/js/cli/dbew-project.js` (`loadProject`, `viewTomlOf`, `mapFrom`: the fs side),
+  `tools/js/cli/dbew-build.js` (generic builder; `demo-vector/build.js` is a wrapper with the same exports `build`,
+  `MAPS`, `links`, `linkData`, `nextIndex`, `OUT`, `LIBDIR`; new options `--out DIR`, `--no-index`).
+- `demo-vector/game.toml` (+ `demo-vector/art/goblin.png`) replaces `map.toml`, `map-up.toml`, `map-down.toml`,
+  `view.toml`, `goblin.toml`; all users (wire prototypes, `sim_amap.js`, `views.js`) read it through `dbew-project.js`.
+- Tests: `tools/js/test/project.test.js` (15 tests: game.toml round trip and idempotent write, the build 040 DMP / DWG / SW
+  hashes, accessors, validation messages, writer, editor model, converter).
+
+Byte identity (2026-12-01): HEAD d888d0d (old builder) against 56ec7d5 and again f586c90, 8 variants (Blitz! / interpreted,
+with / without sprites, trap exit as `vice_demo.js`, `--keys`, CLI builds with index 40, `--nostyles --nocolor`), all
+files compared (DMPs, `wire.dwg`, `goblin.sw`, `demo-prep.bas`, `demo.prg`, boot, the files inside the d81). All
+identical, interpreted d81 images included, except: (1) Blitz! output (`demo.prg`, `blitz/c.prg`, `z.prg`, so the Blitz!
+d81): the compiler is not deterministic (RND keys and padding, `blitzc.js` `rndFor`; two runs on the same input differ),
+its input `demo-blitz-src.prg` is identical; (2) since f586c90 `demo-prep.bas` differs by the comment of `demo.bas`
+line 650 (now names `game.toml`; the tokenized program is unchanged). `.build-index` stayed at 40.
+
+Tests (2026-12-01, f586c90): `project.test.js`, `map*.test.js`, `spr.test.js` 86/86; `vice_demo.js --game demo-vector
+--blitz --sprites --styles` 72/72 equal (385 ms per animated key), `--tour levels` Blitz! 83/83 (508 ms), interpreted
+83/83; `sim_amap.js` all equal; `sim_view.js --only` `vector-styled-col-spr`, `hires-styled-floor-spr`,
+`hires-styled-col-spr` ok (all 15 `views.js` configs: parsed cfg and DWG identical to before); the changed prototypes
+(`floor.js`, `abyss.js`, `mock_full.mjs`, `mockups.mjs`, `grating.js`, `bench_amap.mjs`, `vmc/equalrows.mjs`,
+`vmc/prebake.mjs`) run.
+
+Deviations from 2.1 and decisions for review:
+
+- `[maps.ID]` has an optional `name` (display name; default the id): the main map keeps `name = "demo"` of the old
+  file so the map objects stay identical. The legend is written as a `[maps.ID.legend]` section (inline tables per
+  entry) rather than one inline `legend = { ... }`.
+- `[view.output]` and `[sprites.ID] load` are kept (ignored by the builder, which packs bank 1).
+- Builder rules of the current template: the start map must be the first map (the program starts on level 0); exactly one
+  sprite set when sprites are on (`@mem` has one `ms`); sprite set disk file `ID.sw`; map files must not use the fixed
+  disk names (`RESERVED_FILES`).
+- `--view FILE` (a view.toml or a project) still replaces the project's view, as the old `--view`.
+- Open: the build index stays a file next to the project (`.build-index`); the Blitz! nondeterminism means Blitz!
+  builds can only be compared by their compiler input.
+
 ## 11. Open questions
 
 none at the moment.

@@ -6,6 +6,10 @@ and turns. Engine in assembly, called from BASIC 7 like DBE (same stub, same par
 VDC-BASIC is not needed by the engine but coexists (the game draws its UI with it).
 
 Normative reference for all integer results: `tools/js/core/wire.js` (`bakeDwg`, `render`, `encodeVdc`, `animPose`).
+
+Note (2026-12-01, E0 of `E1-dbew-editor.md`): the files `demo-vector/view.toml`, `map.toml`, `map-up.toml`,
+`map-down.toml` and `goblin.toml` named in the sections below are now tables of `demo-vector/game.toml` (`[view]`,
+`[maps.main]`, `[maps.up]`, `[maps.down]`, `[sprites.goblin]`); the records below keep the old names.
 The assembly code must produce the same frame buffer byte for byte (sim65 test) and the same VRAM (VICE test).
 
 ## 1. Decisions

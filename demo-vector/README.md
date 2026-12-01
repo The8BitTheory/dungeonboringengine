@@ -7,14 +7,12 @@ the model `tools/js/core/wire.js` (sim65 parity, see [AGENTS.md](../AGENTS.md)),
 
 | File | Content |
 |---|---|
-| `build.js` | builds (disk also holds `dbew.x`, since 2026-11-30) `build/demo-vector/vector-demo[-blitz]-NNN.d81` (`--blitz`, `--nosprites`, `--nostyles`, `--nocolor`, `--keys S`); NNN = build index, counter in `.build-index` (not in git), also in the disk name |
+| `game.toml` | **all game data in one file** (since 2026-12-01, phase E0 of [docs/specs/E1-dbew-editor.md](../docs/specs/E1-dbew-editor.md), schema 2.1): `[game]` (title, start map, program, disk name), `[view]` (viewport, depth 4, camera_back 0.45, wall height 1.0, animation, wall styles, grey depth colours, thick edges, floor dots, ladders, abyss, `tile_seams` off), tile set `[tilesets.dungeon]` (shared by all maps), the levels `[maps.main]` (copy of `demo/demo.toml` with the abyss as walkable floor; stairs and ladders since 2026-11-30), `[maps.up]` and `[maps.down]` (the small levels above and below: two rooms each, each leads back to the main level), the goblin sprite set `[sprites.goblin]`. Read and written by `tools/js/core/project.js` (comments are kept); converted on 2026-12-01 from the former `map.toml`, `map-up.toml`, `map-down.toml`, `view.toml`, `goblin.toml` (`tools/js/cli/dbew-convert.js`, command in its header) |
+| `art/goblin.png` | goblin picture (made by `demo/build.js` `makeGoblinPng`), referenced by `[sprites.goblin]` |
 | `demo.bas` | the game program (BASIC 7 + VDC-BASIC v3, calls the lib with `sys 3331,f,x,y`; `@S:` lines only with sprites) |
-| `map.toml` | the main level (copy of `demo/demo.toml` with the abyss as walkable floor; stairs and ladders since 2026-11-30) |
-| `map-up.toml`, `map-down.toml` | the small levels above and below (2026-11-30): two rooms each, each leads back to the main level |
-| `view.toml` | wireframe view: viewport, depth 4, camera_back 0.45, wall height 1.0, animation, wall styles, grey depth colours, thick edges, floor dots (`[floor]`, 4 dots per cell up to 3 cells ahead), `tile_seams` off |
-| `goblin.toml` | goblin sprite set (image from `demo/build.js` `makeGoblinPng`) |
+| `build.js` | thin wrapper around the generic builder `tools/js/cli/dbew-build.js` with `game.toml`: builds `build/demo-vector/vector-demo[-blitz]-NNN.d81` (`--blitz`, `--nosprites`, `--nostyles`, `--nocolor`, `--keys S`, `--out DIR`, `--no-index`); NNN = build index, counter in `.build-index` (not in git), also in the disk name; `--no-index` builds without consuming an index (comparison builds) |
 
-Build: `node demo-vector/build.js --blitz` (every build from the command line gets the next index; always hand over a
+Build: `node demo-vector/build.js --blitz` (same as `node tools/js/cli/dbew-build.js demo-vector/game.toml --blitz`; every build from the command line gets the next index; always hand over a
 runnable d81 with the index in its name). Test: `node wire/test/vice_demo.js --game demo-vector --blitz --sprites --styles`
 (key tour, both VRAM pages compared with the model, ms per animated key; `--z64k --shots DIR --at 0,11,22` for screenshots).
 The test's goblin model reads the routes from `demo.bas` (DATA lines 620–630); game logic that changes the goblins or the
@@ -24,12 +22,12 @@ line 21 `sys 3984,3`, line 8995 `sys 3984,0`; tests `vice_demo.js ... --stop` (R
 elsewhere): the key-hook build for Z64K replaces exactly these two `getkey`s, and `build.js` refuses any other. `--tour levels`: a tour through all level links (ladder down
 and back, stairs down and back, stairs up and back, ladder up and back); the test model changes the level as demo.bas does.
 
-Levels (2026-11-30): stairs are wall tiles (styles 5 down / 6 up of `view.toml`, user decision "A": a doorway; down: two
+Levels (2026-11-30): stairs are wall tiles (styles 5 down / 6 up, `[view.styles.5]` / `[view.styles.6]` of `game.toml`, user decision "A": a doorway; down: two
 slanted lines (light grey) to the top half of a passage (dark grey), up: steps (light grey) to the lower half of a passage
 (dark grey); the nearer line wins a shared colour cell); walking into them changes the level at once. Ladders are cells without walls
 with floor style 2 (ladder down, hatch in the floor) or ceiling style 2 (ladder up, hatch in the ceiling) (`[ladder]`,
 user decision "B": with rungs; spec "Ladders"); stepping onto one changes the level after the step. A link is an event of
-type 128 with the link number as parameter, once in each of two maps; `build.js` pairs them (`links`) and writes the table
+type 128 with the link number as parameter, once in each of two maps; the builder pairs them (`links` in `dbew-build.js`) and writes the table
 into demo.bas (DATA 650 ...): the target of stairs is their one walkable neighbour, facing away from them; the target of a
 ladder is the ladder cell itself, the direction stays. demo.bas 7000-7120: link lookup per step, level change =
 `bload` of the DMP (all into the one DMP slot; MAPINIT is resident, no loader needed), MAPINIT, SETPOS, VIEW;

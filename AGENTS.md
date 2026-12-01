@@ -27,10 +27,11 @@ pixels, ≤ 64 colours; engine preparation only before the jam, no generative AI
 |---|---|
 | `engine/` | DBE lib 0.2: `stub.s` (bank 0 stub `$0D00`, parameter block `$0C00`), `lib.s`, `view.s`, `map.s` (map functions, **shared with `wire/`**), `keys.s` (keyboard helper `dbe0.2.keys` for all games: RUN/STOP off / as ESC), `build.sh` |
 | `wire/` | `dbew`: `wlib.s` (API), `render.s`, `w4.s`, `color.s`, `xfer.s`, `pit.s`, `amap.s` (automap module), `mode_d.*` / `mode_h.*`, `wlib.cfg`, `build.sh`; `wire/test/` tests, `wire/proto/` prototypes |
-| `tools/js/core/` | normative JS models (asm output must be byte-identical): `view.js`, `move.js`, `map.js`, `wire.js`, `wspr.js`, `amap.js`, … |
+| `tools/js/core/` | normative JS models (asm output must be byte-identical): `view.js`, `move.js`, `map.js`, `wire.js`, `wspr.js`, `amap.js`, `project.js` (dbew game project, E0 of `docs/specs/E1-dbew-editor.md`), … |
 | `tools/js/cli/dbe.js`, `tools/web/` | command line and browser editors (`docs/tools-manual.md`) |
+| `tools/js/cli/dbew-build.js`, `dbew-convert.js`, `dbew-project.js` | dbew game builder (project file -> d81), converter of separate game files, file side of the project model |
 | `demo/`, `demo/wire/` | reference demos of DBE and `dbew` |
-| `demo-vector/` | the vector demo game on `dbew` (branch `vector-demo`); state in its `README.md` |
+| `demo-vector/` | the vector demo game on `dbew` (branch `vector-demo`): all data in `game.toml`, program `demo.bas`; state in its `README.md` |
 | `test/` | DBE engine tests (sim65 `test/sim/`, VICE scripts) |
 | `docs/` | `specs/` (all results and measurements; `W1-wireframe.md` for `dbew`, `P6-engine.md` for DBE), `formats.md`, `testing.md`, `analysis/` (reviews) |
 
@@ -44,7 +45,7 @@ pixels, ≤ 64 colours; engine preparation only before the jam, no generative AI
 ## Build
 
 - `sh engine/build.sh` (DBE), `sh wire/build.sh` (`dbew`, both modes, all files).
-- `node demo-vector/build.js --blitz` → `build/demo-vector/vector-demo-blitz-NNN.d81`. Every demo build carries its
+- `node demo-vector/build.js --blitz` (= `node tools/js/cli/dbew-build.js demo-vector/game.toml --blitz`) → `build/demo-vector/vector-demo-blitz-NNN.d81`; `--no-index` for builds that must not consume an index. Every demo build carries its
   build index NNN; hand over a runnable d81 with the index in its name.
 - `node demo/build.js`, `node demo/wire/build.js [--blitz]` for the reference demos.
 
