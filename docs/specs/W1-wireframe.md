@@ -175,7 +175,7 @@ branch. `GEOMSET` rejects a DWG of the other mode with A = 7 (`E_MODE`).
 | `dbe0.2.keys` (DBE, optional) | 0 `$0F90-$0FF5` | CODE | 102 | keyboard helper, section "RUN/STOP ignored, RUN/STOP types ESC" |
 | `dbew.lo` | 0 `$1300-$1BB0` | LOW | 2 225 | version byte, build id, render inner loops; common RAM, runs with I/O on or off |
 | `dbew.x` | 1 `$2000-$3BED` | XTRA | 7 150 | resident code: abyss, ladders, shades, map functions incl. MAPINIT, MOVE, SCREENSET, VIEW head, animpose, `rpose`, `w2pose`; INIT checks its signature |
-| `dbew.am` (optional) | 1 `$5800-$5C46` | AMAP | 1 095 | automap module, section "Automap module dbew.am" |
+| `dbew.am` (optional) | 1 `$4000-$4446` | AMAP | 1 095 | automap module, section "Automap module dbew.am" |
 | `dbew.ini` | 1 `$8000-$84E8` | LDR | 1 257 | set-up loader (INIT, GEOMSET, SPRITESET; MAPINIT resident since build 027); lies in the frame buffer until the first `VIEW` clears it |
 | `dbew.lib` | 1 `$9F40-$DFC0` | XFERX, XFER, CODE | 4 256 + 783 + 11 201 (+ fill) | main code, load address `$9F40` |
 | (no file) | 1 `$E000-$F40F` | WBSS, WTAB | 2 024 + 3 088 | variables and tables, cleared / built by INIT |
@@ -244,10 +244,11 @@ lib call**; rows marked "lib-visible" lie there, BASIC text and VDC-BASIC above 
 |---|---|---|---|
 | `$0400–$1FFF` | BASIC variables, arrays, strings (`poke 58,32`); not visible to the lib | about 3 030 (measured 2026-12-01: variables + arrays 1 259, string peak 1 767) | about 4 100 |
 | `$2000–$3FFF` | `dbew.x` (XTRA, `$2000–$3BED`) | 7 150 | 1 042 |
-| `$4000–$47FF` | DMP `demo.dmp` (`$4000–$4313`); `up.dmp` / `down.dmp` (288 each) load to the same address | 788 | 1 260 |
-| `$4800–$57FF` | sprite set `goblin.sw` (`$4800–$53AF`) | 2 992 | 1 104 |
-| `$5800–$5FFF` | `dbew.am` (AMAP, `$5800–$5C46`: code, glyph table, nibble table, variables) | 1 095 | 953 |
-| `$6000–$7FFF` | DWG `wire.dwg` (`$6000–$778B`, incl. the 648-byte colour work area) | 6 028 | 2 164 |
+| `$4000–$45FF` | `dbew.am` (AMAP, `$4000–$4446`: code, glyph table, nibble table, variables; the rest is room for the view-based reveal) | 1 095 | 441 |
+| `$4600–$5D8B` | DWG `wire.dwg` (incl. the 648-byte colour work area) | 6 028 | 0 |
+| `$5D8C–$609F` | DMP slot (largest level, `demo.dmp`; `up.dmp` / `down.dmp` (288 each) load to the same address) | 788 | 0 |
+| `$60A0–$6C4F` | sprite set `goblin.sw` | 2 992 | 0 |
+| `$6C50–$7FFF` | free (one more goblin-sized set fits) | 0 | 5 040 |
 | `$8000–$95FF` | frame buffer 36 × 144 (`$8000–$943F`); holds `dbew.ini` (`$8000–$8799`) at set-up | 5 184 | 448 |
 | `$9600–$9F3F` | W4 buffers (`$9600–$9F0F`: 6 × 256 per column, kept faces, VM2 / LVM) | 2 320 | 48 |
 | `$9F40–$AFFF` | XFERX (`$9F40–$AFDF`): transfer, attributes, `qmul16`, blit, colour, floor, thick edges | 4 256 | 32 |
@@ -2215,3 +2216,17 @@ unchanged), levels 83/83 (502 ms, unchanged), automap 35/35, interpreted default
 72/72, `--esc` ok; vice_wire `--mode full --plain` all equal. Level change (key Y of the question to the next prompt:
 DMP load, MAPINIT, SETPOS, VIEW) in VICE now 233–384 ms (8 changes, Blitz!); the recorded 400–550 ms (a3af4c9) were
 taken before the question popup existed and measured the move key, so they are not directly comparable.
+
+## Memory plan phase 3: packed data area (2026-12-01, build 029)
+
+Memory plan M1. dbew.am moves to `$4000` (AM_BASE; wlib.cfg AMAP `$4000–$45FF`, 1.5 KB: module 1 095 bytes + room for
+the view-based reveal; the sim65 layout keeps `$5800`). demo-vector/build.js packs the rest from `$4600` in order: DWG
+(`view.toml` `load` is overridden), one DMP slot of the largest level (all levels load there), the sprite set
+(`goblin.toml` `load` overridden; SW and DWG contents hold no absolute addresses, only the load address moves); it stops
+with an error if the data pass `$8000` and prints the layout. demo.bas gets the addresses in the generated line 16
+(`md` DMP, `mg` DWG, `ms` sprite set) for MAPINIT, GEOMSET, SPRITESET. Today: DWG `$4600`, DMP slot `$5D8C` (788), goblin
+set `$60A0`, end `$6C50`: **5 040 bytes free** in one block (one more 2 992-byte set fits, 2 048 bytes left; three
+goblin-sized sets do not fit next to this DWG). Found while testing: line 206 read the start direction at the fixed
+DMP address (`peek(16394)`); a level change without its own target direction then took a wrong value; now `peek(md+10)`.
+Tests: vice_demo demo-vector Blitz! default 72/72 (381 ms), levels 83/83 (503 ms; level changes 235–385 ms), automap
+35/35, interpreted levels 83/83, `--esc` ok, reference demo 72/72; vice_wire all equal; sim_amap all equal.

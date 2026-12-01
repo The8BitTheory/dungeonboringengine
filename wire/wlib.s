@@ -24,10 +24,14 @@ LIBMODE  = 1
 E_MODE   = 7            ; GEOMSET: DWG mode does not match the lib build
 E_NOLDR  = 8            ; set-up function (INIT, MAPINIT, SPRITESET, GEOMSET) without the loader dbew.ini at LDR
 E_NOX    = 9            ; INIT: dbew.x (XTRA, bank 1 $2000) missing or of another build
-E_NOAM   = 10           ; AMINIT / AMDRAW: dbew.am (automap module, bank 1 $5800) missing or of another build
+E_NOAM   = 10           ; AMINIT / AMDRAW: dbew.am (automap module, bank 1 $4000) missing or of another build
 E_NOLO   = 11           ; INIT: dbew.lo (bank 0 $1300) of another build
 XTRA_BASE = $2000         ; dbew.x load address (= XTRA in wlib.cfg; BASIC variable end, poke 58,32)
-AM_BASE  = $5800        ; dbew.am (amap.s)
+.ifdef SIM
+AM_BASE  = $5800        ; dbew.am (amap.s) in the sim65 layout (wsim.cfg)
+.else
+AM_BASE  = $4000        ; dbew.am (amap.s): bank 1 $4000-$45FF (wlib.cfg AMAP; memory plan phase 3, was $5800)
+.endif
 LDR      = $8000        ; set-up loader dbew.ini (bank 1, frame buffer area; spec "Set-up loader"): header, table, code
 .if LIBMODE
 MAXNC    = 320          ; double: NC = width_px / 2 <= 320
@@ -71,7 +75,7 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
 .define LDRSEG "LDR"            ; bank 1 $8000-$9F3F (dbew.ini): set-up code, only until the first VIEW clears the area
 .define COLDSEG "XTRA"          ; cold code (per call / per frame), resident in dbew.x (memory plan phase 2)
 .define XTRASEG "XTRA"          ; bank 1 $2000-$3FFF (dbew.x): resident code (abyss, ladders, shades), below the BASIC variable end
-.define AMSEG "AMAP"            ; bank 1 $5800-$5FFF (dbew.am): automap module (optional)
+.define AMSEG "AMAP"            ; bank 1 $4000-$45FF (dbew.am): automap module (optional)
 .endif
 
 .ifndef SIM

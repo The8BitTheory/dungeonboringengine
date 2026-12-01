@@ -41,6 +41,10 @@ function sh(cmd, args) {
   if (r.status) throw new Error(`${cmd} ${args.join(' ')}: rc ${r.status}`);
 }
 
+// Bank 1 data area of the game (memory plan phase 3): dbew.am occupies $4000-$45FF (AM_BASE, wlib.cfg AMAP), the frame
+// buffer starts at $8000.
+const DATA_START = 0x4600, DATA_END = 0x8000;
+
 /** Builds all files; returns {disk, files, cfg, dwg, map}. */
 export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = false, nocolor = false, keys = null, disk: diskName = null, libs = true, sprites = true, trapexit = false, blitz = false, index = null } = {}) {
   mkdirSync(out, { recursive: true });
@@ -51,12 +55,19 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
   const cfg = W.parseWire(readFileSync(view, 'utf8'));
   if (nostyles) cfg.styles = null;
   if (nocolor) cfg.color = null;
-  const dwg = W.bakeDwg(cfg);
-  if (cfg.load !== 0x6000) throw new Error(`demo.bas expects the DWG at $6000 (load = ${cfg.load})`);
+  // bank 1 data area, packed (memory plan phase 3): dbew.am fixed at $4000-$45FF (lib), then the DWG, one DMP slot for
+  // the largest level (all levels load there), the sprite set(s); the addresses go into demo.bas line 16 (@mem)
   const maps = MAPS.map(([f, src]) => [f, M.loadsToml(readFileSync(join(HERE, src), 'utf8'), src)]);
   const m = maps[0][1];
+  const mem = { dwg: DATA_START };
+  cfg.load = mem.dwg;
+  const dwg = W.bakeDwg(cfg);
+  mem.dmp = mem.dwg + dwg.content.length;
+  const dmps = maps.map(([f, mm]) => [f, M.toDmp(mm, mem.dmp)]);
+  mem.dmpSlot = Math.max(...dmps.map(([, b]) => b.length - 2));
+  mem.sw = mem.dmp + mem.dmpSlot;
   const files = { 'wire.dwg': join(out, 'wire.dwg') };
-  for (const [f, mm] of maps) { files[f] = join(out, f); writeFileSync(files[f], M.toDmp(mm, 0x4000)); }
+  for (const [f, b] of dmps) { files[f] = join(out, f); writeFileSync(files[f], b); }
   let sw = null;
   if (sprites) {                                        // goblin set: png from the DBE demo build, SW v1 at $4800
     const png = join(ROOT, 'build', 'demo', 'art', 'goblin.png');
@@ -64,14 +75,20 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
     makeGoblinPng(png);
     const tomlPath = join(HERE, 'goblin.toml');
     sw = SW.buildSw(readFileSync(tomlPath, 'utf8'), (p) => { const f = join(dirname(tomlPath), p); return existsSync(f) ? new Uint8Array(readFileSync(f)) : null; });
+    sw.bytes[0] = mem.sw & 255; sw.bytes[1] = mem.sw >> 8;   // SW content has no absolute addresses: only the load address moves
     files['goblin.sw'] = join(out, 'goblin.sw');
     writeFileSync(files['goblin.sw'], sw.bytes);
   }
+  mem.end = mem.sw + (sw ? sw.content.length : 0);
+  if (mem.end > DATA_END) throw new Error(`bank 1 data area overflow: ends at $${mem.end.toString(16)} (limit $${DATA_END.toString(16)})`);
+  mem.free = DATA_END - mem.end;
   writeFileSync(files['wire.dwg'], dwg.bytes);
   const prog = join(out, 'demo.prg');
   let text = readFileSync(join(HERE, 'demo.bas'), 'utf8')
     .split('\n').filter((l) => !(sprites ? l.startsWith('@N:') : l.startsWith('@S:'))).map((l) => l.replace(/^@[SN]:/, '')).join('\n');
   if (!/^650 data @links$/m.test(text)) throw new Error('demo.bas: line 650 (link table placeholder) missing');
+  if (!/^16 @mem$/m.test(text)) throw new Error('demo.bas: line 16 (memory layout placeholder) missing');
+  text = text.replace(/^16 @mem$/m, `16 md=${mem.dmp}:mg=${mem.dwg}:ms=${mem.sw}`);
   text = text.replace(/^650 data @links$/m, linkData(maps));
   if (keys !== null) text = keyHook(text, keys);
   if (trapexit) {                                       // tests: an error ends the emulator through the debug cartridge: exit code = BASIC error number (9000) or 100 + a / ds (9100)
@@ -90,7 +107,7 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
     '-write', join(ROOT, 'build', `dbe${VERSION}.keys`), `dbe${VERSION}.keys`,
     '-write', join(LIBDIR, 'dbew.lib'), 'dbew.lib', '-write', join(LIBDIR, 'dbew.lo'), 'dbew.lo', '-write', join(LIBDIR, 'dbew.ini'), 'dbew.ini', '-write', join(LIBDIR, 'dbew.x'), 'dbew.x', '-write', join(LIBDIR, 'dbew.am'), 'dbew.am', '-write', prog, 'demo',
     ...Object.entries(files).flatMap(([n, p]) => ['-write', p, n])]);
-  return { disk, files, cfg, dwg, map: m, maps, sw, sprites, index };
+  return { disk, files, cfg, dwg, map: m, maps, sw, sprites, index, mem };
 }
 
 /** Maps of the demo: DMP file on the disk (all load at $4000), TOML source; index 0 = the main level (start). */
@@ -181,4 +198,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const view = a.includes('--view') ? a[a.indexOf('--view') + 1] : undefined;
   const r = build({ view, nostyles: a.includes('--nostyles'), nocolor: a.includes('--nocolor'), sprites: !a.includes('--nosprites'), keys: a.includes('--keys') ? a[a.indexOf('--keys') + 1] : null, blitz: a.includes('--blitz'), index: nextIndex() });
   console.log(`build ${r.index}: ${r.disk}: DWG ${r.dwg.info.total} bytes, ${r.cfg.widthPx} x ${r.cfg.height}${r.cfg.color ? ', colours' : ''}`);
+  { const x = (v) => '$' + v.toString(16).toUpperCase(), mm = r.mem; console.log(`bank 1 data: dbew.am $4000, DWG ${x(mm.dwg)}, DMP slot ${x(mm.dmp)} (${mm.dmpSlot} bytes), sprite set ${x(mm.sw)}, end ${x(mm.end)}, ${mm.free} bytes free to $8000`); }
 }

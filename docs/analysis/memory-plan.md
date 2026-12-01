@@ -50,6 +50,9 @@ game decision of its own (not part of this plan). M5 (MAPINIT resident) still re
 - **Phase 2 (M4 + M5) done** (build 027): CODE 1 803 bytes free, XTRA 1 042, loader 1 257; level change loads only the
   DMP (W1 spec "Memory plan phase 2").
 
+- **Phase 3 (M1) done** (build 029): dbew.am `$4000`, data packed from `$4600`, 5 040 bytes free at the end; room for
+  one more goblin-sized set, not for two (W1 spec "Memory plan phase 3").
+
 ## Phases
 
 Each phase is its own commit with a numbered demo build.

@@ -10,7 +10,7 @@ phases    = 2
 angles    = 1
 scales    = [1.35, 1.85, 2.6, 3.6, 5.1]   # object distances with camera_back 0.35
 threshold = 96
-load      = 0x4800
+load      = 0x4800        # ignored by demo-vector/build.js: it packs the bank 1 data area (memory plan phase 3)
 
 [[image]]
 box   = [16, 28, 28, 36]

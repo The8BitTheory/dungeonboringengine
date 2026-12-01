@@ -21,7 +21,7 @@ adapt_sprites = 1      # step after a final view with >= 1 drawn sprite: 1 inter
 [output]
 name = "wire"
 dir  = "../build/demo-vector"
-load = 0x6000
+load = 0x6000             # ignored by demo-vector/build.js: it packs the bank 1 data area (memory plan phase 3)
 
 # W5: depth colours (VDC attributes, cell = 1 byte x 8 lines): RGBI colour by distance of the nearest surface of the cell
 # column (Z < 2.5 white, < 4.5 light grey, else dark grey; user decision 2026-11-29), cells inside an opening (W4) by the

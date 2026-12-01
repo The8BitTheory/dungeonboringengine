@@ -6,11 +6,13 @@
 # only without. RUN/STOP does not break and types ESC (27, so VICE can keep its PC ESC -> RUN/STOP mapping): DBE keyboard
 # helper dbe0.2.keys (bank 0 $0F90, engine/keys.s), line 21 sys 3984,3; 8995 restores the Kernal vectors (sys 3984,0) on quit
 # and errors. Keys: W forward, S back, A/D sideways, Q/E turn, T turn around, M automap, X quit. Every move is animated (MOVE P3 frames).
-# Bank 1: DMP $4000, DWG $6000, frame buffer $8000 (holds dbew.ini until the first VIEW). VRAM: page 0 at 0, page 1 at 16384 (640 x 200 bitmap each), attributes
+# Bank 1: dbew.am $4000-$45FF, then DWG, DMP slot, sprite set packed from $4600 (build.js writes the addresses into line 16:
+# md DMP, mg DWG, ms sprite set), frame buffer $8000 (holds dbew.ini until the first VIEW). VRAM: page 0 at 0, page 1 at 16384 (640 x 200 bitmap each), attributes
 # (W5 depth colours, cell = 8 x 8 native pixels) of page 0 at 32768, of page 1 at 34816 (80 x 25 bytes each).
 1 poke 57,0:poke 58,32:clr:trap 9000
 2 if peek(dec("1c03"))<>dec("30") then print"needs vdc-basic v3 (run boot)":end
 10 print"wireframe demo ...":bank 0:fast:poke 2592,10
+16 @mem
 20 bload"dbe0.2.stub",b0,u8:bload"dbew.lo",b0,u8:bload"dbew.lib",b1,u8:bload"dbew.ini",b1,u8:bload"dbew.x",b1,u8:bload"dbew.am",b1,u8:bload"dbe0.2.keys",b0,u8:if ds<>0 then 9100
 21 sys 3984,3:ky=1
 30 sys 3328:rreg a,x,y:if a<>0 or x<>1 then 9100
@@ -27,17 +29,17 @@
 125 vcs 40960,1,8:vmp 14082,"x":vmp 30466,"x":vmp 14088,"y":vmp 30472,"y":ox=-1:oy=-1:od=-1
 # MAPINIT (no working copy), GEOMSET (origin from the DWG), SCREENSET (pages 0 / 16384, attributes 32768 / 34816 in P2 / P3,
 # page 0 shown)
-200 f=1:x=0:y=0:p0=16384:p1=0:gosub 9500:if a<>0 then 9100
+200 f=1:x=0:y=0:p0=md:p1=0:gosub 9500:if a<>0 then 9100
 205 w=x:pc=peek(3072)+256*peek(3073)
-# start direction from the DMP header (byte 10, bank 1 $4000); the program keeps it (turns of MOVE)
-206 bank 1:dr=peek(16394):bank 0
+# start direction from the DMP header (byte 10 of the DMP at md); the program keeps it (turns of MOVE)
+206 bank 1:dr=peek(md+10):bank 0
 # AMINIT (automap module dbew.am): mode 1 = only cells seen, mark radius 1 (AMDRAW 0 x 0 after every move marks them)
 207 f=17:x=1:y=1:p0=0:p1=0:gosub 9500:if a<>0 then 9100
-210 f=12:x=0:y=0:p0=24576:p1=65535:gosub 9500:if a<>0 then 9100
+210 f=12:x=0:y=0:p0=mg:p1=65535:gosub 9500:if a<>0 then 9100
 220 poke 3076,0:poke 3077,128:poke 3078,0:poke 3079,136:f=15:x=0:y=0:p0=0:p1=16384:gosub 9500:if a<>0 then 9100
 # SPRITESET (set 0 = goblin at $4800; 255 = not in the lib yet: go on), 2 goblins (design: at most 2 monsters) with fixed routes (data 620-640) and the object
 # list ($0C50: count, $0C51: 6 bytes each: cell, set 0, direction $FF, phase (fc + g) and 3, sub-position centre) as in demo/demo.bas
-@S:221 f=9:x=0:y=0:p0=18432:p1=0:gosub 9500:if a<>0 and a<>255 then 9100
+@S:221 f=9:x=0:y=0:p0=ms:p1=0:gosub 9500:if a<>0 and a<>255 then 9100
 @S:222 ng=2:dim rl(1),rt(1,15),gi(1)
 @S:223 for g=0 to ng-1:read rl(g):for i=0 to rl(g)-1:read x,y:rt(g,i)=y*w+x:next:next
 # route cells as low / high bytes once (rv, rh), the constant fields of the object list (set 0, direction $FF, sub-position 4)
@@ -105,7 +107,7 @@
 # goblins only on the main level (MAPINIT empties the object list); keys typed ahead are dropped
 7000 c=lp(lk):d=ld(lk):if d=255 then d=dr
 7010 mi=lt(lk):bload(m$(mi)),b1,u8:if ds<>0 then 9100
-7020 f=1:x=0:y=0:p0=16384:p1=0:gosub 9500:if a<>0 then 9100
+7020 f=1:x=0:y=0:p0=md:p1=0:gosub 9500:if a<>0 then 9100
 7030 w=x:f=2:x=d:y=0:p0=c:p1=0:gosub 9500:if a<>0 then 9100
 7040 pc=c:dr=d:ox=-1:oy=-1:od=-1:poke 208,0
 @S:7050 if mi=0 then poke 3152,ng:gosub 3100
