@@ -2252,7 +2252,7 @@ links AMAP directly behind XTRA (`start = __XTRA_LAST__`; XTRA area up to `$7FFF
 file) instead of a fixed `$4600`. **S3:** `rpose` / `neg8` and `w2pose` (694 bytes, once per frame) are back in CODE.
 **Build id:** weighted sum of the segment ends (odd weights 1 ... 17), so code moved between two segments changes it (the
 plain sum stayed `$50A5` / `$50AB` over phase 1 / 2 although 2.4 KB moved); double `$053B`, hires `$EE5C`.
-Double build: CODE `$B400–$DBAA` (1 110 bytes free), XTRA `$2000–$3937`, dbew.am `$3938–$3D7E`; demo-vector data: DWG
+Double build: CODE `$B400–$DBAA` (1 109 bytes free), XTRA `$2000–$3937`, dbew.am `$3938–$3D7E`; demo-vector data: DWG
 `$3D7F`, DMP slot `$550B` (788), goblin set `$581F`, end `$63CF`, **7 217 bytes free** (two more 2 992-byte sets fit,
 1 233 left). The reference demo `demo/wire` keeps its fixed data at `$4000` and needs XTRA to end below it (today `$3937`).
 Tests: sim_view all ok, sim_amap all equal, vice_demo demo-vector Blitz! default 72/72 (381 ms), levels 83/83 (503 ms),
