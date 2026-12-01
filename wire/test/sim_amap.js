@@ -7,7 +7,7 @@
 //   real build; vaddr / vput write into logs instead of the VDC) and runs scenes: MAPINIT (map in place at $4000),
 //   SETPOS, AMINIT, AMDRAW ... Per AMDRAW the sequence of (VRAM address, 2 W bytes) writes, the log counts and the
 //   content bytes of the map (marking, bit 6) are compared with amapDraw() / amapMark(); likewise the return codes.
-// Sim memory (wsim.cfg): module $5800-$5FFF (checked), custom glyph tables $5600 / $5700 (2026-12-01: the module grew by the reveal),
+// Sim memory (wsim.cfg): module $5600-$5FFF (checked), custom glyph tables $5400 / $5500 (2026-12-01: the module grew by the reveal),
 //   map DMP $4000-$57FF (6 KB: maps up to about 2 800 cells), logs: address low / high bytes $0D00 / $0E00 (one page each),
 //   data bytes $6000-$9F3F (16 192 bytes = the bitmap of 40 x 25 cells; with attributes at most 899 cells).
 import { spawn, spawnSync } from 'node:child_process';
@@ -24,7 +24,7 @@ const OUT = join(ROOT, 'build', 'wire', 'sim');
 const args = process.argv.slice(2);
 const opt = (n, d) => (args.includes(n) ? Number(args[args.indexOf(n) + 1]) : d);
 const SEED = opt('--seed', 20261201), NRANDOM = opt('--random', 120);
-const DMP_AT = 0x4000, DMP_MAX = 0x1600, ALO = 0x0D00, AHI = 0x0E00, BUF = 0x6000, BUF_MAX = 0x9F40 - 0x6000;
+const DMP_AT = 0x4000, DMP_MAX = 0x1400, ALO = 0x0D00, AHI = 0x0E00, BUF = 0x6000, BUF_MAX = 0x9F40 - 0x6000;
 const BUILTIN = A.amapTable();
 
 // ------------------------------------------------------------------ build, run (as sim_view.js)
@@ -124,7 +124,7 @@ function withContent(m, R, p7, p6) {
 }
 
 // ------------------------------------------------------------------ the model of a scene
-const SLOT = [0x5600, 0x5700];                         // custom glyph tables
+const SLOT = [0x5400, 0x5500];                         // custom glyph tables
 /** Runs the ops against amap.js; returns the expected results per op. */
 function modelOps(m0, ops, mapOk) {
   const m = m0.clone();
@@ -258,9 +258,9 @@ async function main() {
   const am = /^WAMAP\s+([0-9A-F]+)\s+([0-9A-F]+)/m.exec(mapTxt);
   if (!am) throw new Error('segment WAMAP missing in the map file');
   const amEnd = parseInt(am[2], 16);
-  if (parseInt(am[1], 16) !== 0x5800 || amEnd >= 0x6000) throw new Error(`module $${am[1]}-$${am[2]}: expected $5800 ... below $6000`);
+  if (parseInt(am[1], 16) !== 0x5600 || amEnd >= 0x6000) throw new Error(`module $${am[1]}-$${am[2]}: expected $5600 ... below $6000`);
   for (const l of ['sim_al', 'sim_ah', 'sim_vd']) if (LB[l] === undefined) throw new Error(`label ${l} missing`);
-  console.log(`module $5800-$${amEnd.toString(16).toUpperCase()}, custom tables $5600 / $5700`);
+  console.log(`module $5600-$${amEnd.toString(16).toUpperCase()}, custom tables $5400 / $5500`);
 
   const R = rng(SEED);
   const jobs = [];
@@ -298,7 +298,7 @@ async function main() {
     add(`parity mode ${mode}`, withContent(demo, R, 0.1, 0.2), ops);
   }
   // 3. long and tall maps (255 columns / 255 rows), windows across all four edges
-  for (const [w, h] of [[255, 1], [255, 10], [1, 255], [10, 255], [250, 11], [2, 255]]) {
+  for (const [w, h] of [[255, 1], [255, 9], [1, 255], [9, 255], [200, 11], [2, 255]]) {
     const m0 = synthMap(R, w, h, 9);
     for (const mode of [0, 1]) {
       const ops = [init(R, mode, mode ? 2 : 0, false)];
@@ -348,8 +348,8 @@ async function main() {
   for (let s = 0; s < NRANDOM; s++) {
     let w, h;
     if (R() < 0.15) { w = R() < 0.5 ? 255 : 1 + rint(R, 12); h = w === 255 ? 1 + rint(R, 10) : 255; }
-    else { w = 1 + rint(R, R() < 0.5 ? 8 : 60); h = 1 + rint(R, R() < 0.5 ? 8 : 45); }
-    if (w * h > 2600) h = Math.max(1, Math.floor(2600 / w));
+    else { w = 1 + rint(R, R() < 0.5 ? 8 : 50); h = 1 + rint(R, R() < 0.5 ? 8 : 45); }
+    if (w * h > 2400) h = Math.max(1, Math.floor(2400 / w));   // DMP area $1400 (sim layout, 2026-12-01)
     const m0 = R() < 0.2 ? withContent(demo, R, 0.2, 0.3) : synthMap(R, w, h, 1 + rint(R, 20));
     const ops = [];
     const nOps = 8 + rint(R, 8);

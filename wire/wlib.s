@@ -28,7 +28,7 @@ E_NOAM   = 10           ; AMINIT / AMDRAW: dbew.am (automap module, bank 1 $4000
 E_NOLO   = 11           ; INIT: dbew.lo (bank 0 $1300) of another build
 XTRA_BASE = $2000         ; dbew.x load address (= XTRA in wlib.cfg; BASIC variable end, poke 58,32)
 .ifdef SIM
-AM_BASE  = $5800        ; dbew.am (amap.s) in the sim65 layout (wsim.cfg)
+AM_BASE  = $5600        ; dbew.am (amap.s) in the sim65 layout (wsim.cfg)
 .else
 .ifndef HIRES
 AM_BASE  = am_hdr       ; dbew.am (amap.s): directly behind dbew.x (wlib.cfg AMAP; review 2 S2; was $4000, $5800)

@@ -356,269 +356,270 @@ am_mul: sta     am_t
         rts
 
 ; ---------------------------------------------------------------- view-based reveal (AMINIT Y = 255)
-; Model amapReveal (tools/js/core/amap.js): frustum cell i = 5 f + s + 2 (f = 0 the player's row ... 4 ahead, s = -2 ...
-; +2 left to right). Per cell: inside the map (am_im), transparent (am_tr: no BLOCKSIGHT), content offset (am_ol / am_oh).
-; Seen (am_vs): the player's cell; a cell whose ray (am_rays: singles must be transparent, corner pairs not both opaque)
-; is clear; an opaque cell next to a seen transparent cell of the frustum. Seen cells get content bit 6.
+; Model amapReveal (tools/js/core/amap.js). Frustum cell i = 5 f + s + 2 (f = 0 the player's row ... 4 ahead, s = -2 ...
+; +2 left to right). Specific to the 5 x 5 frustum (2026-12-01, was a generic version with 28 000 cycles per call):
+; - one multiplication per call (py * W); the cell pointer walks by the forward step dF and the right step dS, which are
+;   -W, +1, +W, -1 by direction (kind k = dir for dF, dir + 1 for dS; table am_ks);
+; - inside the map: along every direction x depends only on f or only on s, y on the other, so 5 + 5 checks (am_val)
+;   give am_vf[f] and am_vc[s]; a cell is inside if both are set;
+; - transparent (am_tr) = no BLOCKSIGHT in the tile's flags, read through t * 8 by shifts;
+; - the rays are unrolled code (wire/amap_reveal.inc, generated from AM_RAYS: no table walk, no branches);
+; - the wall rule (an opaque cell next to a seen transparent cell of the frustum is seen) is a loop over the 25 cells.
+; The work arrays live in LIBSEG (bank 1, used with I/O off only).
 AMV_N   = 25
 am_reveal:
-        lda     vdir                    ; directions: forward (fx, fy), right (rx, ry)
+        lda     vdir
         and     #3
-        tax
-        lda     am_dfx,x
-        sta     am_fx
-        lda     am_dfy,x
-        sta     am_fy
-        lda     am_dfy,x                ; rx = -fy, ry = fx
-        eor     #$FF
+        sta     am_dr
+        lda     map_w                   ; step table: k 0 = -W, 1 = +1, 2 = +W, 3 = -1
+        sta     am_ksl+2
+        lda     #0
+        sta     am_ksh+2
+        sec
+        sbc     map_w
+        sta     am_ksl+0
+        lda     #0
+        sbc     #0
+        sta     am_ksh+0
+        clc                             ; flags pointer base: map_tiles + 6
+        lda     map_tiles
+        adc     #6
+        sta     am_t6
+        lda     map_tiles+1
+        adc     #0
+        sta     am_t6+1
+        sec                             ; content - tile layer distance
+        lda     map_cont
+        sbc     map_cells
+        sta     am_dcl
+        lda     map_cont+1
+        sbc     map_cells+1
+        sta     am_dch
+        ldx     am_dr                   ; dF = k[dir], dS = k[dir + 1]
+        lda     am_ksl,x
+        sta     am_dfl
+        lda     am_ksh,x
+        sta     am_dfh
+        txa
         clc
         adc     #1
-        sta     am_rx
-        lda     am_dfx,x
-        sta     am_ry
-        lda     px                      ; row start (f = 0, s = -2): px - 2 rx, py - 2 ry (16 bit)
-        sta     am_wx
-        lda     #0
-        sta     am_wx+1
-        lda     py
-        sta     am_wy
-        lda     #0
-        sta     am_wy+1
-        lda     #2
-        sta     am_n
-:       lda     am_rx
-        jsr     am_subx
-        lda     am_ry
-        jsr     am_suby
-        dec     am_n
-        bne     :-
-        ldx     #0                      ; X = frustum index
-@row:   lda     am_wx
-        sta     am_cx
-        lda     am_wx+1
-        sta     am_cx+1
-        lda     am_wy
-        sta     am_cy2
-        lda     am_wy+1
-        sta     am_cy2+1
-        lda     #5
-        sta     am_n
-@cell:  lda     #0
-        sta     am_im,x
-        sta     am_tr,x
-        sta     am_vs,x
-        lda     am_cx+1
-        bne     @next
-        lda     am_cy2+1
-        bne     @next
-        lda     am_cx
-        cmp     map_w
-        bcs     @next
-        lda     am_cy2
-        cmp     map_h
-        bcs     @next
-        stx     am_sx
-        jsr     am_mul                  ; am_acc = cy * W (A = cy)
-        ldx     am_sx
+        and     #3
+        tax
+        lda     am_ksl,x
+        sta     am_dsl
+        lda     am_ksh,x
+        sta     am_dsh
+        lda     am_dr                   ; inside flags: rows (kind dir, counts 0 ... 4), columns (kind dir + 1, -2 ... 2)
+        ldy     #0
+        ldx     #0
+        jsr     am_val
+        lda     am_dr
+        clc
+        adc     #1
+        and     #3
+        ldy     #$FE
+        ldx     #5
+        jsr     am_val
+        lda     py                      ; row pointer: map_cells + py * W + px - 2 dS
+        jsr     am_mul
         clc
         lda     am_acc
-        adc     am_cx
-        sta     am_ol,x
-        sta     ZP0
+        adc     px
+        sta     am_rpl
         lda     am_acc+1
         adc     #0
-        sta     am_oh,x
-        sta     ZP0+1
-        clc                             ; tile of the cell
-        lda     ZP0
+        sta     am_rph
+        clc
+        lda     am_rpl
         adc     map_cells
+        sta     am_rpl
+        lda     am_rph
+        adc     map_cells+1
+        sta     am_rph
+        ldy     #2
+:       sec
+        lda     am_rpl
+        sbc     am_dsl
+        sta     am_rpl
+        lda     am_rph
+        sbc     am_dsh
+        sta     am_rph
+        dey
+        bne     :-
+        ldx     #0                      ; X = frustum index
+        stx     am_f
+@row:   lda     am_rpl
+        sta     ZP0
+        lda     am_rph
+        sta     ZP0+1
+        lda     #0
+        sta     am_s
+@cell:  lda     #0
+        sta     am_tr,x
+        ldy     am_f
+        lda     am_vf,y
+        ldy     am_s
+        and     am_vc,y
+        sta     am_im,x
+        beq     @next
+        clc                             ; content pointer of the cell (marking)
+        lda     ZP0
+        adc     am_dcl
+        sta     am_pl,x
+        lda     ZP0+1
+        adc     am_dch
+        sta     am_ph,x
+        ldy     #0                      ; tile -> flags byte at map_tiles + 6 + 8 t
+        lda     (ZP0),y
+        sta     am_t
+        lsr
+        lsr
+        lsr
+        lsr
+        lsr
+        sta     am_t2
+        lda     am_t
+        asl
+        asl
+        asl
+        clc
+        adc     am_t6
+        sta     ZP1
+        lda     am_t2
+        adc     am_t6+1
+        sta     ZP1+1
+        lda     (ZP1),y
+        and     #2                      ; BLOCKSIGHT -> 0, else 1
+        eor     #2
+        lsr
+        sta     am_tr,x
+@next:  clc                             ; next cell to the right
+        lda     ZP0
+        adc     am_dsl
         sta     ZP0
         lda     ZP0+1
-        adc     map_cells+1
+        adc     am_dsh
         sta     ZP0+1
-        ldy     #0
-        lda     (ZP0),y
-        jsr     tileflags               ; A = flags (tileflags changes X)
-        ldx     am_sx
-        and     #2                      ; BLOCKSIGHT
-        bne     :+
-        lda     #1
-        sta     am_tr,x
-:       lda     #1
-        sta     am_im,x
-@next:  lda     am_rx
-        jsr     am_addc
         inx
-        dec     am_n
+        inc     am_s
+        lda     am_s
+        cmp     #5
         bne     @cell
-        lda     am_fx                   ; next row: w += forward
-        jsr     am_addwx
-        lda     am_fy
-        jsr     am_addwy
+        clc                             ; next row ahead
+        lda     am_rpl
+        adc     am_dfl
+        sta     am_rpl
+        lda     am_rph
+        adc     am_dfh
+        sta     am_rph
+        inc     am_f
         cpx     #AMV_N
         jne     @row
         lda     #1                      ; the player's cell
         sta     am_vs+2
-        ldx     #0                      ; rays
-@ray:   lda     am_rays,x
-        cmp     #$FF
-        beq     @walls
-        sta     am_tg
-        inx
-        lda     #1
-        sta     am_rk
-        lda     am_rays,x               ; singles
-        sta     am_n
-        inx
-@sg:    lda     am_n
-        beq     @pr0
-        ldy     am_rays,x
-        lda     am_tr,y
-        bne     :+
-        sta     am_rk
-:       inx
-        dec     am_n
-        jmp     @sg
-@pr0:   lda     am_rays,x               ; corner pairs
-        sta     am_n
-        inx
-@pr:    lda     am_n
-        beq     @rend
-        ldy     am_rays,x
-        lda     am_tr,y
-        ldy     am_rays+1,x
-        ora     am_tr,y
-        bne     :+
-        sta     am_rk
-:       inx
-        inx
-        dec     am_n
-        jmp     @pr
-@rend:  ldy     am_tg
-        lda     am_im,y
-        and     am_rk
-        beq     @ray
-        lda     #1
-        sta     am_vs,y
-        bne     @ray
-@walls: ldx     #0                      ; opaque cells next to a seen transparent cell: am_vs = 2
-        ldy     #0                      ; Y = column s + 2
+        .include "amap_reveal.inc"
+        ldx     #AMV_N-1                ; st = seen and transparent (rays only)
+:       lda     am_vs,x
+        and     am_tr,x
+        sta     am_st,x
+        dex
+        bpl     :-
+        ldx     #AMV_N-1                ; walls: an opaque cell inside the map next to a seen transparent cell
 @w:     lda     am_im,x
-        beq     @wn
-        lda     am_tr,x
-        bne     @wn
+        eor     am_tr,x
+        beq     @wn                     ; outside or transparent
         lda     am_vs,x
         bne     @wn
         cpx     #5                      ; behind (f - 1)
         bcc     :+
-        lda     am_vs-5,x
-        and     am_tr-5,x
-        bne     @wy
-:       cpx     #AMV_N-5                ; in front (f + 1)
+        ora     am_st-5,x
+:       cpx     #AMV_N-5                ; ahead (f + 1)
         bcs     :+
-        lda     am_vs+5,x
-        and     am_tr+5,x
-        bne     @wy
-:       cpy     #0                      ; left
+        ora     am_st+5,x
+:       ldy     am_col5,x
         beq     :+
-        lda     am_vs-1,x
-        and     am_tr-1,x
-        bne     @wy
-:       cpy     #4                      ; right
-        beq     @wn
-        lda     am_vs+1,x
-        and     am_tr+1,x
-        beq     @wn
-@wy:    lda     #2
-        sta     am_vs,x
-@wn:    iny
-        cpy     #5
-        bne     :+
+        ora     am_st-1,x               ; left
+:       cpy     #4
+        beq     :+
+        ora     am_st+1,x               ; right
+:       sta     am_vs,x
+@wn:    dex
+        bpl     @w
+        ldx     #AMV_N-1                ; mark the seen cells
         ldy     #0
-:       inx
-        cpx     #AMV_N
-        bne     @w
-        ldx     #0                      ; mark the seen cells
 @mk:    lda     am_vs,x
         beq     @mn
-        clc
-        lda     am_ol,x
-        adc     map_cont
+        lda     am_pl,x
         sta     ZP0
-        lda     am_oh,x
-        adc     map_cont+1
+        lda     am_ph,x
         sta     ZP0+1
-        ldy     #0
         lda     (ZP0),y
         ora     #$40
         sta     (ZP0),y
-@mn:    inx
-        cpx     #AMV_N
-        bne     @mk
+@mn:    dex
+        bpl     @mk
         rts
-; 16-bit signed adds (A = step -1, 0 or +1) to the words am_wx, am_wy, am_cx, am_cy2
-am_subx:eor     #$FF
-        clc
-        adc     #1
-am_addwx:
-        ldy     #0
-        beq     am_add16
-am_suby:eor     #$FF
-        clc
-        adc     #1
-am_addwy:
-        ldy     #2
-        bne     am_add16
-am_addc:pha                             ; cx += rx, cy += ry (A = rx); X kept
-        stx     am_sx
-        ldy     #4
-        jsr     am_add16
-        lda     am_ry
-        ldy     #6
-        jsr     am_add16
-        ldx     am_sx
-        pla
-        rts
-am_add16:                               ; word am_wx + Y += sign-extended A
-        sta     am_t
-        clc
-        adc     am_wx,y
-        sta     am_wx,y
-        lda     am_t
-        and     #$80
-        beq     :+
+
+; inside flags for 5 counts: A = kind k (0 -W: y, -1; 1 +1: x, +1; 2 +W: y, +1; 3 -1: x, -1), Y = first count (0 or -2),
+; X = destination (0 am_vf, 5 am_vc). Coordinate c = base + sign * count; inside if 0 <= c < limit.
+am_val: stx     am_vd
+        tax
+        lda     am_ksg,x
+        sta     am_sg
+        lda     #0                      ; high byte of the sign
+        bit     am_sg
+        bpl     :+
         lda     #$FF
-:       adc     am_wx+1,y
-        sta     am_wx+1,y
+:       sta     am_sgh
+        txa
+        lsr
+        bcs     @x
+        lda     py
+        ldx     map_h
+        bcc     @b
+@x:     lda     px
+        ldx     map_w
+@b:     stx     am_lim
+        sta     am_cl
+        lda     #0
+        sta     am_ch
+        cpy     #0                      ; first count -2: c = base - 2 sign
+        beq     @l0
+        ldy     #2
+:       sec
+        lda     am_cl
+        sbc     am_sg
+        sta     am_cl
+        lda     am_ch
+        sbc     am_sgh
+        sta     am_ch
+        dey
+        bne     :-
+@l0:    ldx     am_vd
+        ldy     #5
+@l:     lda     am_ch                   ; c < 0 (hi = $FF) or c > 255 (hi = 1): outside
+        bne     @out
+        lda     am_cl
+        cmp     am_lim
+        bcs     @out
+        lda     #1
+        bne     @st
+@out:   lda     #0
+@st:    sta     am_vf,x
+        clc
+        lda     am_cl
+        adc     am_sg
+        sta     am_cl
+        lda     am_ch
+        adc     am_sgh
+        sta     am_ch
+        inx
+        dey
+        bne     @l
         rts
-am_dfx: .byte   0, 1, 0, $FF            ; forward x per direction N E S W
-am_dfy: .byte   $FF, 0, 1, 0            ; forward y
-am_rays:                                ; generated from AM_RAYS of amap.js: target, n, singles, n, pairs (indices 5 f + s + 2)
-        .byte   1, 0, 0   ; f 0, s -1
-        .byte   3, 0, 0   ; f 0, s 1
-        .byte   0, 1, 1, 0   ; f 0, s -2
-        .byte   4, 1, 3, 0   ; f 0, s 2
-        .byte   7, 0, 0   ; f 1, s 0
-        .byte   6, 0, 1, 7, 1   ; f 1, s -1
-        .byte   8, 0, 1, 7, 3   ; f 1, s 1
-        .byte   5, 2, 1, 6, 0   ; f 1, s -2
-        .byte   9, 2, 3, 8, 0   ; f 1, s 2
-        .byte   12, 1, 7, 0   ; f 2, s 0
-        .byte   11, 2, 7, 6, 0   ; f 2, s -1
-        .byte   13, 2, 7, 8, 0   ; f 2, s 1
-        .byte   10, 1, 6, 2, 7, 1, 11, 5   ; f 2, s -2
-        .byte   14, 1, 8, 2, 7, 3, 13, 9   ; f 2, s 2
-        .byte   17, 2, 7, 12, 0   ; f 3, s 0
-        .byte   16, 2, 7, 11, 1, 12, 6   ; f 3, s -1
-        .byte   18, 2, 7, 13, 1, 12, 8   ; f 3, s 1
-        .byte   15, 4, 7, 6, 11, 10, 0   ; f 3, s -2
-        .byte   19, 4, 7, 8, 13, 14, 0   ; f 3, s 2
-        .byte   22, 3, 7, 12, 17, 0   ; f 4, s 0
-        .byte   21, 4, 7, 12, 11, 16, 0   ; f 4, s -1
-        .byte   23, 4, 7, 12, 13, 18, 0   ; f 4, s 1
-        .byte   20, 5, 7, 6, 11, 16, 15, 0   ; f 4, s -2
-        .byte   24, 5, 7, 8, 13, 18, 19, 0   ; f 4, s 2
-        .byte   $FF
+
+am_ksg: .byte   $FF, 1, 1, $FF          ; sign of the coordinate per step kind
+am_col5:.byte   0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 0, 1, 2, 3, 4
 
 ; VDC: vaddr A = low, Y = high byte (R18/R19, then R31 selected; X changed); vput A (registers kept)
 .ifdef SIM
@@ -704,20 +705,37 @@ am_t:   .byte   0
 am_c:   .byte   0
 am_sx:  .byte   0
 gl:     .res    AMMAXW
-am_wx:  .word   0                       ; reveal: row start x, y (16 bit), current cell x, y: keep this order (am_add16)
-am_wy:  .word   0
-am_cx:  .word   0
-am_cy2: .word   0
-am_fx:  .byte   0
-am_fy:  .byte   0
-am_rx:  .byte   0
-am_ry:  .byte   0
-am_n:   .byte   0
-am_tg:  .byte   0
-am_rk:  .byte   0                       ; reveal: ray clear
-am_im:  .res    25                      ; reveal: inside the map / transparent / seen / content offset per frustum cell
+mk:     .res    AMMAXW
+
+; work variables of am_reveal: in LIBSEG (bank 1 CODE, used with I/O off only), not in the module file
+        .segment LIBSEG
+am_ksl: .byte   0, 1, 0, $FF            ; step per kind: -W, +1, +W, -1 (entries 0 and 2 set per call)
+am_ksh: .byte   0, 0, 0, $FF
+am_dr:  .res    1
+am_t2:  .res    1
+am_t6:  .res    2
+am_dcl: .res    1
+am_dch: .res    1
+am_dfl: .res    1
+am_dfh: .res    1
+am_dsl: .res    1
+am_dsh: .res    1
+am_rpl: .res    1
+am_rph: .res    1
+am_f:   .res    1
+am_s:   .res    1
+am_vd:  .res    1
+am_sg:  .res    1
+am_sgh: .res    1
+am_lim: .res    1
+am_cl:  .res    1
+am_ch:  .res    1
+am_vf:  .res    5                       ; inside per row f
+am_vc:  .res    5                       ; inside per column s (must follow am_vf)
+am_im:  .res    25
 am_tr:  .res    25
 am_vs:  .res    25
-am_ol:  .res    25
-am_oh:  .res    25
-mk:     .res    AMMAXW
+am_st:  .res    25
+am_pl:  .res    25
+am_ph:  .res    25
+        .segment AMSEG
