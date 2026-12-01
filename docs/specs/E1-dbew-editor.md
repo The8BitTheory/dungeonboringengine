@@ -191,6 +191,52 @@ fired), *needs flag* / *needs item* (condition), *sets flag*.
 Compilation: the DMP keeps one event record per event (type byte, param byte, as today); the param is the index into an
 event table that BASIC gets (section 9). Level links stay type 128 so the existing level change keeps working.
 
+### 5.1 E2 design (2026-12-01)
+
+**Project file.** `[texts.ID] text = "..."` (number = order in the file, from 0), `[flags.ID] start = false`
+(number = order). Events per map as `[[maps.ID.events]]` with `at`, `kind`, `trigger` (`enter` / `use`), `once`,
+`needs_flag`, `sets_flag` (flag ids or empty) and the kind's parameters by id (texts, flags, maps). The raw type-128
+level link pairs of E0 are converted into `link` events with an explicit target (map, cell, direction or keep, kind
+stairs / ladder up / down as `links()` derives it today). The *look* trigger and the kinds that need items, monsters,
+NPCs or shops (door lock by item, give item, encounter, NPC, shop) come with their phases; door lock by flag is in E2.
+
+| Kind (code) | Parameters (p1 … p4) |
+|---|---|
+| text (1) | text |
+| trap (2) | damage min, max, text |
+| teleport (3) | map, cell, direction (255 keep) |
+| link (4) | map, cell, direction (255 keep), link kind (0 stairs down, 1 stairs up, 2 ladder down, 3 ladder up) |
+| switch (5) | first change, number of changes (lever: trigger *use*; pressure plate: trigger *enter*); toggles `sets_flag` |
+| secret wall (6) | first change, number of changes (trigger *use*) |
+| door lock (7) | flag needed, text when locked |
+| heal (8) | amount, text |
+| BASIC (9) | number n (the template calls the game's hook with `bn = n`) |
+
+**Resource file `game.res`** (built by `dbew-build.js`, `bload` into the bank 1 data area behind the sprite sets, at a
+fixed address `mr` from line 16 `@mem`; not the `dbew.ini` area): a header with one entry per array (BASIC name, type
+integer / string, dimensions), then the integer data (2 bytes, BASIC order) and the texts (length, bytes, 2 spare bytes
+each, U16). Arrays (fixed names, documented in the template and `docs`):
+
+| Array | Content |
+|---|---|
+| `tx$(n)` | texts |
+| `fl%(f)` | flags (start values; the game changes them) |
+| `ev%(e, k)` | events of all maps, e = global number; k: 0 kind (0 = disabled), 1 trigger (1 enter, 2 use), 2 once, 3 needs flag (−1 none), 4 sets flag (−1 none), 5 map, 6 cell, 7 … 10 p1 … p4 |
+| `eo%(m)` | first global event of map m (`eo%(nm)` = number of events) |
+| `ch%(c, k)` | tile changes of switches / secret walls: 0 map, 1 cell, 2 tile A, 3 tile B |
+| `ma$(m)` | disk file of map m (replaces `m$()` and the `@links` DATA lines) |
+
+The DMP keeps one event record per event, type = kind, param = local index (global = `eo%(mi)` + local), so the
+*enter* events of the new position come from MOVE's P2 without a search; *use* scans the events of the map for the cell
+in front. **Engine init**: the template `bload`s `game.res`, runs the fixed DIM line (sizes by `peek` from the
+resource header, variant C) and calls the new lib function **21 RESFILL** (P0 = `mr`), which lives in the set-up loader
+`dbew.ini` (no resident cost; called before the first VIEW) and fills the arrays by name.
+
+**Template.** Event dispatcher after every successful step (*enter*) and on the use key (**space**, facing cell);
+`once` disables the event (`ev%(e,0)=0`); messages in a message area below the view with VMP; a party HP variable for
+trap / heal as an example rule (U10: the rules are BASIC); switch / secret wall apply their changes with SETCELL (and
+the other maps' changes when the level is entered); door lock blocks the step while the flag is off.
+
 ## 6. Data kinds (fixed fields; extra fields U2 per kind in `game.toml`)
 
 | Kind | Fixed fields |
