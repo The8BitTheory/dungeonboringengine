@@ -2257,3 +2257,18 @@ Double build: CODE `$B400–$DBAA` (1 109 bytes free), XTRA `$2000–$3937`, dbe
 1 233 left). The reference demo `demo/wire` keeps its fixed data at `$4000` and needs XTRA to end below it (today `$3937`).
 Tests: sim_view all ok, sim_amap all equal, vice_demo demo-vector Blitz! default 72/72 (381 ms), levels 83/83 (503 ms),
 automap 35/35, interpreted levels 83/83, `--esc` ok, reference demo 72/72, vice_wire all equal; dbe0.2.lib md5 unchanged.
+
+## VCOPY: block copy bank 1 <-> VRAM (prototype, 2026-12-01, on top of b9100c7, not used by the game)
+
+Option K3 of `docs/analysis/memory-review2.md` (keep the levels' DMPs with their seen bits in free VRAM). F 19, code in
+XTRA (178 bytes incl. the function table entry; not implemented in the SIM build): `sys 3331,19,X,0` with
+X = 0: bank 1 `P0` -> VRAM `P1`; X = 1: VRAM `P1` -> bank 1 `P0`; `P2` = byte count. A = 0 ok (count 0 copies nothing),
+6 = E_RANGE (X > 1, bank 1 address < `$2000`, bank 1 range beyond `$CFFF`, VRAM range beyond `$FFFF`; nothing is copied).
+I/O on (`CR_LIBIO`) and interrupts off (`php` / `sei` ... `plp`) only inside, VDC address R18/R19 via `wrreg`, then R31 with
+the ready bit waited for before every access (read: also before the first byte). Zero page `$FA-$FD` only (ZP0, ZP1).
+Test: `node wire/test/vice_vcopy.js --emu vice|z64k --speed fast|slow` (own BASIC program, helper `wire/test/vt.s`, results
+read from the disk image; the model compares VRAM `$9000-$9FFF` and bank 1 `$4000-$5FFF` byte for byte, 14 range cases).
+Results (identical in VICE 3.10 and Z64K, both speeds; lengths 1, 255, 256, 257, 513, 788, blocks crossing VRAM and bank 1
+page boundaries): time for 788 bytes, CIA 2 (real time): VICE FAST 16.8-18.8 ms, slow 30.0-31.2 ms; Z64K FAST 17.4-19.3 ms,
+slow 33.1-35.6 ms (about 22 / 40 us per byte, i.e. 44 cycles per byte at 2 MHz: the VDC ready wait dominates, not the loop;
+single calls vary between 13 and 41 us per byte with the phase of the ready bit).
