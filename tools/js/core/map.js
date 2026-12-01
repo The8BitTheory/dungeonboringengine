@@ -273,9 +273,17 @@ export function loadsToml(text, src = '<string>') {
   } catch (e) {
     throw err(src, `TOML syntax error: ${e.message}`);
   }
+  return loadsObject(d, src);
+}
+
+/** Read a map from an already parsed dbemap table (the object parseToml gives; e.g. a map of a dbew game project,
+ *  tools/js/core/project.js); same checks and result as loadsToml. */
+export function loadsObject(d, src = '<object>') {
+  if (!isDict(d)) throw err(src, 'table expected');
+  let extra;
   if (get(d, 'format', 'dbemap') !== 'dbemap') throw err(src, `format ${pyRepr(d.format)} is not 'dbemap'`);
   if (get(d, 'version', 1) !== 1) throw err(src, `version ${pyRepr(d.version)} not supported`);
-  let extra = firstExtra(d, ['format', 'version', 'map', 'tiles', 'legend', 'layers', 'events', 'marks']);
+  extra = firstExtra(d, ['format', 'version', 'map', 'tiles', 'legend', 'layers', 'events', 'marks']);
   if (extra !== undefined) throw err(src, `unknown key ${pyRepr(extra)}`);
   const mp = get(d, 'map', {});
   if (!isDict(mp)) throw err(src, '[map] must be a table');

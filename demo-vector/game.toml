@@ -1,0 +1,329 @@
+# dbew game project (docs/specs/E1-dbew-editor.md 2.1): everything of the game except pictures and
+# the BASIC program. Edited by the dbew editor or by hand; tools/js/core/project.js writes it (comments are kept).
+format = "dbewgame"
+version = 1
+
+[game]
+title = "vector demo"
+start_map = "main"
+program = "demo.bas"
+disk = "vector-demo"
+
+# Vector demo game view (copy of demo/wire/view.toml at dbew-0.1; docs/specs/W1-wireframe.md 3): double 144 x 144 logical pixels (288 x 144 native) in the left half of
+# the 640 x 200 bitmap (logical 320 x 200), 8 logical pixels / 16 lines left for the UI frame around it, 40 lines free below
+[view.viewport]
+mode = "double"
+width_px = 288
+height = 144
+origin = 1282                 # line 16 (attribute cell row 2), byte 2: 16 * 80 + 2
+stride = 80
+fov = 65
+wall_height = 1               # 2026-11-29 (was 1.25): the wall ahead fits the view, more floor and ceiling visible
+depth = 4
+camera_back = 0.45            # camera 0.45 cells behind the cell centre (max; 2026-11-29, was 0.35): the wall ahead at Z 0.95
+thick_edges = 2.5             # vertical wall edges 2 columns wide where the nearer surface is closer than 2.5 cells
+tile_seams = false            # vertical edge between neighbouring wall tiles of the same plane (off since 2026-11-29: floor dots instead)
+
+[view.anim]
+turn_steps = 3                # 2 intermediate frames per turn (30°, 60°; 2026-11-30, was 2: one 45° frame looked like turning the wrong way); 5 for the turn-around; keys waiting at MOVE (Kernal buffer): every second frame (60°; around 60°, 120°)
+step_steps = 3
+adapt_sprites = 1             # step after a final view with >= 1 drawn sprite: 1 intermediate frame (2/3) instead of 2
+
+[view.output]
+name = "wire"
+dir = "../build/demo-vector"
+load = 0x6000                 # ignored by the builder (tools/js/cli/dbew-build.js): it packs the bank 1 data area (memory plan phase 3)
+
+# W5: depth colours (VDC attributes, cell = 1 byte x 8 lines): RGBI colour by distance of the nearest surface of the cell
+# column (Z < 2.5 white, < 4.5 light grey, else dark grey; user decision 2026-11-29), cells inside an opening (W4) by the
+# distance of the surface behind the opening
+[view.color]
+ramp = [15, 15, 14, 14, 1, 1]
+layer2 = "depth"
+
+# W2: lines per wall style (demo walls.toml: 1 brick, 2 grating, 3 window, 4 arch); u across, v up, 0 ... 1.
+# Non-occluding faces (grating) also get their outline; window and arch have an opening (W4): they occlude except there.
+[view.styles.2]
+lines = [["v", 0.2, 0, 1], ["v", 0.4, 0, 1], ["v", 0.6, 0, 1], ["v", 0.8, 0, 1]]
+
+[view.styles.3]
+lines = [["v", 0.2, 0.3, 0.85], ["v", 0.8, 0.3, 0.85], ["h", 0.3, 0.2, 0.8], ["h", 0.85, 0.2, 0.8]]  # frame, no cross
+opening = [0.2, 0.8, 0.3, 0.85]  # W4: only through the opening (inside the frame) the view continues
+
+[view.styles.4]
+lines = [["v", 0.2, 0, 0.8], ["v", 0.8, 0, 0.8], ["h", 0.8, 0.2, 0.8]]
+opening = [0.2, 0.8, 0, 0.8]
+
+# Stairs (2026-11-30, user decision "A", refined the same day): a doorway (wall colour); down: the stairwell ceiling falls
+# away in two slanted lines (light grey, shade 2) to the top half of a passage in the lower half (dark grey, shade 4);
+# up: steps (light grey) to the lower half of a passage at the top step (dark grey) up to the lintel. Shades: last element of
+# a line (W5 ramp index the line's cells get at least; the nearest line of a cell wins, spec "Ladders, stairs, level links").
+[view.styles.5]
+lines = [
+  ["v", 0.2, 0, 0.8],
+  ["v", 0.8, 0, 0.8],
+  ["h", 0.8, 0.2, 0.8],
+  ["d", 0.2, 0.8, 0.35, 0.5, 2],
+  ["d", 0.8, 0.8, 0.65, 0.5, 2],
+  ["v", 0.35, 0, 0.5, 4],
+  ["v", 0.65, 0, 0.5, 4],
+  ["h", 0.5, 0.35, 0.65, 4],
+]
+
+[view.styles.6]
+lines = [
+  ["v", 0.2, 0, 0.8],
+  ["v", 0.8, 0, 0.8],
+  ["h", 0.8, 0.2, 0.8],
+  ["h", 0.12, 0.2, 0.8, 2],
+  ["h", 0.24, 0.24, 0.76, 2],
+  ["h", 0.36, 0.28, 0.72, 2],
+  ["h", 0.48, 0.32, 0.68, 2],
+  ["v", 0.24, 0.12, 0.24, 2],
+  ["v", 0.76, 0.12, 0.24, 2],
+  ["v", 0.28, 0.24, 0.36, 2],
+  ["v", 0.72, 0.24, 0.36, 2],
+  ["v", 0.32, 0.36, 0.48, 2],
+  ["v", 0.68, 0.36, 0.48, 2],
+  ["v", 0.32, 0.48, 0.8, 4],
+  ["v", 0.68, 0.48, 0.8, 4],
+]
+
+# Ladders (2026-11-30, user decision "B", spec "Ladders"): cells without walls with floor style 2 (ladder down: hatch in the
+# floor, the ladder sticks out of it) or ceiling style 2 (ladder up: hatch in the ceiling, ladder floor to ceiling);
+# hatch side and rail distance in cells, rise and rungs in wall heights. The ladder faces the camera (billboard).
+[view.ladder]
+floor = 2
+ceiling = 2
+hatch = 0.6
+width = 0.26
+rise = 0.4
+rungs = [0.15, 0.32, 0.49, 0.66, 0.83]
+
+# Floor dots (2026-11-29, user decision: dots only, up to 3 cells ahead): anchor points on the floor for the eye while
+# moving; 4 dots per floor cell (u right, w ahead, from the cell centre), cells with (x + y) odd mirrored (u -> -u)
+[view.floor]
+dots = [[-0.3, -0.25], [0.12, -0.35], [0.32, 0.12], [-0.15, 0.3]]
+depth = 3
+
+# Abyss (2026-11-30, user decision "C"; spec "Abyss"): pits (map cells without walls and floor style 0): rim on the floor
+# and short vertical strokes at the far corners (stroke length in wall heights), hidden only by nearer walls
+[view.abyss]
+stroke = 0.3
+
+[tilesets.dungeon.wall]
+index = 0
+walls = 1
+floor = 0
+ceiling = 0
+flags = ["solid", "blocksight", "occluding", "automap"]
+
+[tilesets.dungeon.corridor]
+index = 1
+walls = 0
+floor = 1
+ceiling = 1
+
+[tilesets.dungeon.courtyard]
+index = 2
+walls = 0
+floor = 1
+ceiling = 0
+
+[tilesets.dungeon.abyss]
+automap_char = 3              # automap glyph (dbew.am built-in table)
+index = 3
+walls = 0
+floor = 0
+ceiling = 1
+flags = ["solid"]
+
+[tilesets.dungeon.window]
+automap_char = 5              # automap glyph (dbew.am built-in table)
+index = 4
+walls = 3
+floor = 0
+ceiling = 0
+flags = ["solid", "automap"]
+
+[tilesets.dungeon.grating]
+automap_char = 6              # automap glyph (dbew.am built-in table)
+index = 5
+walls = 2
+floor = 1
+ceiling = 1
+flags = ["solid", "automap", "content"]
+
+[tilesets.dungeon.door]
+automap_char = 4              # automap glyph (dbew.am built-in table)
+index = 6
+walls = 4
+floor = 1
+ceiling = 1
+flags = ["door", "content"]
+
+[tilesets.dungeon.stairsdown]
+automap_char = 7              # automap glyph (dbew.am built-in table)
+index = 8
+walls = 5
+floor = 0
+ceiling = 0
+flags = ["solid", "blocksight", "occluding", "automap"]
+
+[tilesets.dungeon.stairsup]
+automap_char = 8              # automap glyph (dbew.am built-in table)
+index = 9
+walls = 6
+floor = 0
+ceiling = 0
+flags = ["solid", "blocksight", "occluding", "automap"]
+
+[tilesets.dungeon.ladderdown]
+automap_char = 9              # automap glyph (dbew.am built-in table)
+index = 10
+walls = 0
+floor = 2
+ceiling = 1
+
+[tilesets.dungeon.ladderup]
+automap_char = 10             # automap glyph (dbew.am built-in table)
+index = 11
+walls = 0
+floor = 1
+ceiling = 2
+
+[tilesets.dungeon.outside]
+index = 7
+walls = 0
+floor = 0
+ceiling = 0
+
+[maps.main]
+name = "demo"
+file = "demo.dmp"
+tileset = "dungeon"
+start = [2, 11]
+dir = "W"
+outside = "outside"
+tiles = '''
+########<###F#F#F###
+#........F,,,,,,,,,#
+#.######.##,,,,,,,,F
+>.######m##,,,,,h,,#
+#.######.##,,,,,,,,F
+#......####,,,,,,,,#
+###.##.######D###G##
+###.##.####........#
+###.##...^....::::.#
+###.######....::::.#
+#......###.#########
+F......###.#########
+#....m.....#########
+F.v....#############
+#......#############
+##F#F###############
+'''
+
+[maps.main.legend]
+"#" = "wall"
+"." = "corridor"
+m = { tile = "corridor", item = 1 }
+"," = "courtyard"
+h = { tile = "courtyard", item = 1 }
+":" = "abyss"
+F = "window"
+G = { tile = "grating", item = 1 }
+D = "door"
+">" = { tile = "stairsdown", events = [{ type = 128, param = 1 }] }
+"<" = { tile = "stairsup", events = [{ type = 128, param = 2 }] }
+v = { tile = "ladderdown", events = [{ type = 128, param = 3 }] }
+"^" = { tile = "ladderup", events = [{ type = 128, param = 4 }] }
+
+[[maps.main.events]]
+at = [12, 1]
+type = "enemy"
+param = 3
+
+[[maps.main.events]]
+at = [13, 2]
+type = "enemy"
+param = 1
+
+[[maps.main.events]]
+at = [15, 5]
+type = "enemy"
+param = 2
+
+# Vector demo, the level above (2026-11-30): two small rooms, each leads back down to the main level (maps.main):
+# stairs down (link 2, main level stairs up at 8,0), ladder down through a floor hatch (link 4, main level ladder up at 9,8).
+# Tile set dungeon as the main level; link events: type 128, param = link number (the builder pairs them).
+[maps.up]
+file = "up.dmp"
+tileset = "dungeon"
+start = [2, 2]
+dir = "W"
+outside = "wall"
+tiles = '''
+##########
+#..#######
+#..>######
+#..#######
+######...#
+######.v.#
+######...#
+##########
+'''
+
+[maps.up.legend]
+"#" = "wall"
+"." = "corridor"
+">" = { tile = "stairsdown", events = [{ type = 128, param = 2 }] }
+v = { tile = "ladderdown", events = [{ type = 128, param = 4 }] }
+
+# Vector demo, the level below (2026-11-30): two small rooms, each leads back up to the main level (maps.main):
+# stairs up (link 1, main level stairs down at 0,3), ladder up through a ceiling hatch (link 3, main level ladder down at 2,13).
+# Tile set dungeon as the main level; link events: type 128, param = link number (the builder pairs them).
+[maps.down]
+file = "down.dmp"
+tileset = "dungeon"
+start = [1, 2]
+dir = "E"
+outside = "wall"
+tiles = '''
+##########
+#...######
+<...######
+#...######
+#####...##
+#####.^.##
+#####...##
+##########
+'''
+
+[maps.down.legend]
+"#" = "wall"
+"." = "corridor"
+"<" = { tile = "stairsup", events = [{ type = 128, param = 1 }] }
+"^" = { tile = "ladderup", events = [{ type = 128, param = 3 }] }
+
+# Goblin for the wireframe demo (W3, SW v1): the 4 phases of art/goblin.png (made by demo/build.js makeGoblinPng),
+# monochrome by luminance, 2 phases (images 0 and 1), pre-scaled for 5 distances (nearest: object in the next cell).
+[sprites.goblin]
+png = "art/goblin.png"
+key = "5555FF"
+height = 0.55
+phases = 2
+angles = 1
+scales = [1.35, 1.85, 2.6, 3.6, 5.1]  # object distances with camera_back 0.35
+threshold = 96
+load = 0x4800                 # ignored by the builder (tools/js/cli/dbew-build.js): it packs the bank 1 data area (memory plan phase 3)
+
+[[sprites.goblin.image]]
+box = [16, 28, 28, 36]
+foot = [14, 35]
+phase = 0
+
+[[sprites.goblin.image]]
+box = [80, 28, 28, 36]
+foot = [14, 35]
+phase = 1

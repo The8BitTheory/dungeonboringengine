@@ -23,16 +23,20 @@ export class SprWError extends Error {
 const DEFAULT_MAP = { 1: [0, 0, 0, 0], 2: [0, 0, 1, 0], 3: [0, 1, 2, 1], 4: [0, 1, 2, 3] };
 
 /**
- * Build an SW set. text: sprites.toml; resolve(path) -> Uint8Array for files relative to the TOML.
+ * Build an SW set. text: sprites.toml (or its parsed table; [sprite] view may then be the view table itself); resolve(path) -> Uint8Array for files relative to the TOML.
  * Returns {bytes (PRG), content, info}.
  */
 export function buildSw(text, resolve) {
-  const d = parseToml(text);
+  const d = typeof text === 'string' ? parseToml(text) : text;   // or the parsed table (dbew game project: tools/js/core/project.js)
   const sp = d.sprite || {};
   const need = (k) => { if (sp[k] === undefined) throw new SprWError(`[sprite] ${k} missing`); return sp[k]; };
-  const viewBytes = resolve(need('view'));
-  if (!viewBytes) throw new SprWError(`view ${sp.view} not found`);
-  const cfg = W.parseWire(new TextDecoder().decode(viewBytes));
+  let cfg;
+  if (sp.view !== null && typeof sp.view === 'object') cfg = W.parseWire(sp.view);   // view given as its table
+  else {
+    const viewBytes = resolve(need('view'));
+    if (!viewBytes) throw new SprWError(`view ${sp.view} not found`);
+    cfg = W.parseWire(new TextDecoder().decode(viewBytes));
+  }
   const cam = W.camera(cfg);
   const png = resolve(need('png'));
   if (!png) throw new SprWError(`png ${sp.png} not found`);
