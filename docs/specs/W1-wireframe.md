@@ -153,43 +153,132 @@ SYS 3331,4,0
 
 ## 8. Memory
 
-**Two builds, display mode chosen at build time** (user decision 2026-11-28): `wire/build.sh` assembles the same sources
-twice, double (default, `build/wire/dbew.lib` / `dbew.lo`, maps `wlib.map` / `wlib.lbl`; the demo uses it) and hires
-(`-DHIRES`, `dbew-h.lib` / `dbew-h.lo`, `wlib-h.*`); `WMODES=d` or `h` builds one. The mode-dependent macros and
-constants are in `wire/mode_d.inc` / `mode_h.inc` (included at the top of `render.s`), the routines and tables
-(`pxcol`, `colvis`, `blit`, column masks, shift tables) in `wire/mode_d.s` / `mode_h.s` (included at its end, segment
-XFERX); the remaining mode differences in `render.s` are `.if LIBMODE` blocks, there is no runtime mode branch.
-`GEOMSET` rejects a DWG of the other mode with A = 7 (`E_MODE`).
+As of 2026-12-01 (build 024). A relayout is planned: `docs/analysis/memory-plan.md`; the review behind the tables is
+`docs/analysis/memory-review.md` (build 022). Numbers below are from the current linker maps (`build/wire/wlib.map`,
+double build; `build/keys.map`; `build/dbe0.2.stub`) and the demo files of build 024; the hires build differs only
+slightly (CODE ends `$DF74`, XFERX `$AFDA`, XFER `$B318`, XTRA `$3E59`, WBSS `$E7FB`, LDR `$876A`).
 
-Bank 1: `$4000–$5FFF` DMP, `$6000–$7FFF` DWG, `$8000–$9F3F` frame buffer (VW · VH ≤ **8 000** = 160 × 200 logical
-double; 12 288 until W1c, 9 216 until "Render for the demo view"; with openings (W4) VW · VH ≤ `$1600` and NC ≤ 256,
-because `$9600–$9F0F` then holds the W4 buffers: per column (256 each) cell number, first / end row of the opening,
-layer-2 W low / high and id at `$9600 … $9B00`, the kept faces (11 × 48 bytes) at `$9C00–$9E0F`, the blit masks VM2 /
-LVM (128 each) at `$9E10–$9F0F`; the first `VIEW` after a set-up clears `$8000–$9F3F`, before 2026-11-29 `GEOMSET` cleared
-the frame buffer and `$9600–$96FF`; **at set-up the area holds the loader `dbew.ini`** from `$8000`, section "Set-up loader"), `$9F40–$DFFF` lib code in one file (load address
-`$9F40`): `$9F40–$AFFF` segment XFERX (transfer `xfer.s`, the mode file, quarter-square multiply; runs with I/O on or
-off, bank 1 RAM below `$C000`), `$B000` entry (segment XFER, 7 bytes, until `$B3FF` free), from
-`$B400` the rest (may lie under I/O, the lib runs with `$FF00 = $7F`); `$E000–$E7FF` variables (incl. page extents
-and row masks, read with I/O on), `$E800–$F40F` tables (W buffer, id buffer, row table, tile tables; since W5 the double
-build has MAXNC = 320 and keeps the colour RAM, lb8/hb8 and chi there too, see "Depth colours (W5)"), `$F410–$F4FF`
-item list of the cell loop (W3), `$F500–$F8FF` quarter squares, `$F900–$FBFF` sprite list (W3), `$FC00–$FEFF` blit
-shift tables R (double build, built by `SPRITESET`). Bank 0 as DBE (stub `$0D00`, parameter block `$0C00`,
-`$1C00–$3FFF` VDC-BASIC never written); **bank 0 `$0400–$07FF` is used by dbew during lib calls** (common RAM):
-`$0400–$047F` sort keys of the draw order (W3), `$0500–$07FF` blit shift tables L (double build, built by
-`SPRITESET`; a sprite set must be set again after something else wrote there, e.g. the 40-column screen). **Second code file `dbew.lo`** (bank 0 `$1300–$1BFF`, 2 304 bytes, DBE's engine
-buffer, which dbew does not use; common RAM during every lib call, so code there runs with I/O on or off): PRG with load
-address `$1300`, source segment `LOWSEG` (`LOW` in the link, `LOWHDR` = load address), built together with `dbew.lib`
-by `wire/build.sh` (ld65 writes it as `<output>.lo`, renamed to `build/wire/dbew.lo`). Until routines move there it holds
-one version byte at `$1300` (`low_start`). **Load sequence** (BASIC): `bload"dbe0.2.stub",b0` · `bload"dbew.lo",b0` ·
-`bload"dbew.lib",b1` · `bload"dbew.ini",b1` · `sys 3328` (INIT) (hires build: `dbew-h.lo` / `dbew-h.lib` / `dbew-h.ini`),
-then the set-up calls (MAPINIT, GEOMSET, SCREENSET, SPRITESET) before the first VIEW; the demo disk carries all four
-files. **Third file `dbew.ini`** (since 2026-11-29): the set-up loader, PRG with load address `$8000` (segment `LDRSEG` =
-`LDR`, header `LDRHDR`, ld65 `<output>.ini`), it lies in the frame buffer area until the first VIEW clears it (section
-"Set-up loader"). The demo game loads the DBE keyboard helper `dbe0.2.keys` to bank 0 `$0F90–$0FF5` (section "RUN/STOP ignored, RUN/STOP types ESC"). The test helper `wire/test/zt.s` lives
-at `$0E00–$0F4F` (VIC sprite area, free in C128 mode) with its result table at `$1000–$10FF` (key definitions, not used
-in the tests). Zero page as DBE (`$FA–$FD`; `$63–$72` only in
-`VIEW` and `GEOMSET`, saved by the stub). VRAM: two pages given by the game (e.g. `$0000` and `$4000`); only the
-viewport rectangle is written. (Layout changed 2026-11-28 after W1 round 3: code had reached `$CDC6` of `$CFFF`.)
+**Two builds, display mode chosen at build time** (user decision 2026-11-28): `wire/build.sh` assembles the same sources
+twice, double (default, `build/wire/dbew.lib` / `dbew.lo` / `dbew.ini` / `dbew.x` / `dbew.am`, maps `wlib.map` /
+`wlib.lbl`; the demo uses it) and hires (`-DHIRES`, `dbew-h.*`, `wlib-h.*`); `WMODES=d` or `h` builds one. The
+mode-dependent macros and constants are in `wire/mode_d.inc` / `mode_h.inc` (included at the top of `render.s`), the
+routines and tables (`pxcol`, `colvis`, `blit`, column masks, shift tables) in `wire/mode_d.s` / `mode_h.s` (included at
+its end, segment XFERX); the remaining mode differences in `render.s` are `.if LIBMODE` blocks, there is no runtime mode
+branch. `GEOMSET` rejects a DWG of the other mode with A = 7 (`E_MODE`).
+
+**Files** (one ld65 run with `wire/wlib.cfg`; the areas other than `dbew.lib` are written as `<output>.lo` / `.ini` /
+`.x` / `.am` and renamed by `build.sh`; PRG format, load address = first address of the area):
+
+| File | Bank, range | Segment | Size (bytes) | Role |
+|---|---|---|---|---|
+| `dbe0.2.stub` (DBE) | 0 `$0D00-$0DDC` | CODE | 221 | stub, calls the lib in bank 1 |
+| `dbe0.2.keys` (DBE, optional) | 0 `$0F90-$0FF5` | CODE | 102 | keyboard helper, section "RUN/STOP ignored, RUN/STOP types ESC" |
+| `dbew.lo` | 0 `$1300-$1BAE` | LOW | 2 223 | render inner loops; common RAM, runs with I/O on or off |
+| `dbew.x` | 1 `$2C00-$3E57` | XTRA | 4 696 | resident code: abyss, ladders, shades, SETCELL / SETITEM; INIT checks its signature |
+| `dbew.am` (optional) | 1 `$5800-$5C46` | AMAP | 1 095 | automap module, section "Automap module dbew.am" |
+| `dbew.ini` | 1 `$8000-$8799` | LDR | 1 946 | set-up loader (INIT, MAPINIT, GEOMSET, SCREENSET, SPRITESET); lies in the frame buffer until the first `VIEW` clears it |
+| `dbew.lib` | 1 `$9F40-$DFC0` | XFERX, XFER, CODE | 4 256 + 783 + 11 201 (+ fill) | main code, load address `$9F40` |
+| (no file) | 1 `$E000-$F40F` | WBSS, WTAB | 2 024 + 3 088 | variables and tables, cleared / built by INIT |
+
+**Load sequence** (BASIC, demo.bas lines 20-40): `bload"dbe0.2.stub",b0` · `bload"dbew.lo",b0` ·
+`bload"dbew.lib",b1` · `bload"dbew.ini",b1` · `bload"dbew.x",b1` · `bload"dbew.am",b1` · `bload"dbe0.2.keys",b0` ·
+`sys 3984,3` (keyboard helper) · `sys 3328` (INIT), then `bload` of the DMP, DWG and sprite set and the set-up calls
+(MAPINIT, GEOMSET, SCREENSET, SPRITESET) before the first `VIEW`. The hires build uses the `dbew-h.*` files. The BASIC
+variables end at `$2C00` (`poke 57,0:poke 58,44`), so `dbew.x` lies above them (the limit was `$4000` before
+2026-11-30, `$3800` before the ladders). Zero page as DBE (`$FA–$FD`; `$63–$72` only in `VIEW` and `GEOMSET`, saved by
+the stub).
+
+**Frame buffer and W4 buffers** (bank 1 `$8000–$9F3F`): VW · VH ≤ **8 000** (= 160 × 200 logical double; 12 288 until
+W1c, 9 216 until "Render for the demo view"); with openings (W4) VW · VH ≤ `$1600` and NC ≤ 256, because `$9600–$9F0F`
+then holds the W4 buffers: per column (256 each) cell number, first / end row of the opening, layer-2 W low / high and
+id at `$9600 … $9B00`, the kept faces (11 × 48 bytes) at `$9C00–$9E0F`, the blit masks VM2 / LVM (128 each) at
+`$9E10–$9F0F`. The first `VIEW` after a set-up clears `$8000–$9F3F` (before 2026-11-29 `GEOMSET` cleared the frame
+buffer and `$9600–$96FF`); **at set-up the area holds the loader `dbew.ini`** from `$8000`, section "Set-up loader".
+Layout of `dbew.lib`: `$9F40–$AFDF` segment XFERX (transfer `xfer.s`, the mode file, quarter-square multiply; runs with
+I/O on or off, bank 1 RAM below `$C000`), `$B000` entry (segment XFER, entry then W4 render code, until `$B3FF`), from
+`$B400` CODE (`$D000–$DFC0` lies under I/O, the lib runs with `$FF00 = $7F`). Variables `$E000–$E7FF` (incl. page
+extents and row masks, read with I/O on), tables `$E800–$F40F` (W buffer, id buffer, row table, tile tables; since W5
+the double build has MAXNC = 320 and keeps the colour RAM, lb8/hb8 and chi there too, see "Depth colours (W5)"), item
+list of the cell loop (W3) `$F410–$F4FF`, quarter squares `$F500–$F8FF`, sprite list `$F900–$FBFF`, blit shift tables R
+`$FC00–$FEFF` (double build, built by `SPRITESET`). The SETCELL / SETITEM block moved from CODE into XTRA on
+2026-12-01 (CODE ended near `$DFFB` in build 022, now `$DFC0`). The test helper `wire/test/zt.s` lives at
+`$0E00–$0F4F` (VIC sprite area, free in C128 mode) with its result table at `$1000–$10FF` (key definitions, not used in
+the tests).
+
+**Rule and exceptions.** Code lives in the bank of the data it works on (bank 1: frame buffer, DWG, tables). The
+documented exceptions are both in bank 0 `$0000–$1FFF`, which is common RAM and visible with I/O on and off during
+every lib call: the code file `dbew.lo` (inner loops that must run with I/O on or off, placed in DBE's engine buffer,
+which dbew does not use) and bank-0 data of the render loops: the `KYL` / `KYH` sort keys of the draw order (W3) and
+the `BLL` blit shift tables L (built by `SPRITESET`; a sprite set must be set again after something else wrote there,
+e.g. the 40-column screen). The rest of bank 0 is DBE's (stub, parameter block `$0C00`) or the game's.
+
+In the tables, "free" = bytes unused up to the end of the row's range. **Only bank 0 `$0000–$1FFF` is visible during a
+lib call**; rows marked "lib-visible" lie there, BASIC text and VDC-BASIC above `$2000` are never touched by the lib.
+
+### Bank 0 (demo, build 024)
+
+| Range | Owner / content | Used | Free |
+|---|---|---|---|
+| `$0000–$03FF` | zero page, stack, system; lib: `$FA–$FD`, `$63–$72` (saved by the stub), reads `$D0` | – | – |
+| `$0400–$047F` | lib-visible. `KYL` / `KYH` sort keys (bank-1 data, exception) | 128 | 0 |
+| `$0480–$04FF` | nothing | 0 | 128 |
+| `$0500–$07FF` | lib-visible. `BLL` blit shift tables L (exception) | 768 | 0 |
+| `$0800–$0AFF` | BASIC stack, system | – | – |
+| `$0B00–$0BFF` | cassette buffer, unused by the demo | 0 | 256 |
+| `$0C00–$0CFF` | lib-visible. parameter block (object list to `$0CB0`) | 177 | 79 |
+| `$0D00–$0DFF` | lib-visible. stub `dbe0.2.stub` (`$0D00–$0DDC`) | 221 | 35 |
+| `$0E00–$0F8F` | nothing in the demo (`zt.s` in tests) | 0 | 400 |
+| `$0F90–$0FFF` | lib-visible. `dbe0.2.keys` (`$0F90–$0FF5`) | 102 | 10 |
+| `$1000–$12FF` | function keys, DOS / BASIC work area | – | – |
+| `$1300–$1BFF` | lib-visible. `dbew.lo` (LOW; code exception) | 2 223 | 81 |
+| `$1C00–$1FFF` | lib-visible, never written by the lib. Start of VDC-BASIC v3 | – | – |
+| `$2000–$2EE9` | rest of VDC-BASIC v3 (`$1C00–$2EE9` = 4 842 bytes; bank 0 + VRAM) | – | – |
+| `$2EEA–$3FFF` | reserved for VDC-BASIC | 0 | 4 374 |
+| `$4001–$856D` | Blitz! program `demo` (runtime about 11 KB + byte code) | 17 773 | – |
+| `$856E–$FEFF` | nothing | 0 | 31 122 |
+
+### Bank 1 (demo, build 024)
+
+| Range | Owner / content | Used | Free |
+|---|---|---|---|
+| `$0400–$2BFF` | BASIC variables, arrays, strings (`poke 58,44`); not visible to the lib below `$2000` | about 1 200 | about 9 000 |
+| `$2C00–$3FFF` | `dbew.x` (XTRA, `$2C00–$3E57`) | 4 696 | 424 |
+| `$4000–$47FF` | DMP `demo.dmp` (`$4000–$4313`); `up.dmp` / `down.dmp` (288 each) load to the same address | 788 | 1 260 |
+| `$4800–$57FF` | sprite set `goblin.sw` (`$4800–$53AF`) | 2 992 | 1 104 |
+| `$5800–$5FFF` | `dbew.am` (AMAP, `$5800–$5C46`: code, glyph table, nibble table, variables) | 1 095 | 953 |
+| `$6000–$7FFF` | DWG `wire.dwg` (`$6000–$778B`, incl. the 648-byte colour work area) | 6 028 | 2 164 |
+| `$8000–$95FF` | frame buffer 36 × 144 (`$8000–$943F`); holds `dbew.ini` (`$8000–$8799`) at set-up | 5 184 | 448 |
+| `$9600–$9F3F` | W4 buffers (`$9600–$9F0F`: 6 × 256 per column, kept faces, VM2 / LVM) | 2 320 | 48 |
+| `$9F40–$AFFF` | XFERX (`$9F40–$AFDF`): transfer, attributes, `qmul16`, blit, colour, floor, thick edges | 4 256 | 32 |
+| `$B000–$B3FF` | XFER (`$B000–$B30E`): entry, W4 render code | 783 | 241 |
+| `$B400–$DFFF` | CODE (`$B400–$DFC0`); `$D000–$DFC0` lies under I/O | 11 201 | 63 |
+| `$E000–$E7FF` | WBSS variables (`$E000–$E7E7`) | 2 024 | 24 |
+| `$E800–$F40F` | WTAB: `wl` / `idb` / `wh` 3 × 320, colour RAM 192, `rowl` / `rowh` 2 × 200, tile tables 3 × 256, `lb8` / `hb8` / `chi` 3 × 256 | 3 088 | 0 (about 28 unused inside) |
+| `$F410–$F4FF` | item list of the cell loop (80 × 3) | 240 | 0 |
+| `$F500–$F8FF` | quarter squares | 1 024 | 0 |
+| `$F900–$FBFF` | sprite list (`PFL` / `PFN` of the abyss share `$F900–$FAFF`) | 768 | 0 |
+| `$FC00–$FEFF` | `BLR` blit shift tables R | 768 | 0 |
+| `$FF00–$FFFF` | MMU, Kernal interrupt switch copy | – | – |
+
+### VRAM of the demo (64 KB)
+
+Bitmap pages at 0 / 16384, attributes at 32768 / 34816 (demo.bas lines 24, 120–125, 6800–6950). The popups (level
+question, automap) save the covered area to free VRAM with `vmc` and copy it back; no save area overlaps another or the
+font.
+
+| Range (decimal) | Content | Used | Free after it |
+|---|---|---|---|
+| 0–15999 | page 0 bitmap (640 × 200) | 16 000 | 384 |
+| 16384–32383 | page 1 bitmap | 16 000 | 384 |
+| 32768–34767 | attributes page 0 (80 × 25) | 2 000 | 48 |
+| 34816–36815 | attributes page 1 (`32768–36863` is filled at start) | 2 000 | 4 144 |
+| 40960–41727 | 8-row font of the position line (96 × 8) | 768 | 3 328 |
+| 45056–46975 | level question: bitmap save, 2 × 896 of 2 × 1 024 | 1 792 | 128 |
+| 47104–47343 | level question: attribute save, 2 × 112 of 2 × 128 | 224 | 1 808 |
+| 49152–59519 | automap: bitmap save, 2 × 5 184 | 10 368 | 0 |
+| 59520–60815 | automap: attribute save, 2 × 648 | 1 296 | 4 720 (to 65535) |
+
+Free VRAM in total about 14.9 KB in six pieces.
 
 ## 9. Tests
 
