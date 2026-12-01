@@ -24,8 +24,7 @@ import { join, dirname, basename, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as W from '../core/wire.js';
-import * as SW from '../core/wspr.js';
-import * as M from '../core/map.js';
+import * as L from '../core/dbewlayout.js';
 import * as P from '../core/project.js';
 import { loadProject, viewTomlOf } from './dbew-project.js';
 import { tok, bootPrg, VDC, VERSION, findNode, findBlitzc } from '../../../demo/build.js';
@@ -48,12 +47,6 @@ function sh(cmd, args) {
   if (r.status) throw new Error(`${cmd} ${args.join(' ')}: rc ${r.status}`);
 }
 
-// Bank 1 data area of the game (memory plan phase 3, review 2 S2): it starts right behind dbew.am, which the lib links
-// directly behind dbew.x (wlib.cfg AMAP); the frame buffer starts at $8000.
-const DATA_END = 0x8000;
-// VRAM slots for the levels' DMPs (VCOPY): free VRAM after the attributes of page 1, below the position-line font
-const VSLOT_BASE = 36864, VSLOT_END = 40960;   // $9000-$9FFF (demo.bas line 100 fills $8000-$8FFF)
-
 /** Builds all files of project (path of GAME.toml); returns {disk, files, cfg, dwg, map, maps, sw, sprites, index, mem}. */
 export function build({ project, view = null, out = null, nostyles = false, nocolor = false, keys = null, disk: diskName = null, libs = true, sprites = true, trapexit = false, blitz = false, index = null } = {}) {
   const pr = loadProject(project);
@@ -67,48 +60,29 @@ export function build({ project, view = null, out = null, nostyles = false, noco
   const cfg = view ? W.parseWire(viewTomlOf(view)) : pr.wire();
   if (nostyles) cfg.styles = null;
   if (nocolor) cfg.color = null;
-  // bank 1 data area, packed (memory plan phase 3): behind dbew.am (load address + length of the file), the DWG, one DMP slot for
-  // the largest level (all levels load there), the sprite set(s); the addresses go into line 16 (@mem)
-  const maps = pr.maps();
+  // bank 1 data area, packed (memory plan phase 3): tools/js/core/dbewlayout.js (shared with the editor); the addresses
+  // go into line 16 (@mem)
   if (P.mapIds(pr.data)[0] !== game.start_map) throw new Error(`game.start_map ${game.start_map}: must be the first map (the program starts on level 0)`);
+  const lay = L.layout(pr.data, { cfg, am: L.amOf(readFileSync(join(LIBDIR, 'dbew.am'))), sprites, resolve: pr.resolve });
+  if (lay.errors.length) throw new Error(lay.errors[0]);
+  const { mem, dwg, maps } = lay;
   const m = maps[0][1];
-  const amf = readFileSync(join(LIBDIR, 'dbew.am'));
-  const mem = { am: amf[0] | (amf[1] << 8) };
-  mem.dwg = mem.am + amf.length - 2;
-  cfg.load = mem.dwg;
-  const dwg = W.bakeDwg(cfg);
-  mem.dmp = mem.dwg + dwg.content.length;
-  const dmps = maps.map(([f, mm]) => [f, M.toDmp(mm, mem.dmp)]);
-  mem.dmpSlot = Math.max(...dmps.map(([, b]) => b.length - 2));
-  mem.sw = mem.dmp + mem.dmpSlot;
   const files = { 'wire.dwg': join(out, 'wire.dwg') };
-  for (const [f, b] of dmps) { files[f] = join(out, f); writeFileSync(files[f], b); }
-  let sw = null, at = mem.sw;
-  const sprIds = sprites ? Object.keys(pr.data.sprites || {}) : [];
-  if (sprites && sprIds.length !== 1) throw new Error(`${sprIds.length} sprite sets: the program (@mem ms) takes exactly one`);
-  for (const id of sprIds) {                            // SW v1 sets packed behind the DMP slot (SW content has no absolute addresses: only the load address moves)
-    const s = SW.buildSw(pr.spriteInput(id), pr.resolve);
-    s.bytes[0] = at & 255; s.bytes[1] = at >> 8;
+  for (const [f, b] of lay.dmps) { files[f] = join(out, f); writeFileSync(files[f], b); }
+  for (const [id, s] of lay.sws) {
     const name = `${id}.sw`;
     files[name] = join(out, name);
     writeFileSync(files[name], s.bytes);
-    at += s.content.length;
-    sw = sw || s;
   }
-  mem.end = at;
-  if (mem.end > DATA_END) throw new Error(`bank 1 data area overflow: ends at $${mem.end.toString(16)} (limit $${DATA_END.toString(16)})`);
-  mem.free = DATA_END - mem.end;
+  const sw = lay.sws.length ? lay.sws[0][1] : null;
   writeFileSync(files['wire.dwg'], dwg.bytes);
   const prog = join(out, 'demo.prg');
   let text = readFileSync(join(pr.dir, game.program || 'demo.bas'), 'utf8')
     .split('\n').filter((l) => !(sprites ? l.startsWith('@N:') : l.startsWith('@S:'))).map((l) => l.replace(/^@[SN]:/, '')).join('\n');
   if (!/^650 data @links$/m.test(text)) throw new Error('program: line 650 (link table placeholder) missing');
   if (!/^16 @mem$/m.test(text)) throw new Error('program: line 16 (memory layout placeholder) missing');
-  // VRAM slots of the levels (VCOPY, demo.bas 7010-7016): one DMP slot per level from 36864 ($9000, behind the area
-  // line 100 fills), below the font at 40960
-  if (VSLOT_BASE + maps.length * mem.dmpSlot > VSLOT_END) throw new Error(`VRAM level slots: ${maps.length} x ${mem.dmpSlot} bytes do not fit in ${VSLOT_BASE}-${VSLOT_END - 1}`);
-  text = text.replace(/^16 @mem$/m, `16 md=${mem.dmp}:mg=${mem.dwg}:ms=${mem.sw}:vb=${VSLOT_BASE}:vl=${mem.dmpSlot}`);
-  text = text.replace(/^650 data @links$/m, linkData(maps));
+  text = text.replace(/^16 @mem$/m, `16 md=${mem.dmp}:mg=${mem.dwg}:ms=${mem.sw}:vb=${L.VSLOT_BASE}:vl=${mem.dmpSlot}`);
+  text = text.replace(/^650 data @links$/m, L.linkData(maps));
   if (keys !== null) text = keyHook(text, keys);
   if (trapexit) {                                       // tests: an error ends the emulator through the debug cartridge: exit code = BASIC error number (9000) or 100 + a / ds (9100)
     text = text.replace('9000 trap:slow:', '9000 trap:slow:bank 15:poke dec("d7ff"),er:').replace('9100 trap:slow:', '9100 trap:slow:bank 15:poke dec("d7ff"),100+a:');
@@ -131,55 +105,8 @@ export function build({ project, view = null, out = null, nostyles = false, noco
   return { disk, files, cfg, dwg, map: m, maps, sw, sprites, index, mem, project: pr };
 }
 
-const LINK = 128;                                       // event type of a level link (param = link number, 1 ... 255)
-
-/**
- * Level links (2026-11-30): every link number occurs in exactly two maps (one event of type 128 each). Entry per link
- * end: map, cell, target map, target cell, target direction. Target: a walkable cell (ladder) is itself the target, the
- * direction stays (255); a SOLID cell (stairs, a wall tile) has exactly one walkable neighbour, the target, facing away
- * from the stairs. maps: [[disk file, Map]] in level order. Returns the DATA lines 650 ... (map names, then the entries).
- */
-export function linkData(maps) {
-  const rows = links(maps).map((l) => [l.map, l.cell, l.tmap, l.tcell, l.tdir, l.kind]);
-  const lines = [`650 data ${maps.length},${maps.map(([f]) => `"${f}"`).join(',')},${rows.length}`];
-  rows.forEach((r, n) => lines.push(`${651 + n} data ${r.join(',')}`));
-  if (rows.length > 48) throw new Error('too many level links');
-  return lines.join('\n');
-}
-
-/** Link ends of the maps (see linkData): [{map, cell, tmap, tcell, tdir, kind}] (tdir 255: keep the direction; kind of
- *  the end itself, for the question of demo.bas: 0 stairs down (wall style 5), 1 stairs up (6), 2 ladder down (floor
- *  style 2), 3 ladder up (ceiling style 2)). */
-export function links(maps) {
-  const ends = new Map();
-  maps.forEach(([, mm], mi) => {
-    for (const e of mm.events) {
-      if (e.type !== LINK) continue;
-      if (!ends.has(e.param)) ends.set(e.param, []);
-      ends.get(e.param).push([mi, e.cell]);
-    }
-  });
-  const DXY = [[0, -1], [1, 0], [0, 1], [-1, 0]];
-  const target = (mi, cell) => {
-    const mm = maps[mi][1], w = mm.width, x = cell % w, y = Math.floor(cell / w);
-    const solid = (t) => mm.tiles[t].flags & 1;
-    if (!solid(mm.cells[cell])) return [cell, 255];
-    const nb = DXY.map(([dx, dy], d) => [x + dx, y + dy, d]).filter(([a, b]) => a >= 0 && b >= 0 && a < w && b < mm.height && !solid(mm.cells[b * w + a]));
-    if (nb.length !== 1) throw new Error(`${maps[mi][0]}: link at ${x},${y}: ${nb.length} walkable neighbours (need exactly 1)`);
-    return [nb[0][1] * w + nb[0][0], nb[0][2]];
-  };
-  const rows = [];
-  for (const [id, e] of [...ends].sort((a, b) => a[0] - b[0])) {
-    if (e.length !== 2 || e[0][0] === e[1][0]) throw new Error(`link ${id}: needs one end in each of two maps (${e.length} found)`);
-    for (const [a, b] of [[e[0], e[1]], [e[1], e[0]]]) {
-      const [tcell, tdir] = target(b[0], b[1]);
-      const t = maps[a[0]][1].tiles[maps[a[0]][1].cells[a[1]]];
-      const kind = t.walls.includes(6) ? 1 : t.walls.includes(5) ? 0 : t.ceiling === 2 ? 3 : 2;
-      rows.push({ map: a[0], cell: a[1], tmap: b[0], tcell, tdir, kind });
-    }
-  }
-  return rows;
-}
+// level links: tools/js/core/dbewlayout.js (re-exported, demo-vector/build.js and the tests use them from here)
+export { links, linkData } from '../core/dbewlayout.js';
 
 /** Blitz! compilation (image 2 at $4001, improved runtime, fast math auto) of the prepared listing bas into prog. */
 function compileBlitz(out, bas, prog) {
