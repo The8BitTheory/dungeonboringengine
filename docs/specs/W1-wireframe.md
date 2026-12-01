@@ -153,7 +153,7 @@ SYS 3331,4,0
 
 ## 8. Memory
 
-As of 2026-12-01 (build 024). A relayout is planned: `docs/analysis/memory-plan.md`; the review behind the tables is
+As of 2026-12-01 (build 024; build 025 only added the 2-byte build id to dbew.lo). A relayout is planned: `docs/analysis/memory-plan.md`; the review behind the tables is
 `docs/analysis/memory-review.md` (build 022). Numbers below are from the current linker maps (`build/wire/wlib.map`,
 double build; `build/keys.map`; `build/dbe0.2.stub`) and the demo files of build 024; the hires build differs only
 slightly (CODE ends `$DF74`, XFERX `$AFDA`, XFER `$B318`, XTRA `$3E59`, WBSS `$E7FB`, LDR `$876A`).
@@ -173,7 +173,7 @@ branch. `GEOMSET` rejects a DWG of the other mode with A = 7 (`E_MODE`).
 |---|---|---|---|---|
 | `dbe0.2.stub` (DBE) | 0 `$0D00-$0DDC` | CODE | 221 | stub, calls the lib in bank 1 |
 | `dbe0.2.keys` (DBE, optional) | 0 `$0F90-$0FF5` | CODE | 102 | keyboard helper, section "RUN/STOP ignored, RUN/STOP types ESC" |
-| `dbew.lo` | 0 `$1300-$1BAE` | LOW | 2 223 | render inner loops; common RAM, runs with I/O on or off |
+| `dbew.lo` | 0 `$1300-$1BB0` | LOW | 2 225 | version byte, build id, render inner loops; common RAM, runs with I/O on or off |
 | `dbew.x` | 1 `$2C00-$3E57` | XTRA | 4 696 | resident code: abyss, ladders, shades, SETCELL / SETITEM; INIT checks its signature |
 | `dbew.am` (optional) | 1 `$5800-$5C46` | AMAP | 1 095 | automap module, section "Automap module dbew.am" |
 | `dbew.ini` | 1 `$8000-$8799` | LDR | 1 946 | set-up loader (INIT, MAPINIT, GEOMSET, SCREENSET, SPRITESET); lies in the frame buffer until the first `VIEW` clears it |
@@ -230,7 +230,7 @@ lib call**; rows marked "lib-visible" lie there, BASIC text and VDC-BASIC above 
 | `$0E00–$0F8F` | nothing in the demo (`zt.s` in tests) | 0 | 400 |
 | `$0F90–$0FFF` | lib-visible. `dbe0.2.keys` (`$0F90–$0FF5`) | 102 | 10 |
 | `$1000–$12FF` | function keys, DOS / BASIC work area | – | – |
-| `$1300–$1BFF` | lib-visible. `dbew.lo` (LOW; code exception) | 2 223 | 81 |
+| `$1300–$1BFF` | lib-visible. `dbew.lo` (LOW; code exception) | 2 225 | 79 |
 | `$1C00–$1FFF` | lib-visible, never written by the lib. Start of VDC-BASIC v3 | – | – |
 | `$2000–$2EE9` | rest of VDC-BASIC v3 (`$1C00–$2EE9` = 4 842 bytes; bank 0 + VRAM) | – | – |
 | `$2EEA–$3FFF` | reserved for VDC-BASIC | 0 | 4 374 |
