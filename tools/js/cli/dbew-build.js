@@ -16,9 +16,10 @@
 // build() (tests: vice_demo.js through demo-vector/build.js) takes no index unless one is given.
 // Disk: boot (VDC-BASIC v3 boot loader with RUN"DEMO"), vdcbasic3, dbe0.2.stub, dbe0.2.keys (keyboard helper), dbew.lib,
 // dbew.lo, dbew.ini (set-up loader), dbew.x (bank 1 $2000), dbew.am (automap module, bank 1 right behind dbew.x), demo
-// ([game] program tokenized from $4001), the levels ([maps.*] file, one common DMP slot), wire.dwg, the sprite sets (ID.sw).
-// The bank 1 data (DWG, DMP slot, sprite sets) is packed behind dbew.am; the addresses go into the program (line 16 @mem),
-// the level links into line 650 (@links).
+// ([game] program tokenized from $4001), the levels ([maps.*] file, one common DMP slot), wire.dwg, the sprite sets (ID.sw),
+// game.res (texts, flags, events, map files: tools/js/core/dbewres.js; E2, RESFILL fills the arrays of the template).
+// The bank 1 data (DWG, DMP slot, sprite sets, game.res) is packed behind dbew.am; the addresses go into the program
+// (line 16 @mem: md DMP, mg DWG, ms sprite set, mr game.res, vb / vl VRAM level slots).
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname, basename, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -47,7 +48,8 @@ function sh(cmd, args) {
   if (r.status) throw new Error(`${cmd} ${args.join(' ')}: rc ${r.status}`);
 }
 
-/** Builds all files of project (path of GAME.toml); returns {disk, files, cfg, dwg, map, maps, sw, sprites, index, mem}. */
+/** Builds all files of project (path of GAME.toml); returns {disk, files, cfg, dwg, map, maps, sw, sprites, index, mem,
+ *  project, res: {compiled (dbewres.compile), prg (game.res)}}. */
 export function build({ project, view = null, out = null, nostyles = false, nocolor = false, keys = null, disk: diskName = null, libs = true, sprites = true, trapexit = false, blitz = false, index = null } = {}) {
   const pr = loadProject(project);
   const game = pr.data.game;
@@ -76,13 +78,14 @@ export function build({ project, view = null, out = null, nostyles = false, noco
   }
   const sw = lay.sws.length ? lay.sws[0][1] : null;
   writeFileSync(files['wire.dwg'], dwg.bytes);
+  files['game.res'] = join(out, 'game.res');
+  writeFileSync(files['game.res'], lay.res.prg);
   const prog = join(out, 'demo.prg');
   let text = readFileSync(join(pr.dir, game.program || 'demo.bas'), 'utf8')
     .split('\n').filter((l) => !(sprites ? l.startsWith('@N:') : l.startsWith('@S:'))).map((l) => l.replace(/^@[SN]:/, '')).join('\n');
-  if (!/^650 data @links$/m.test(text)) throw new Error('program: line 650 (link table placeholder) missing');
+  if (/@links/.test(text)) throw new Error('program: line 650 data @links is gone since E2 (the level links are link events in game.res)');
   if (!/^16 @mem$/m.test(text)) throw new Error('program: line 16 (memory layout placeholder) missing');
-  text = text.replace(/^16 @mem$/m, `16 md=${mem.dmp}:mg=${mem.dwg}:ms=${mem.sw}:vb=${L.VSLOT_BASE}:vl=${mem.dmpSlot}`);
-  text = text.replace(/^650 data @links$/m, L.linkData(maps));
+  text = text.replace(/^16 @mem$/m, `16 md=${mem.dmp}:mg=${mem.dwg}:ms=${mem.sw}:mr=${mem.res}:vb=${L.VSLOT_BASE}:vl=${mem.dmpSlot}`);
   if (keys !== null) text = keyHook(text, keys);
   if (trapexit) {                                       // tests: an error ends the emulator through the debug cartridge: exit code = BASIC error number (9000) or 100 + a / ds (9100)
     text = text.replace('9000 trap:slow:', '9000 trap:slow:bank 15:poke dec("d7ff"),er:').replace('9100 trap:slow:', '9100 trap:slow:bank 15:poke dec("d7ff"),100+a:');
@@ -102,11 +105,11 @@ export function build({ project, view = null, out = null, nostyles = false, noco
     '-write', join(ROOT, 'build', `dbe${VERSION}.keys`), `dbe${VERSION}.keys`,
     '-write', join(LIBDIR, 'dbew.lib'), 'dbew.lib', '-write', join(LIBDIR, 'dbew.lo'), 'dbew.lo', '-write', join(LIBDIR, 'dbew.ini'), 'dbew.ini', '-write', join(LIBDIR, 'dbew.x'), 'dbew.x', '-write', join(LIBDIR, 'dbew.am'), 'dbew.am', '-write', prog, 'demo',
     ...Object.entries(files).flatMap(([n, p]) => ['-write', p, n])]);
-  return { disk, files, cfg, dwg, map: m, maps, sw, sprites, index, mem, project: pr };
+  return { disk, files, cfg, dwg, map: m, maps, sw, sprites, index, mem, project: pr, res: lay.res };
 }
 
-// level links: tools/js/core/dbewlayout.js (re-exported, demo-vector/build.js and the tests use them from here)
-export { links, linkData } from '../core/dbewlayout.js';
+// E0 / E1 level links (tools/js/core/dbewlayout.js; since E2 only for dbew-convert.js --e2)
+export { links } from '../core/dbewlayout.js';
 
 /** Blitz! compilation (image 2 at $4001, improved runtime, fast math auto) of the prepared listing bas into prog. */
 function compileBlitz(out, bas, prog) {
@@ -148,7 +151,7 @@ export function cli(project, a) {
     index: a.includes('--no-index') ? null : nextIndex(project),
   });
   console.log(`build ${r.index ?? '(no index)'}: ${r.disk}: DWG ${r.dwg.info.total} bytes, ${r.cfg.widthPx} x ${r.cfg.height}${r.cfg.color ? ', colours' : ''}`);
-  { const x = (v) => '$' + v.toString(16).toUpperCase(), mm = r.mem; console.log(`bank 1 data: dbew.am ${x(mm.am)}, DWG ${x(mm.dwg)}, DMP slot ${x(mm.dmp)} (${mm.dmpSlot} bytes), sprite set ${x(mm.sw)}, end ${x(mm.end)}, ${mm.free} bytes free to $8000`); }
+  { const x = (v) => '$' + v.toString(16).toUpperCase(), mm = r.mem; console.log(`bank 1 data: dbew.am ${x(mm.am)}, DWG ${x(mm.dwg)}, DMP slot ${x(mm.dmp)} (${mm.dmpSlot} bytes), sprite set ${x(mm.sw)}, game.res ${x(mm.res)} (${mm.resLen} bytes, arrays ${mm.arrays} bytes of BASIC variables), end ${x(mm.end)}, ${mm.free} bytes free to $8000`); }
   return r;
 }
 

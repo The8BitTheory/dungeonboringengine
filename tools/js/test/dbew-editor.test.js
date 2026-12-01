@@ -61,8 +61,8 @@ describe('cells (mapcells.js)', () => {
     const d = C.decode(p.maps.main);
     assert.equal(d.w, 20); assert.equal(d.h, 16);
     assert.deepEqual(d.cells[3 * 20 + 8], { tile: 'corridor', item: 1, events: [], mark: false, seen: false });
-    assert.deepEqual(d.cells[3 * 20].events, [{ type: 128, param: 1 }]);
-    assert.deepEqual(d.cells[1 * 20 + 12].events, [{ type: 'enemy', param: 3 }]);
+    assert.deepEqual(d.cells[3 * 20].events, [{ kind: 'link', map: 'down', to: [1, 2], dir: 'E', link: 'stairs_down' }]);   // E2 typed events
+    assert.deepEqual(d.cells[1 * 20 + 12].events, [{ kind: 'monster', param: 3 }]);
   });
 
   test('set a tile on a rectangle, undo restores the text', () => {
@@ -84,15 +84,15 @@ describe('cells (mapcells.js)', () => {
     const pr = P.Project.fromToml(TEXT);
     const d = C.decode(pr.data.maps.main);
     const i = 1 * 20 + 2;                               // corridor
-    setCells(pr, 'main', new Map([[i, { ...d.cells[i], item: 7, events: [{ type: 4, param: 9 }], mark: true }]]));
+    setCells(pr, 'main', new Map([[i, { ...d.cells[i], item: 7, events: [{ kind: 'text', text: 'sign' }], mark: true }]]));
     const rec = pr.data.maps.main;
     const ch = Array.from(rec.tiles.split('\n')[1])[2];
     assert.deepEqual(rec.legend[ch], { tile: 'corridor', item: 7 });
-    assert.deepEqual(rec.events.at(-1), { at: [2, 1], type: 4, param: 9 });
+    assert.deepEqual(rec.events.at(-1), { at: [2, 1], kind: 'text', text: 'sign' });
     assert.deepEqual(rec.marks, [{ at: [2, 1] }]);
     const m = pr.map('main');
     assert.equal(m.content[i], 0x80 | 7);
-    assert.ok(m.events.some((e) => e.cell === i && e.type === 4 && e.param === 9));
+    assert.ok(m.events.some((e) => e.cell === i && e.type === 1));   // DMP record: kind code 1 (text)
     // back to a plain corridor: the new character is unused and removed, the list entries go
     setCells(pr, 'main', new Map([[i, d.cells[i]]]));
     assert.equal(pr.toToml(), TEXT);
@@ -120,23 +120,25 @@ describe('cells (mapcells.js)', () => {
     const rows = C.rowsOf(r.tiles);
     assert.equal(rows.length, 18); assert.equal(rows[0].length, 12);
     assert.equal(rows[17].join(''), '############');
-    assert.equal(r.events, undefined);                  // the three [[events]] lie at x >= 12
+    assert.equal(r.events.length, 12);                  // 5 [[events]] lie at x >= 12 (monsters, BASIC hook, teleport back)
+    assert.ok(r.events.every((e) => e.at[0] < 12 && e.at[1] < 18));
     assert.deepEqual(r.start, [2, 11]);
     assert.deepEqual(C.resize(p.maps.main, 2, 2, 'wall').start, [1, 1]);
   });
 });
 
 describe('layout and checks (dbewlayout.js)', () => {
-  test('bank 1 layout of the demo as the builder computed it for build 041', () => {
+  test('bank 1 layout of the demo (E2, 2026-12-01: + game.res, DMP slot + 28 bytes of event records)', () => {
     const p = P.parse(TEXT);
     const am = existsSync(join(ROOT, 'build', 'wire', 'dbew.am')) ? L.amOf(readFileSync(join(ROOT, 'build', 'wire', 'dbew.am'))) : L.AM_ESTIMATE;
     const lay = L.layout(p, { am, resolve });
     assert.deepEqual(lay.errors, []);
-    assert.deepEqual(lay.mem, { am: 0x39FC, dwg: 16908, dmp: 22936, dmpSlot: 788, sw: 23724, end: 26716, free: 6052 });
-    assert.deepEqual(lay.vslots, { base: 0x9000, end: 0xA000, n: 3, size: 788, used: 3 * 788 });
-    assert.equal(L.layout(p, { am, sprites: false }).mem.end, 23724);
+    // build 041 (E1): dmpSlot 788, sw 23724, end 26716, free 6052
+    assert.deepEqual(lay.mem, { am: 0x39FC, dwg: 16908, dmp: 22936, dmpSlot: 816, sw: 23752, res: 26744, resLen: 830, arrays: 533, end: 27574, free: 5194 });
+    assert.deepEqual(lay.vslots, { base: 0x9000, end: 0xA000, n: 3, size: 816, used: 3 * 816 });
+    assert.equal(L.layout(p, { am, sprites: false }).mem.end, 23752 + 830);
     assert.deepEqual(L.checks(p, { resolve }), []);
-    assert.equal(L.links(lay.maps).length, 8);
+    assert.equal(lay.res.compiled.events.filter((e) => e.kind === 'link').length, 8);
   });
 
   test('builder-level problems', () => {
@@ -145,8 +147,14 @@ describe('layout and checks (dbewlayout.js)', () => {
     q.game.start_map = 'up';
     assert.match(L.checks(q, { resolve })[0].msg, /must be the first map/);
     const r = structuredClone(p);
-    r.maps.up.tiles = r.maps.up.tiles.replace('#..>', '#...');   // link 2 loses one end
-    assert.ok(L.checks(r, { resolve }).some((c) => /link 2: needs one end/.test(c.msg)));
+    r.maps.up.tiles = r.maps.up.tiles.replace('#..>', '#...');   // the stairs of a link event become floor
+    assert.ok(L.checks(r, { resolve }).some((c) => /maps\.up: stairs_down link at 3,2 on a walkable cell/.test(c.msg) && c.at.map === 'up' && c.at.x === 3));
+    const t = structuredClone(p);
+    t.texts.sign.text = 'x'.repeat(40);
+    assert.ok(L.checks(t, { resolve }).some((c) => c.level === 'warning' && /texts\.sign: does not fit the message area/.test(c.msg) && c.at.text === 'sign'));
+    const u = structuredClone(p);
+    for (let i = 0; i < 9; i++) u.maps.main.events.push({ at: [2, 12], kind: 'text', text: 'sign' });
+    assert.ok(L.checks(u, { resolve }).some((c) => c.level === 'error' && /9 events on cell 2,12/.test(c.msg)));
     const s = structuredClone(p);
     s.sprites.orc = structuredClone(s.sprites.goblin);
     assert.ok(L.checks(s, { resolve }).some((c) => /2 sprite sets/.test(c.msg)));

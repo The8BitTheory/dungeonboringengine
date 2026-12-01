@@ -1,10 +1,11 @@
 // Cell view of a map of a dbew game project (docs/specs/E1-dbew-editor.md 4; editor phase E1). No DOM, no fs.
 //
 // A [maps.ID] record keeps its grid as text plus a legend (one character per cell; the character's legend entry gives
-// the tile, the item and events), the [[maps.ID.events]] list (events by `at`) and [[maps.ID.marks]] (automap bits).
+// the tile and the item; E0 / E1 legend entries could also carry raw events), the [[maps.ID.events]] list (events by
+// `at`; since E2 typed events with a kind, tools/js/core/dbewres.js) and [[maps.ID.marks]] (automap bits).
 // The editor works on cell values instead:
-//   cell = {tile: tile name, item: 0 ... 63, events: [{type, param}] (raw TOML values: legend events first, then the
-//           [[events]] of the cell in file order), mark: automap marker (content bit 7), seen: seen bit (bit 6)}
+//   cell = {tile: tile name, item: 0 ... 63, events: [event record without `at`] (legend events first (E0 / E1 only),
+//           then the [[events]] of the cell in file order), mark: automap marker (content bit 7), seen: seen bit (bit 6)}
 // decode(rec) gives the cells; encode(rec, w, h, cells) writes them back with as little change to the text as possible:
 // a cell keeps its character when that still fits, else an existing legend character whose entry matches (tile, item
 // and a prefix of the cell's events) is taken, else a new character (map.js LEGEND_POOL); the events not carried by the
@@ -14,9 +15,16 @@ import { LEGEND_POOL } from './map.js';
 
 const isTable = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
-const evKey = (e) => JSON.stringify([e.type, e.param === undefined ? 0 : e.param]);
+const canon = (v) => (Array.isArray(v) ? `[${v.map(canon).join(',')}]`
+  : isTable(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}` : JSON.stringify(v));
+/** Event record without its cell (`at`); raw E0 / E1 events keep {type, param}. */
+const ev = (e) => {
+  if (e.kind === undefined && e.type !== undefined) return e.param === undefined ? { type: e.type } : { type: e.type, param: e.param };
+  const { at, ...r } = e;
+  return clone(r);
+};
+const evKey = (e) => (e.kind === undefined && e.type !== undefined ? JSON.stringify([e.type, e.param === undefined ? 0 : e.param]) : canon(ev(e)));
 const sameEvents = (a, b) => a.length === b.length && a.every((e, i) => evKey(e) === evKey(b[i]));
-const ev = (e) => (e.param === undefined ? { type: e.type } : { type: e.type, param: e.param });
 
 /** Legend entry -> {tile, item, events}. */
 export function entryOf(v) {

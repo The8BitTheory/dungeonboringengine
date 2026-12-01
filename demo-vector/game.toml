@@ -213,7 +213,7 @@ tiles = '''
 #.######.##,,,,,,,,F
 #......####,,,,,,,,#
 ###.##.######D###G##
-###.##.####........#
+###.##.####...g....#
 ###.##...^....::::.#
 ###.######....::::.#
 #......###.#########
@@ -234,29 +234,129 @@ h = { tile = "courtyard", item = 1 }
 F = "window"
 G = { tile = "grating", item = 1 }
 D = "door"
-">" = { tile = "stairsdown", events = [{ type = 128, param = 1 }] }
-"<" = { tile = "stairsup", events = [{ type = 128, param = 2 }] }
-v = { tile = "ladderdown", events = [{ type = 128, param = 3 }] }
-"^" = { tile = "ladderup", events = [{ type = 128, param = 4 }] }
+g = "grating"
+">" = "stairsdown"
+"<" = "stairsup"
+v = "ladderdown"
+"^" = "ladderup"
+
+[[maps.main.events]]
+at = [0, 3]
+kind = "link"
+map = "down"
+to = [1, 2]
+dir = "E"
+link = "stairs_down"
+
+[[maps.main.events]]
+at = [8, 0]
+kind = "link"
+map = "up"
+to = [2, 2]
+dir = "W"
+link = "stairs_up"
+
+[[maps.main.events]]
+at = [2, 13]
+kind = "link"
+map = "down"
+to = [6, 5]
+dir = "keep"
+link = "ladder_down"
+
+[[maps.main.events]]
+at = [9, 8]
+kind = "link"
+map = "up"
+to = [7, 5]
+dir = "keep"
+link = "ladder_up"
 
 [[maps.main.events]]
 at = [12, 1]
-type = "enemy"
+kind = "monster"
 param = 3
 
 [[maps.main.events]]
 at = [13, 2]
-type = "enemy"
+kind = "monster"
 param = 1
 
 [[maps.main.events]]
 at = [15, 5]
-type = "enemy"
+kind = "monster"
 param = 2
 
+# E2 demo events (2026-12-01; docs/specs/E1-dbew-editor.md 5.1, wire/test/vice_demo.js --tour events plays them):
+# a sign on the west wall of the start room (use, facing it), a dart trap and a fountain beside it, a pressure plate
+# (toggles flag plate) that opens the magic barrier in the corridor at 8,2 (flag door lock), a secret wall at the end of
+# that corridor (into the yard), a teleport into the closed east corridor behind the gate at 14,7 (the lever on the
+# level above opens it), a BASIC hook and the teleport back, a text shown only once.
+[[maps.main.events]]
+at = [0, 10]
+kind = "text"
+trigger = "use"
+text = "sign"
+
+[[maps.main.events]]
+at = [4, 10]
+kind = "trap"
+damage = [2, 4]
+text = "dart"
+
+[[maps.main.events]]
+at = [5, 9]
+kind = "heal"
+amount = 5
+text = "fountain"
+
+[[maps.main.events]]
+at = [5, 11]
+kind = "switch"
+trigger = "enter"
+sets_flag = "plate"
+text = "plate"
+
+[[maps.main.events]]
+at = [8, 2]
+kind = "lock"
+flag = "plate"
+text = "barrier"
+
+[[maps.main.events]]
+at = [9, 4]
+kind = "secret"
+changes = [{ at = [9, 4], tiles = ["wall", "corridor"] }, { at = [10, 4], tiles = ["wall", "corridor"] }]
+text = "secret"
+
+[[maps.main.events]]
+at = [1, 14]
+kind = "teleport"
+map = "main"
+to = [17, 7]
+dir = "E"
+
+[[maps.main.events]]
+at = [18, 8]
+kind = "basic"
+number = 1
+
+[[maps.main.events]]
+at = [18, 9]
+kind = "teleport"
+map = "main"
+to = [1, 13]
+dir = "N"
+
+[[maps.main.events]]
+at = [3, 9]
+kind = "text"
+once = true
+text = "draught"
+
 # Vector demo, the level above (2026-11-30): two small rooms, each leads back down to the main level (maps.main):
-# stairs down (link 2, main level stairs up at 8,0), ladder down through a floor hatch (link 4, main level ladder up at 9,8).
-# Tile set dungeon as the main level; link events: type 128, param = link number (the builder pairs them).
+# stairs down (main level stairs up at 8,0), ladder down through a floor hatch (main level ladder up at 9,8).
+# Tile set dungeon as the main level; level links: link events with their target (E2; until E1 raw type 128 pairs).
 [maps.up]
 file = "up.dmp"
 tileset = "dungeon"
@@ -277,12 +377,37 @@ tiles = '''
 [maps.up.legend]
 "#" = "wall"
 "." = "corridor"
-">" = { tile = "stairsdown", events = [{ type = 128, param = 2 }] }
-v = { tile = "ladderdown", events = [{ type = 128, param = 4 }] }
+">" = "stairsdown"
+v = "ladderdown"
+
+[[maps.up.events]]
+at = [3, 2]
+kind = "link"
+map = "main"
+to = [8, 1]
+dir = "S"
+link = "stairs_down"
+
+[[maps.up.events]]
+at = [7, 5]
+kind = "link"
+map = "main"
+to = [9, 8]
+dir = "keep"
+link = "ladder_down"
+
+# E2: the lever on the east wall of the second room opens (and closes) the gate at 14,7 of the main level; the change
+# reaches the main level when the player enters it (demo.bas 7520)
+[[maps.up.events]]
+at = [9, 5]
+kind = "switch"
+sets_flag = "gate"
+changes = [{ map = "main", at = [14, 7], tiles = ["grating", "corridor"] }]
+text = "lever"
 
 # Vector demo, the level below (2026-11-30): two small rooms, each leads back up to the main level (maps.main):
-# stairs up (link 1, main level stairs down at 0,3), ladder up through a ceiling hatch (link 3, main level ladder down at 2,13).
-# Tile set dungeon as the main level; link events: type 128, param = link number (the builder pairs them).
+# stairs up (main level stairs down at 0,3), ladder up through a ceiling hatch (main level ladder down at 2,13).
+# Tile set dungeon as the main level; level links: link events with their target (E2; until E1 raw type 128 pairs).
 [maps.down]
 file = "down.dmp"
 tileset = "dungeon"
@@ -303,8 +428,24 @@ tiles = '''
 [maps.down.legend]
 "#" = "wall"
 "." = "corridor"
-"<" = { tile = "stairsup", events = [{ type = 128, param = 1 }] }
-"^" = { tile = "ladderup", events = [{ type = 128, param = 3 }] }
+"<" = "stairsup"
+"^" = "ladderup"
+
+[[maps.down.events]]
+at = [0, 2]
+kind = "link"
+map = "main"
+to = [1, 3]
+dir = "E"
+link = "stairs_up"
+
+[[maps.down.events]]
+at = [6, 5]
+kind = "link"
+map = "main"
+to = [2, 13]
+dir = "keep"
+link = "ladder_up"
 
 # Goblin for the wireframe demo (W3, SW v1): the 4 phases of art/goblin.png (made by demo/build.js makeGoblinPng),
 # monochrome by luminance, 2 phases (images 0 and 1), pre-scaled for 5 distances (nearest: object in the next cell).
@@ -327,3 +468,35 @@ phase = 0
 box = [80, 28, 28, 36]
 foot = [14, 35]
 phase = 1
+
+# E2 (2026-12-01): texts of the events (tx$(n), n = order here) and flags (fl%(f)); shown in capitals in the message
+# area of demo.bas (2 lines of 36 characters, broken at spaces)
+[texts.sign]
+text = "a sign: the lever upstairs opens the east gate."
+
+[texts.dart]
+text = "a dart shoots out of the wall!"
+
+[texts.fountain]
+text = "you drink from the fountain. you feel better."
+
+[texts.plate]
+text = "click! a plate moves under your feet."
+
+[texts.barrier]
+text = "a magic barrier blocks the way."
+
+[texts.secret]
+text = "the wall slides aside!"
+
+[texts.lever]
+text = "you pull the lever. a distant rumble..."
+
+[texts.draught]
+text = "a cold draught comes from the north."
+
+[flags.plate]
+start = false
+
+[flags.gate]
+start = false

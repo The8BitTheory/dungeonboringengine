@@ -15,10 +15,16 @@
 //        --map main=demo.dmp:demo-vector/map.toml --map up=up.dmp:demo-vector/map-up.toml
 //        --map down=down.dmp:demo-vector/map-down.toml --sprite goblin=demo-vector/goblin.toml --png goblin=art/goblin.png
 //        --title "vector demo" --program demo.bas --disk vector-demo --tilesets dungeon
+// E2 upgrade of a project written before typed events (E0 / E1 raw events type / param):
+//   node tools/js/cli/dbew-convert.js --e2 GAME.toml     (in place, comments kept; toE2 below)
+// demo-vector/game.toml was upgraded on 2026-12-01 with it.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, relative } from 'node:path';
 import { parseToml } from '../core/io/toml.js';
 import * as P from '../core/project.js';
+import * as M from '../core/map.js';
+import * as L from '../core/dbewlayout.js';
+import * as R from '../core/dbewres.js';
 
 const canon = (v) => (Array.isArray(v) ? `[${v.map(canon).join(',')}]`
   : v !== null && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}` : JSON.stringify(v));
@@ -33,6 +39,47 @@ function moveComments(dst, src, fn) {
     if (v.after !== undefined) e.after = e.after === undefined ? v.after : `${e.after} ${v.after}`;
     dst[key] = e;
   }
+}
+
+/**
+ * E2 upgrade (docs/specs/E1-dbew-editor.md 5.1) of project data with raw events (legend events and [[maps.ID.events]]
+ * with type / param, as E0 / E1 wrote them): the level link pairs (type 128, param = link number, once in each of two
+ * maps) become `link` events with the explicit target that dbewlayout.links() derived (the same rows as the former
+ * DATA lines 650 ...); the E0 enemy events (type 1 "enemy") become placeholders `kind = "monster"` (not compiled until
+ * E4; demo.bas never read them). Other raw types are an error. Returns the new data (input unchanged).
+ */
+export function toE2(data) {
+  const p = structuredClone(data);
+  const ids = P.mapIds(p);
+  const raw = (id) => {                                 // map.js Map with the raw events of map id (legend + [[events]])
+    const d = P.mapData(p, id);
+    d.events = (p.maps[id].events || []).filter((e) => e.type !== undefined).map((e) => ({ at: e.at, type: e.type, param: e.param ?? 0 }));
+    return M.loadsObject(d, `maps.${id}`);
+  };
+  const maps = ids.map((id) => [p.maps[id].file, raw(id)]);
+  const rows = L.links(maps);
+  const out = Object.fromEntries(ids.map((id) => [id, []]));
+  for (const r of rows) {
+    const w = maps[r.map][1].width, tw = maps[r.tmap][1].width;
+    out[ids[r.map]].push({ at: [r.cell % w, Math.floor(r.cell / w)], kind: 'link', map: ids[r.tmap], to: [r.tcell % tw, Math.floor(r.tcell / tw)],
+      dir: r.tdir === 255 ? 'keep' : 'NESW'[r.tdir], link: R.LINK_KINDS[r.kind] });
+  }
+  for (const id of ids) {
+    const m = p.maps[id];
+    for (const [ch, v] of Object.entries(m.legend || {})) {
+      if (!v || typeof v !== 'object' || v.events === undefined) continue;
+      if (v.events.some((e) => e.type !== 128 && e.type !== undefined)) throw new Error(`maps.${id}.legend ${ch}: raw event other than a level link (type 128)`);
+      m.legend[ch] = v.item ? { tile: v.tile, item: v.item } : v.tile;
+    }
+    for (const e of m.events || []) {
+      if (e.type === undefined) { out[id].push(e); continue; }
+      if (e.type === 128) continue;                     // in rows already
+      if (e.type !== 'enemy' && e.type !== M.EVENT_TYPES.enemy) throw new Error(`maps.${id}: raw event type ${e.type} at ${e.at}: no E2 kind`);
+      out[id].push({ at: e.at, kind: 'monster', param: e.param ?? 0 });
+    }
+    if (out[id].length) m.events = out[id]; else delete m.events;
+  }
+  return p;
 }
 
 /** Build the project. opts: {out, view, maps: [{id, file, src}], sprites: [{id, src, png?}], title, start, program, disk, tilesets: [names]}. */
@@ -103,13 +150,23 @@ export function convert(opts) {
   }
   comments[JSON.stringify(['format'])] = { before: [' dbew game project (docs/specs/E1-dbew-editor.md 2.1): everything of the game except pictures and',
     ' the BASIC program. Edited by the dbew editor or by hand; tools/js/core/project.js writes it (comments are kept).'] };
-  const text = P.toToml(data, comments);
+  const e2 = toE2(data);                                // typed events (E2)
+  const text = P.toToml(e2, comments);
   P.parse(text, { src: opts.out });                     // validates
-  return { data, comments, text, tilesets: sets.map(([, n]) => n) };
+  return { data: e2, comments, text, tilesets: sets.map(([, n]) => n) };
 }
 
 if (process.argv[1] && import.meta.url === new URL(`file://${resolve(process.argv[1])}`).href) {
   const a = process.argv.slice(2);
+  if (a[0] === '--e2') {                                // in-place E2 upgrade of a project file
+    const text = readFileSync(a[1], 'utf8');
+    const { data, comments } = P.parseWithComments(text, { validate: false, src: a[1] });
+    const neu = P.toToml(toE2(data), comments);
+    P.parse(neu, { src: a[1] });
+    writeFileSync(a[1], neu);
+    console.log(`${a[1]}: events upgraded to E2`);
+    process.exit(0);
+  }
   const all = (k) => a.flatMap((x, i) => (x === k ? [a[i + 1]] : []));
   const one = (k) => all(k)[0];
   const kv = (s) => { const i = s.indexOf('='); return [s.slice(0, i), s.slice(i + 1)]; };

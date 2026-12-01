@@ -23,12 +23,19 @@
 //            demo-vector ignores it (STOP vector $0328 -> $0FFD), so the tour must still reach every prompt.
 //   --esc    at the first prompt one RUN/STOP press is emulated in the Kernal matrix scan (SCNKEY $C576 / $C5A5: row 7,
 //            column 7); the keyboard buffer must then hold ESC (27) and nothing else; ends there (no tour).
+//   demo-vector (E2, 2026-12-01): the model also runs the events of game.res (texts in the message area, hit points,
+//            tile changes, teleports, flag door locks, the BASIC hook; demo.bas 7100-8510, the arrays of
+//            tools/js/core/dbewres.js compile) and draws the text rows below the view (position line, HP, message area:
+//            VMP with the VDC character ROM font, which the program copies to VRAM 40960; compared too). The damage of a
+//            trap is random (RND): the model reads the new HP from the screen and checks the range. --tour events: a tour
+//            that triggers every event kind. --dry: the model alone (no VICE): prints the tour path and the messages.
 // Time per key: monitor stopwatch from the key to the next prompt (clocks = us at 1 MHz; the demo runs the moves with FAST).
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import * as W from '../../tools/js/core/wire.js';
+import * as R from '../../tools/js/core/dbewres.js';
 import { move } from '../../tools/js/core/move.js';
 import { amapDraw, amapReveal } from '../../tools/js/core/amap.js';
 import { encodePng } from '../../tools/js/core/io/png.js';
@@ -44,8 +51,12 @@ const GETIN = 0xFFE4;
 const PAGES = [0x0000, 0x4000];
 const ATTRS = [0x8000, 0x8800];                         // W5: attribute areas of the pages (demo.bas: SCREENSET P2 / P3)
 const VTOP = 0x9000;
-const TEXTROW = 166;                                   // rows TEXTROW-199 of both pages: text below the frame (not modelled)
-const TEXTSKIP = true;                                    // compared VRAM: $0000-$8FFF (bitmaps and attributes)
+const VECTOR = GAME.includes('demo-vector');            // the vector demo game: text rows and events are modelled (E2)
+const DUMP_END = VECTOR ? 0xA300 : VTOP;                // dumped VRAM: bitmaps, attributes, (vector) level slots and font
+const SLOTS = [0x9000, 0xA000];                         // VRAM level slots (VCOPY): not compared
+const FONT_AT = 0xA000;                                 // demo.bas line 100: the 96-character font of the text rows (40960)
+const TEXTROW = 166;                                   // rows TEXTROW-199 of both pages: text below the frame (modelled only for demo-vector)
+const TEXTSKIP = !VECTOR;                               // compared VRAM: $0000-$8FFF (bitmaps and attributes), vector: also the text rows and the font
 const ACTION = { W: 0, S: 1, A: 2, D: 3, Q: 4, E: 5, T: 6 };
 // tour: moves, blocked moves (walls ahead / behind / aside), turns, turn around
 const TOUR = 'WWWWSSADADQWWEETWWWQDQWWAAWDDSEEWWWWTWWSSSDAQWAAEWDTWWWWWWSSSA';
@@ -58,6 +69,20 @@ const AM_TOUR = 'M ' + 'WWWW' + 'M ' + 'QWWEWWW' + 'M ' + 'TWWWWWWQ' + 'M ' + 'W
 // cells of the main level must have survived the round trip), then down again (the lower level comes back from VRAM)
 const LM_TOUR = 'M ' + 'QWWY' + 'M ' + 'WTWY' + 'M ' + 'WTWY' + 'M ';
 const LEVEL_TOUR = 'QWWY' + 'WTWY' + 'WWWEWQWWWWWQWWEWWQW' + 'NWY' + 'TWY' + 'QWWEWWWWWWWQWY' + 'TWY' + 'EWWWWWWWQWWWWQWWWWWEWWWQWWWY' + 'WTWY';
+// --tour events (demo-vector, E2, 2026-12-01): every event kind of game.toml: the sign (use), up the west corridor past
+// the once text (3,9) to the magic barrier at 8,2 (blocked: the plate is up), back past the once text (nothing now), the
+// dart trap, the fountain (heal), the pressure plate (flag plate on), up again through the barrier, the secret wall at 9,4
+// (use) and a look into the yard, back down to the teleport at 1,14 (into the closed east corridor), the BASIC hook at
+// 18,8, the teleport back at 18,9, the ladder up (question Y), the lever on the level above (use: the gate at 14,7 of the
+// main level opens when the player comes back), the ladder down, through the open gate
+const EV_TOUR = 'WEWQ ' + 'TWWQWWWWWQWWEWWWWEWWWWWWWEW'
+  + 'EWWWWWWWQWWWWQWWEWWWWW' + 'QWWQ ' + 'TW'
+  + 'EWWEWWWWWWQWWEWWWWEWWWWWWWEWWWQ '
+  + 'WWW' + 'TWWW' + 'EWWW' + 'QWWWWWWW' + 'QWWWW' + 'QWW' + 'EWWWWWWWWW' + 'EWW'
+  + 'WEWW'
+  + 'WEWWQWWWWWWWEWWWEWWWQWWWY'
+  + 'W ' + 'TWY'
+  + 'TWWWWQWEWW';
 
 const args = process.argv.slice(2);
 const opt = (n, d = null) => { const i = args.indexOf(`--${n}`); return i < 0 ? d : args[i + 1]; };
@@ -85,7 +110,8 @@ function spriteTour(map) {
   throw new Error('no path to the goblin area');
 }
 
-let KEYS = (opt('keys', opt('tour') === 'levels' ? LEVEL_TOUR : opt('tour') === 'automap' ? AM_TOUR : opt('tour') === 'levelmap' ? LM_TOUR : TOUR)).toUpperCase();
+const TOURS = { levels: LEVEL_TOUR, automap: AM_TOUR, levelmap: LM_TOUR, events: EV_TOUR };
+let KEYS = (opt('keys', TOURS[opt('tour')] || TOUR)).toUpperCase();
 const STYLES = flag('styles');
 const STOPKEY = flag('stop');                           // --stop: RUN/STOP held down all the time (Kernal UDTIM: $91 = $7F after every scan, $F65D); the game must ignore it
 const STOPSCAN = 0xF65D;                                // rts of the Kernal keyboard scan, right after sta $91 (kernal 318020-05)
@@ -117,6 +143,24 @@ const toObjs = (bytes) => bytes.map((b) => ({ cell: b[0] | (b[1] << 8), set: b[2
 
 const DXY = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 const STEPDIR = [0, 2, 3, 1];                           // W S A D: direction of the step relative to the view
+
+// ------------------------------------------------------------------ text rows (demo-vector)
+// Font: the VDC character set that RST 2 loads is the C128 character ROM (VICE default C128_CHARGEN_NAME); demo.bas line 100
+// copies characters 32 ... 127 of its second half (8 pattern rows each) to VRAM 40960, VCS 40960,1,8: code n = glyph n - 32.
+const CHARGEN = join(process.env.HOME || '', '.local', 'share', 'vice', 'C128', 'chargen-390059-01.bin');
+let ROMFONT = null;
+function romFont() {
+  if (!ROMFONT) {
+    const rom = readFileSync(CHARGEN);
+    ROMFONT = new Uint8Array(96 * 8);
+    for (let c = 0; c < 96; c++) for (let r = 0; r < 8; r++) ROMFONT[c * 8 + r] = rom[0x800 + (32 + c) * 8 + r];
+  }
+  return ROMFONT;
+}
+/** PETSCII codes of a listing string (lowercase letters are capitals $41 ...), as VMP gets them. */
+const petLit = (s) => [...String(s)].map((ch) => { const c = ch.charCodeAt(0); return c >= 97 && c <= 122 ? c - 32 : c; });
+/** demo.bas line 9600 / 9650: the right two characters of STR$(n) (n >= 0: a leading space). */
+const two = (n) => ` ${n}`.slice(-2);
 class Model {
   constructor(d, map, maps = null, links = null) {
     this.d = d; this.map = map;
@@ -137,6 +181,133 @@ class Model {
     this.views = 0;
     this.nbl = 0;                                       // sprites blitted in the last final view (adaptive step frames)
     this.reduced = 0; this.steps = 0;                   // moved step keys with the reduced frame count / all
+    this.res = null;                                    // demo-vector (E2): compiled events (tools/js/core/dbewres.js compile)
+    this.log = [];                                      // events that ran (for the printout)
+  }
+
+  /** Events of game.res (E2): the arrays as RESFILL fills them, the state demo.bas keeps (flags, hp, pending changes). */
+  setRes(res) {
+    const a = res.arrays;
+    this.res = res;
+    this.ev = a.ev.map((r) => r.slice()); this.fl = a.fl.slice(); this.eo = a.eo; this.ch = a.ch; this.tx = a.tx;
+    this.cq = new Array(a.ch.length).fill(-1);          // cq%() - 1: tile waiting for its level
+    this.hm = 20; this.hp = 20; this.mf = false;        // demo.bas line 47
+    this.trap = null;                                   // a trap ran in this key: [hp before, min, max] (RND: read back from the screen)
+    this.font = romFont();
+    this.vram.set(this.font, FONT_AT);                  // line 100
+    this.vmp2(14082, 'x'); this.vmp2(14088, 'y'); this.vmp2(14112, 'hp');   // line 125
+  }
+
+  /** VMP on both pages (page 1 = page 0 address + 16384), codes of a listing string or an array of codes. */
+  vmp2(addr, s) {
+    const codes = typeof s === 'string' ? petLit(s) : s;
+    for (const base of [0, 16384]) {
+      codes.forEach((c, i) => { for (let r = 0; r < 8; r++) this.vram[base + addr + i + r * 80] = this.font[(c - 32) * 8 + r]; });
+    }
+  }
+
+  /** Position line (demo.bas 9600) and HP (9650): the fields are rewritten when they change, so writing all is the same. */
+  posLine() {
+    if (!this.res) return;
+    const x = this.pos % this.map.width, y = Math.floor(this.pos / this.map.width);
+    this.vmp2(14084, two(x)); this.vmp2(14090, two(y)); this.vmp2(14094, 'nesw'[this.dir]);
+    this.vmp2(14115, two(this.hp));
+  }
+
+  /** Message area (demo.bas 7450-7480): clear lines 184-199 (bytes 2-37), the text wrapped into 2 lines. */
+  clearMsg() { for (const base of [0, 16384]) for (let r = 0; r < 16; r++) this.vram.fill(0, base + 14722 + r * 80, base + 14722 + r * 80 + 36); this.mf = false; }
+
+  message(t) {
+    if (typeof t === 'number') { if (t < 0) return; t = this.tx[t]; }
+    const lines = R.wrap(t);
+    if (!lines) throw new Error(`message does not fit: ${t}`);
+    this.clearMsg();
+    this.vmp2(14722, R.petText(lines[0]));
+    if (lines[1]) this.vmp2(15362, R.petText(lines[1]));
+    this.mf = true;
+    this.log.push(`"${t}"`);
+  }
+
+  /** Events of the current level at cell c with trigger tr, in the order demo.bas collects them: enter: the DMP records
+   *  of the cell (sorted by kind code, then local index), use: the global order. */
+  cellEvents(c, tr) {
+    const list = [];
+    for (let e = this.eo[this.mi]; e < this.eo[this.mi + 1]; e++) if (this.ev[e][6] === c) list.push(e);
+    if (tr === 1) list.sort((a, b) => this.res.arrays.ev[a][0] - this.res.arrays.ev[b][0] || a - b);
+    return list.slice(0, 8);
+  }
+
+  /** Dispatcher (demo.bas 7210-7390) of the events es with trigger tr; returns {rd, lj, lk, stop}. */
+  dispatch(es, tr) {
+    const o = { rd: false, lj: null, lk: null };
+    for (const e of es) {
+      const r = this.ev[e];
+      if (r[1] !== tr) continue;
+      const k = r[0];
+      if (k === 0) continue;
+      if (r[3] >= 0 && !this.fl[r[3]]) continue;
+      let stop = false;
+      this.log.push(`${R.KIND_NAMES.find((n) => R.KINDS[n].code === k)}#${e}`);
+      switch (k) {
+        case 1: this.message(r[7]); break;
+        case 2: this.trap = [this.hp, r[7], r[8]]; this.hp = Math.max(1, this.hp - r[7]); this.vmp2(14115, two(this.hp)); this.message(r[9]); break;   // HP fixed from the screen (fixTrap)
+        case 3: {
+          const d = r[9] === 255 ? this.dir : r[9];
+          stop = true;
+          if (r[7] !== this.mi) o.lj = { tmap: r[7], tcell: r[8], tdir: d };
+          else { this.pos = r[8]; this.dir = d; o.rd = true; }
+          break;
+        }
+        case 4: o.lk = { tmap: r[7], tcell: r[8], tdir: r[9], kind: r[10] }; stop = true; break;
+        case 5: { const g = r[4]; this.fl[g] = 1 - this.fl[g]; for (let c = r[7]; c < r[7] + r[8]; c++) if (this.change(c, this.ch[c][2 + this.fl[g]])) o.rd = true; this.message(r[9]); break; }
+        case 6: for (let c = r[7]; c < r[7] + r[8]; c++) if (this.change(c, this.ch[c][3])) o.rd = true; this.message(r[9]); break;
+        case 7: break;
+        case 8: this.hp = Math.min(this.hm, this.hp + r[7]); this.vmp2(14115, two(this.hp)); this.message(r[8]); break;
+        case 9: if (r[7] === 1) this.message('a cold draught. (basic hook 1)'); break;   // demo.bas 8500
+        default:
+      }
+      if (r[4] >= 0 && k !== 5) this.fl[r[4]] = 1;
+      if (r[2]) r[0] = 0;
+      if (stop) break;
+    }
+    if (o.rd) { const q = this.xy(this.pos); this.view(...this.render(q.x, q.y, this.dir, 0, true)); this.mark(); this.posLine(); }   // 7590
+    return o;
+  }
+
+  /** Tile change c to tile t (demo.bas 7550): this level at once (true: draw again), another one when it is entered. */
+  change(c, t) {
+    const [m, cell] = this.ch[c];
+    if (m !== this.mi) { this.cq[c] = t; return false; }
+    this.map.cells[cell] = t;
+    return true;
+  }
+
+  /** Level entry (7500): the waiting tile changes of the level. */
+  enter() {
+    if (!this.res) return;
+    this.cq.forEach((t, c) => { if (t >= 0 && this.ch[c][0] === this.mi) { this.map.cells[this.ch[c][1]] = t; this.cq[c] = -1; } });
+  }
+
+  /** The trap of the last key: HP from the screen (bytes 35-36 of line 176 on the shown page, matched against the font);
+   *  must be hp before - min ... max (at least 1). Returns an error text or null. */
+  fixTrap(vram, show) {
+    if (!this.trap) return null;
+    const [h0, lo, hi] = this.trap;
+    this.trap = null;
+    const ch = (i) => {
+      for (let c = 0; c < 96; c++) {
+        let ok = true;
+        for (let r = 0; r < 8 && ok; r++) ok = vram[PAGES[show] + 14115 + i + r * 80] === this.font[c * 8 + r];
+        if (ok) return String.fromCharCode(c + 32);
+      }
+      return '?';
+    };
+    const hp = parseInt((ch(0) + ch(1)).trim(), 10);
+    const ok = Array.from({ length: hi - lo + 1 }, (_, d) => Math.max(1, h0 - lo - d)).includes(hp);
+    if (!ok) return `trap: HP ${ch(0)}${ch(1)} on the screen, expected ${Math.max(1, h0 - hi)} ... ${Math.max(1, h0 - lo)}`;
+    this.hp = hp;
+    this.vmp2(14115, two(hp));
+    return null;
   }
 
   /** One VIEW call (flip): bitmap through the page model, W5 attribute cells of the view. */
@@ -161,7 +332,18 @@ class Model {
   mobjs() { return this.mi === 0 ? this.objs : []; }
 
   /** Link end at cell c of the current level, or null (demo.bas 7100). */
-  link(c) { return this.links ? this.links.find((l) => l.map === this.mi && l.cell === c) || null : null; }
+  link(c) {
+    if (this.res) {                                     // demo.bas 7100: a link event of the blocked cell (active, needs flag on)
+      let L = null;
+      for (let e = this.eo[this.mi]; e < this.eo[this.mi + 1]; e++) {
+        const r = this.ev[e];
+        if (r[6] === c && r[0] === 4) L = r;
+      }
+      if (!L || (L[3] >= 0 && !this.fl[L[3]])) return null;
+      return { tmap: L[7], tcell: L[8], tdir: L[9], kind: L[10] };
+    }
+    return this.links ? this.links.find((l) => l.map === this.mi && l.cell === c) || null : null;
+  }
 
   /** Answer to the level question (demo.bas 6900-6950; the popup area is restored, VRAM as before): Y changes the level;
    *  else a blocked step (stairs) goes on as a blocked move (2112-2140), a ladder step is done. */
@@ -169,6 +351,7 @@ class Model {
     const P = this.pend;
     this.pend = null;
     if (k === 'Y') { this.level(P.L); return { moved: true, frames: 1, level: true }; }
+    if (P.use) return { moved: false, frames: 0, answer: true };
     if (P.blocked && this.gs) {                         // 2113 goblins step, 2140 final view
       this.gs.step(this.pos);
       this.objs = toObjs(this.gs.objects());
@@ -187,8 +370,10 @@ class Model {
     this.amc = this.amcs[L.tmap] || this.map.content.slice(); this.mark();   // back from VRAM, or fresh from the disk (7065 marks)
     this.mi0 = L.tmap;
     if (this.scene) { this.scene.mapW = this.map.width; this.scene.mapH = this.map.height; }
+    this.enter();                                       // 7035 -> 7500: tile changes waiting for this level
     const q = this.xy(this.pos);
     this.view(...this.render(q.x, q.y, this.dir, 0, true));
+    this.posLine();                                     // 7070
     this.levels++;
   }
 
@@ -201,7 +386,7 @@ class Model {
   xy(c) { return { x: c % this.map.width, y: Math.floor(c / this.map.width) }; }
 
   /** demo.bas line 230: first view, 231 AMDRAW 0 x 0 (marks). */
-  start() { const p = this.xy(this.pos); this.view(...this.render(p.x, p.y, this.dir, 0, true)); this.mark(); }
+  start() { const p = this.xy(this.pos); this.view(...this.render(p.x, p.y, this.dir, 0, true)); this.mark(); this.posLine(); }
 
   /** AMDRAW 0 x 0 (demo.bas 231, 2140, 7065): mode 1, radius 1 around the player. */
   mark() { const p = this.xy(this.pos); amapReveal({ ...this.map, content: this.amc }, p.x, p.y, this.dir); }   // AMINIT Y = 255: what the player sees
@@ -223,17 +408,27 @@ class Model {
   key(k, fast = 0) {
     if (this.am) { this.vram = this.am; this.am = null; return { moved: false, frames: 0, answer: true }; }   // 6820: closed
     if (this.pend) return this.answer(k);
-    if (k === 'M' && GAME.includes('demo-vector')) { this.amap(); return { moved: false, frames: 0, amap: true }; }
+    if (k === 'M' && VECTOR) { this.amap(); return { moved: false, frames: 0, amap: true }; }
+    if (k === ' ' && this.res) return this.use();
     if (!(k in ACTION)) return { moved: false, frames: 0, ignored: true };
     const act = ACTION[k];
     const old = { ...this.xy(this.pos), v: this.dir };
-    const mv = move(this.map, this.pos, this.dir, this.mobjs(), act);   // MOVE sees the object list of the previous step
-    if (this.links && act <= 3 && mv.x === 1) {        // demo.bas 2111: a step into stairs changes the level at once
-      const [dx, dy] = DXY[(this.dir + STEPDIR[act]) & 3];
-      const L = this.link(this.pos + dx + dy * this.map.width);
+    const [sx, sy] = DXY[(this.dir + STEPDIR[act & 3]) & 3];
+    const front = this.pos + sx + sy * this.map.width;  // the cell the step goes to (demo.bas 7100 / 7150)
+    let locked = false;
+    if (this.res && act <= 3) {                         // 2105 / 7150: a door lock with its flag off blocks the step before MOVE
+      for (let e = this.eo[this.mi]; e < this.eo[this.mi + 1]; e++) {
+        const r = this.ev[e];
+        if (r[0] === 7 && r[6] === front && !this.fl[r[7]]) { locked = true; this.log.push(`lock#${e}`); this.message(r[8]); }
+      }
+    }
+    const mv = locked ? { x: 1, pos: this.pos, dir: this.dir } : move(this.map, this.pos, this.dir, this.mobjs(), act);   // MOVE sees the object list of the previous step
+    if (this.links && act <= 3 && mv.x === 1 && !locked) {   // demo.bas 2111: a step into stairs changes the level at once
+      const L = this.link(front);
       if (L) { this.pend = { L, blocked: true }; return { moved: false, frames: 0, popup: true }; }   // question first
     }
     const moved = mv.x === 0;
+    if (moved && this.res && this.mf) this.clearMsg();  // 2117: a message stays until the next successful move
     if (moved) { this.pos = mv.pos; this.dir = mv.dir; this.mark(); }   // 2140 marks after the final view (idempotent)
     if (this.gs) {                                      // demo.bas 2112: goblins step after every key (blocked or not), then POKE
       this.gs.step(this.pos);
@@ -254,9 +449,28 @@ class Model {
       this.view(...this.render(p.x, p.y, p.v, p.pose));
     }
     this.view(...this.render(neu.x, neu.y, neu.v, 0, true));
+    this.posLine();                                     // 2140: 9600
+    if (this.res) {                                     // 2140: the enter events of the new cell (7200), then 2144 / 2145
+      if (act > 3) return { moved: true, frames: n + 1 };
+      const o = this.dispatch(this.cellEvents(this.pos, 1), 1);
+      if (o.lj) { this.level(o.lj); return { moved: true, frames: n + 2, level: true }; }
+      if (o.lk) { this.pend = { L: o.lk, blocked: false }; return { moved: true, frames: n + 1, popup: true }; }
+      return { moved: true, frames: n + 1 + (o.rd ? 1 : 0) };
+    }
     const L = act <= 3 ? this.link(this.pos) : null;   // demo.bas 2140: a step onto a ladder, after its frames
     if (L) { this.pend = { L, blocked: false }; return { moved: true, frames: n + 1, popup: true }; }   // question first
     return { moved: true, frames: n + 1 };
+  }
+
+  /** SPACE (demo.bas 2017, 7400): the use events of the cell in front. */
+  use() {
+    const [dx, dy] = DXY[this.dir];
+    const x = (this.pos % this.map.width) + dx, y = Math.floor(this.pos / this.map.width) + dy;
+    if (x < 0 || y < 0 || x >= this.map.width || y >= this.map.height) return { moved: false, frames: 0, ignored: true };
+    const o = this.dispatch(this.cellEvents(y * this.map.width + x, 2), 2);
+    if (o.lj) { this.level(o.lj); return { moved: true, frames: 1, level: true }; }
+    if (o.lk) { this.pend = { L: o.lk, blocked: false, use: true }; return { moved: false, frames: o.rd ? 1 : 0, popup: true }; }
+    return { moved: false, frames: o.rd ? 1 : 0, used: true };
   }
 }
 
@@ -341,7 +555,7 @@ async function runVice(disk, boot, port, outdir) {
       const show = (await m.mem(lbl.pg_show, 1))[0];
       await m.cmd('bank vdc');
       if (existsSync(vramf)) rmSync(vramf);
-      await m.cmd(`bsave "${vramf}" 0 0000 ${(VTOP - 1).toString(16)}`);
+      await m.cmd(`bsave "${vramf}" 0 0000 ${(DUMP_END - 1).toString(16)}`);
       await m.cmd('bank ram00');
       res.prompts.push({ i, cyc, show, vram: new Uint8Array(readFileSync(vramf)), snd: snd.join('') });
       snd = [];
@@ -365,8 +579,9 @@ async function runVice(disk, boot, port, outdir) {
   return res;
 }
 
-function compare(r, d, map, maps = null, links = null) {
+function compare(r, d, map, maps = null, links = null, res = null) {
   const model = new Model(d, map, maps, links);
+  if (res) model.setRes(res);
   model.start();
   const rows = [];
   let bad = 0, moved = 0, blocked = 0;
@@ -383,25 +598,27 @@ function compare(r, d, map, maps = null, links = null) {
         if (o.level) { moved++; seen.moved.add(k); lv = true; break; }   // demo.bas 7040: keys typed ahead are dropped
         if (o.popup) { pop = true; if (o.moved) { moved++; seen.moved.add(k); } break; }   // 6900: question, buffer dropped
         if (o.answer || o.amap) break;                  // 6800 drops the keys typed ahead
-        if (o.ignored) continue;
+        if (o.ignored || o.used) continue;
         if (o.moved) { moved++; seen.moved.add(k); } else { blocked++; seen.blocked.add(k); break; }
       }
     }
     const msg = [];
+    if (model.res) { const t = model.fixTrap(p.vram, p.show); if (t) msg.push(t); }
     if (SOUND && es !== p.snd) msg.push(`sounds ${p.snd || '-'} <> model ${es || '-'}`);
     if (pop) {                                        // the popup is on screen: not modelled, not compared
-      rows.push({ i: p.i, key: p.i >= 0 ? GROUPS[p.i] : '-', x: model.pos % model.map.width, y: Math.floor(model.pos / model.map.width), mi: model.mi, lv, pop, dir: model.dir, frames, ms: p.cyc / 1000, msg });
+      rows.push({ i: p.i, key: p.i >= 0 ? GROUPS[p.i] : '-', x: model.pos % model.map.width, y: Math.floor(model.pos / model.map.width), mi: model.mi, lv, pop, dir: model.dir, frames, ms: p.cyc / 1000, msg, ev: model.log.splice(0) });
       continue;
     }
     if (p.show !== model.show) msg.push(`pg_show ${p.show} <> ${model.show}`);
     let n = 0, first = -1;
-    for (let a = 0; a < VTOP; a++) {
-      if (TEXTSKIP && PAGES.some((b) => a >= b + TEXTROW * 80 && a < b + 200 * 80)) continue;   // position line (demo-vector)
+    for (let a = 0; a < DUMP_END; a++) {
+      if (a >= SLOTS[0] && a < SLOTS[1]) continue;      // VRAM level slots (VCOPY)
+      if (TEXTSKIP && PAGES.some((b) => a >= b + TEXTROW * 80 && a < b + 200 * 80)) continue;   // text rows (reference demo: not modelled)
       if (p.vram[a] !== model.vram[a]) { n++; if (first < 0) first = a; }
     }
     if (n) msg.push(`VRAM ${n} bytes wrong, first $${hex(first)}: ${hex(p.vram[first], 2)} <> model ${hex(model.vram[first], 2)}`);
     bad += msg.length ? 1 : 0;
-    rows.push({ i: p.i, key: p.i >= 0 ? GROUPS[p.i] : '-', x: model.pos % model.map.width, y: Math.floor(model.pos / model.map.width), mi: model.mi, lv, dir: model.dir, frames, ms: p.cyc / 1000, msg });
+    rows.push({ i: p.i, key: p.i >= 0 ? GROUPS[p.i] : '-', x: model.pos % model.map.width, y: Math.floor(model.pos / model.map.width), mi: model.mi, lv, dir: model.dir, frames, ms: p.cyc / 1000, msg, ev: model.log.splice(0) });
   }
   return { rows, bad, moved, blocked, seen, reduced: model.reduced, nsteps: model.steps };
 }
@@ -449,6 +666,30 @@ async function main() {
   const d = W.parseDwg(build.dwg.content);
   for (let a = 0; a < KEYS.length; a += BURST) GROUPS.push(KEYS.slice(a, a + BURST));
   console.log(`demo disk ${build.disk}: DWG ${build.dwg.info.total} bytes, ${build.cfg.widthPx} x ${build.cfg.height}${STYLES ? ' (with styles)' : ' (no styles)'}${build.cfg.color ? ', colours' : ''}${SPRITES ? ', goblins' : ', no sprites'}, ${KEYS.length} keys`);
+  if (flag('dry')) {                                    // the model alone: path, events, messages (no VICE); --png FILE: the shown page at the end
+    const lk0 = build.maps && db.links ? db.links(build.maps) : null;
+    const model = new Model(d, build.map, build.maps, lk0);
+    if (VECTOR && build.res) model.setRes(build.res.compiled);
+    model.start();
+    let i = 0;
+    for (const g of GROUPS) {
+      for (const k of g) model.key(k);
+      i++;
+      console.log(`${String(i).padStart(3)} ${g}  ${model.pos % model.map.width},${Math.floor(model.pos / model.map.width)} ${'NESW'[model.dir]} L${model.mi} hp ${model.hp ?? '-'}${model.pend ? ' (question)' : ''}  ${model.log.splice(0).join(' ')}`);
+    }
+    if (opt('png')) {
+      const b = PAGES[model.show], rgb = new Uint8Array(640 * 400 * 3);
+      for (let y = 0; y < 200; y++) for (let x = 0; x < 640; x++) {
+        const on = model.vram[b + y * 80 + (x >> 3)] & (0x80 >> (x & 7));
+        const at = model.vram[ATTRS[model.show] + (y >> 3) * 80 + (x >> 3)];
+        const c = PAL[on ? at & 15 : (at >> 4) & 15];
+        for (const yy of [2 * y, 2 * y + 1]) rgb.set(c, (yy * 640 + x) * 3);
+      }
+      writeFileSync(opt('png'), encodePng({ width: 640, height: 400, rgb }));
+      console.log(`page ${model.show} of the model: ${opt('png')}`);
+    }
+    process.exit(0);
+  }
   if (flag('z64k')) {
     const shots = opt('shots', join(db.OUT, 'shots'));
     mkdirSync(shots, { recursive: true });
@@ -480,11 +721,11 @@ async function main() {
   if (res.errors.length) console.log(`BASIC error ${JSON.stringify(res.errors)}`);
   const exp = GROUPS.length + 1;
   if (res.prompts.length !== exp) console.log(`ERROR: ${res.prompts.length} prompts, expected ${exp}`);
-  const lk = build.maps && db.links ? db.links(build.maps) : null;   // levels (demo-vector)
-  const { rows, bad, moved, blocked, seen, reduced, nsteps } = compare(res, d, build.map, build.maps, lk);
+  const lk = build.maps && db.links ? db.links(build.maps) : null;   // levels (demo-vector; E2: link events of game.res instead)
+  const { rows, bad, moved, blocked, seen, reduced, nsteps } = compare(res, d, build.map, build.maps, lk, VECTOR && build.res ? build.res.compiled : null);
   console.log(' #  key pos   dir frames  ms/key');
   for (const r of rows) {
-    console.log(`${String(r.i + 1).padStart(2)}  ${r.key}   ${String(r.x).padStart(2)},${String(r.y).padEnd(2)} ${'NESW'[r.dir]}${lk ? ` L${r.mi}` : ''}   ${String(r.frames).padStart(3)}  ${r.ms.toFixed(0).padStart(7)}  ${r.msg.length ? 'ERROR ' + r.msg.join('; ') : 'ok'}${r.lv ? '  (level change)' : ''}${r.pop ? '  (question on screen, not compared)' : ''}`);
+    console.log(`${String(r.i + 1).padStart(2)}  ${r.key}   ${String(r.x).padStart(2)},${String(r.y).padEnd(2)} ${'NESW'[r.dir]}${lk ? ` L${r.mi}` : ''}   ${String(r.frames).padStart(3)}  ${r.ms.toFixed(0).padStart(7)}  ${r.msg.length ? 'ERROR ' + r.msg.join('; ') : 'ok'}${r.lv ? '  (level change)' : ''}${r.pop ? '  (question on screen, not compared)' : ''}${r.ev && r.ev.length ? `  [${r.ev.join(' ')}]` : ''}`);
   }
   const t = rows.filter((r) => r.frames > 0 && !r.lv && !r.pop).map((r) => r.ms);   // level changes (disk loads), questions not in the means
   const tm = rows.filter((r) => r.frames > 0 && !r.lv && !r.pop && 'WSAD'.includes(r.key)).map((r) => r.ms);

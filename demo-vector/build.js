@@ -14,7 +14,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const PROJECT = join(HERE, 'game.toml');
 export const OUT = B.outDirOf(PROJECT);                  // build/demo-vector
 export const LIBDIR = B.LIBDIR;
-export const { links, linkData } = B;
+export const { links } = B;                            // E0 / E1 level links (upgrade only; the game uses link events since E2)
 
 /** Next build index (demo-vector/.build-index holds the last one). */
 export const nextIndex = () => B.nextIndex(PROJECT);

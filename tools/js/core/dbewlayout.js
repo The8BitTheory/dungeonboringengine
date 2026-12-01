@@ -4,13 +4,15 @@
 //
 //   bank 1: dbew.x from $2000, dbew.am directly behind it (wlib.cfg AMAP), then packed: DWG, one DMP slot (the largest
 //           level; all levels load there), the sprite set(s) (SW content has no absolute addresses: only the load
-//           address moves); the frame buffer starts at $8000 (DATA_END).
+//           address moves), game.res (texts, flags, events: tools/js/core/dbewres.js; E2, the texts stay there while
+//           the game runs: the string elements of tx$ / ma$ point into it); the frame buffer starts at $8000 (DATA_END).
 //   VRAM:   one DMP slot per level from $9000 (behind the attributes of page 1, demo.bas line 100) below the
 //           position-line font at $A000 (VCOPY, demo.bas 7010-7016).
 import * as W from './wire.js';
 import * as SW from './wspr.js';
 import * as M from './map.js';
 import * as P from './project.js';
+import * as R from './dbewres.js';
 
 export const DATA_END = 0x8000;
 export const VSLOT_BASE = 0x9000, VSLOT_END = 0xA000;
@@ -19,7 +21,10 @@ export const VSLOT_BASE = 0x9000, VSLOT_END = 0xA000;
 export const AM_ESTIMATE = Object.freeze({ load: 0x39FC, length: 2066 });
 /** Lib limits (spec 8). */
 export const LIMITS = Object.freeze({ spriteSets: 8, itemsPerMap: 63, objects: 15, eventParam: 255, links: 48 });
-const LINK = 128;                                       // event type of a level link (param = link number, 1 ... 255)
+const LINK = 128;                                       // E0 / E1 raw event type of a level link (param = link number); links() below
+/** BASIC variable memory the arrays of game.res may take before a warning (bank 1 $0400-$1FFF: 7 168 bytes; the demo
+ *  measured about 3 030 used on 2026-12-01 before E2, so about 4 100 are free; the warning leaves room for the game). */
+export const ARRAY_BUDGET = 2500;
 
 /** dbew.am file bytes -> {load, length}. */
 export const amOf = (bytes) => ({ load: bytes[0] | (bytes[1] << 8), length: bytes.length });
@@ -28,8 +33,9 @@ export const amOf = (bytes) => ({ load: bytes[0] | (bytes[1] << 8), length: byte
  * Layout of project data p (plain project object). Options: cfg (wire.js cfg; default the project's [view]; its load
  * is set to the DWG address), am ({load, length} of dbew.am), sprites (include the sprite sets), resolve(rel) ->
  * Uint8Array | null (sprite pictures, relative to the project file; needed when sprites is on).
- * Returns {mem: {am, dwg, dmp, dmpSlot, sw, end, free}, cfg, dwg, maps ([[file, Map]]), dmps ([[file, PRG bytes]]),
- * sws ([[id, buildSw result with the load address set]]), vslots: {base, end, n, size, used}, errors: [messages]}.
+ * Returns {mem: {am, dwg, dmp, dmpSlot, sw, res, resLen, arrays, end, free}, cfg, dwg, maps ([[file, Map]]), dmps
+ * ([[file, PRG bytes]]), sws ([[id, buildSw result with the load address set]]), res ({compiled: dbewres.compile
+ * result, prg: game.res PRG bytes}), vslots: {base, end, n, size, used}, errors: [messages]}.
  * Errors do not stop the computation (the editor shows them); the builder throws the first one.
  */
 export function layout(p, { cfg = null, am = AM_ESTIMATE, sprites = true, resolve = () => null } = {}) {
@@ -55,21 +61,29 @@ export function layout(p, { cfg = null, am = AM_ESTIMATE, sprites = true, resolv
     sws.push([id, s]);
     at += s.content.length;
   }
+  mem.res = at;                                         // game.res (E2)
+  const compiled = R.compile(p);
+  for (const pr of compiled.problems) if (pr.level === 'error') errors.push(pr.msg);
+  const prg = R.resPrg(compiled, mem.res);
+  mem.resLen = prg.length - 2;
+  mem.arrays = R.arrayBytes(compiled);
+  at += mem.resLen;
   mem.end = at;
   if (mem.end > DATA_END) errors.push(`bank 1 data area overflow: ends at $${mem.end.toString(16)} (limit $${DATA_END.toString(16)})`);
   mem.free = DATA_END - mem.end;
   const vslots = { base: VSLOT_BASE, end: VSLOT_END, n: maps.length, size: mem.dmpSlot, used: maps.length * mem.dmpSlot };
   if (VSLOT_BASE + vslots.used > VSLOT_END) errors.push(`VRAM level slots: ${maps.length} x ${mem.dmpSlot} bytes do not fit in ${VSLOT_BASE}-${VSLOT_END - 1}`);
-  return { mem, cfg, dwg, maps, dmps, sws, vslots, errors };
+  return { mem, cfg, dwg, maps, dmps, sws, res: { compiled, prg }, vslots, errors };
 }
 
 /**
- * Level links (2026-11-30): every link number occurs in exactly two maps (one event of type 128 each). Entry per link
+ * E0 / E1 level links (2026-11-30; since E2 only for the upgrade dbew-convert.js --e2, the game uses link events):
+ * every link number occurs in exactly two maps (one event of type 128 each). Entry per link
  * end: map, cell, target map, target cell, target direction. Target: a walkable cell (ladder) is itself the target, the
  * direction stays (255); a SOLID cell (stairs, a wall tile) has exactly one walkable neighbour, the target, facing away
  * from the stairs. maps: [[disk file, Map]] in level order. Returns the DATA lines 650 ... (map names, then the entries).
  */
-export function linkData(maps) {
+export function linkData(maps) {   // E0 / E1 (the DATA lines 650 ... of the former template)
   const rows = links(maps).map((l) => [l.map, l.cell, l.tmap, l.tcell, l.tdir, l.kind]);
   const lines = [`650 data ${maps.length},${maps.map(([f]) => `"${f}"`).join(',')},${rows.length}`];
   rows.forEach((r, n) => lines.push(`${651 + n} data ${r.join(',')}`));
@@ -135,16 +149,18 @@ export function checks(p, opts = {}, lay = null) {
     if (items > LIMITS.itemsPerMap) add('warning', `maps.${id}: ${items} cells with an item (lib limit ${LIMITS.itemsPerMap} items per map)`, { map: id });
   });
   try {
-    if (links(maps).length > LIMITS.links) add('error', `too many level links (${LIMITS.links} link ends)`);
-  } catch (e) {
-    const m = /link at (\d+),(\d+)/.exec(e.message);
-    const fm = /^([^:]+): link/.exec(e.message);
-    const mid = fm ? ids[maps.findIndex(([f]) => f === fm[1])] : null;
-    add('error', `level links: ${e.message}`, m && mid ? { map: mid, x: +m[1], y: +m[2] } : null);
-  }
-  try {
     const l = lay || layout(p, opts);
     for (const e of l.errors) add('error', e);
+    for (const w of l.res.compiled.problems) if (w.level !== 'error') add(w.level, w.msg, w.at);
+    for (const w of l.res.compiled.problems) if (w.level === 'error' && w.at) { const q = out.find((o) => o.msg === w.msg); if (q) q.at = w.at; }
+    if (l.mem.arrays > ARRAY_BUDGET) add('warning', `the arrays of game.res take ${l.mem.arrays} bytes of BASIC variable memory (more than ${ARRAY_BUDGET}; the variables end at $2000)`);
+    // link events: the template asks its question by link kind; a stairs link (blocked step) needs a solid cell
+    l.res.compiled.events.forEach((ev) => {
+      if (ev.kind !== 'link') return;
+      const mm = maps[ev.map][1], c = ev.row[6], solid = mm.tiles[mm.cells[c]].flags & 1;
+      const stairs = ev.row[10] < 2;
+      if (stairs !== !!solid) add('warning', `maps.${ids[ev.map]}: ${R.LINK_KINDS[ev.row[10]]} link at ${c % mm.width},${Math.floor(c / mm.width)} on a ${solid ? 'solid' : 'walkable'} cell (stairs: solid, the step is blocked; ladders: walkable)`, { map: ids[ev.map], x: c % mm.width, y: Math.floor(c / mm.width) });
+    });
   } catch (e) { add('error', `layout: ${e.message}`); }
   return out;
 }

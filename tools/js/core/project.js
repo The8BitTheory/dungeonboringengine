@@ -7,6 +7,8 @@
 //   [maps.ID]              levels in file order (index 0 first): name, file, tileset, start, dir, outside, tiles, legend,
 //                          [[maps.ID.events]], [[maps.ID.marks]] (as dbemap)
 //   [sprites.ID]           sprite sets: the fields of a sprites.toml [sprite] (no view: the project's [view]), [[sprites.ID.image]]
+//   [texts.ID] [flags.ID]  texts (text) and flags (start) of the events (E2, tools/js/core/dbewres.js; [[maps.ID.events]]
+//                          are typed events with a kind there)
 //
 // parse / parseWithComments / validate / toToml (deterministic; full-line and trailing comments are kept per path),
 // accessors for the builder (mapOf: tools/js/core/map.js Map; wireCfg: wire.js cfg; spriteInput: wspr.js buildSw input)
@@ -14,19 +16,20 @@
 import { parseToml } from './io/toml.js';
 import * as M from './map.js';
 import * as W from './wire.js';
+import * as R from './dbewres.js';
 
 export const FORMAT = 'dbewgame';
 export const VERSION = 1;
-export const KINDS = ['map', 'tileset', 'tile', 'sprite'];
+export const KINDS = ['map', 'tileset', 'tile', 'sprite', 'text', 'flag'];
 const ID = /^[A-Za-z_][A-Za-z0-9_-]*$/;                  // ids: never integer-like (JS objects would reorder such keys)
-const TOP_KEYS = ['format', 'version', 'game', 'view', 'tilesets', 'maps', 'sprites'];
+const TOP_KEYS = ['format', 'version', 'game', 'view', 'tilesets', 'maps', 'sprites', 'texts', 'flags'];
 const GAME_KEYS = ['title', 'start_map', 'program', 'disk'];
 const MAP_KEYS = ['name', 'file', 'tileset', 'start', 'dir', 'outside', 'tiles', 'legend', 'events', 'marks'];
 const TILE_KEYS = ['index', 'walls', 'floor', 'ceiling', 'flags', 'automap_char'];
 const SPRITE_KEYS = ['name', 'png', 'key', 'height', 'phases', 'angles', 'angle_map', 'scales', 'threshold', 'load', 'image'];
 const IMAGE_KEYS = ['box', 'foot', 'phase', 'angle'];
 /** Fixed file names on the game disk (the builder writes them); map files and sprite sets must not use them. */
-export const RESERVED_FILES = ['boot', 'vdcbasic3', 'dbe0.2.stub', 'dbe0.2.keys', 'dbew.lib', 'dbew.lo', 'dbew.ini', 'dbew.x', 'dbew.am', 'demo', 'wire.dwg'];
+export const RESERVED_FILES = ['boot', 'vdcbasic3', 'dbe0.2.stub', 'dbe0.2.keys', 'dbew.lib', 'dbew.lo', 'dbew.ini', 'dbew.x', 'dbew.am', 'demo', 'wire.dwg', 'game.res'];
 
 export class ProjectError extends Error {
   constructor(msg, errors = [msg]) { super(msg); this.name = 'ProjectError'; this.errors = errors; }
@@ -76,6 +79,9 @@ export function tomlValue(v) {
 /** Tables whose entries are written inline (key = { ... }) instead of as [sections]: the legends of the maps (and of
  *  plain dbemap files). */
 const inlineEntries = (path) => path[path.length - 1] === 'legend';
+/** Arrays of tables written as one inline value (key = [{ ... }, ...]) instead of [[sections]]: the tile changes of an
+ *  event (E2, inside [[maps.ID.events]]). */
+const inlineArray = (k) => k === 'changes';
 
 /**
  * Deterministic TOML text of a plain object: simple keys first (in their order), then the sub tables and arrays of
@@ -95,8 +101,8 @@ export function stringify(obj, comments = {}) {
   const body = (path, hpath, o, headerFn) => {
     const ent = Object.entries(o).filter(([, v]) => v !== undefined);
     const inl = inlineEntries(path);
-    const simple = ent.filter(([, v]) => inl || !(isTable(v) || isTableArray(v)));
-    const subs = ent.filter(([, v]) => !inl && (isTable(v) || isTableArray(v)));
+    const simple = ent.filter(([k, v]) => inl || !(isTable(v) || isTableArray(v)) || (isTableArray(v) && inlineArray(k)));
+    const subs = ent.filter(([k, v]) => !inl && (isTable(v) || (isTableArray(v) && !inlineArray(k))));
     if (headerFn && (simple.length || com(path) || !subs.length)) headerFn();
     for (const [k, v] of simple) {
       before([...path, k]);
@@ -278,6 +284,7 @@ export function validate(p) {
     return Object.fromEntries(Object.entries(p[k]).filter(([, v]) => isTable(v)));
   };
   const tilesets = tablesOf('tilesets'), maps = tablesOf('maps'), sprites = tablesOf('sprites');
+  tablesOf('texts'); tablesOf('flags');
   // game
   const g = isTable(p.game) ? p.game : (e('[game] missing'), {});
   for (const k of Object.keys(g)) if (!GAME_KEYS.includes(k)) e(`game: unknown key ${JSON.stringify(k)}`);
@@ -327,9 +334,12 @@ export function validate(p) {
       if (!has(tiles, tile)) { legendOk = false; e(`${w}.legend ${JSON.stringify(ch)}: unknown tile ${JSON.stringify(tile)} (tile set ${m.tileset})`); }
     }
     if (legendOk && (m.outside === undefined || has(tiles, m.outside))) {
+      // typed events (E2) are checked by dbewres.validateEvents; the map gets their DMP records (mapData)
       try { M.loadsObject(mapData(p, id), w); } catch (x) { e(x.message); }  // grid, start, events ... (map.js checks)
     }
   }
+  // texts, flags, events (E2)
+  R.validateEvents(p, errs);
   // sprites
   for (const [id, s] of Object.entries(sprites)) {
     const w = `sprites.${id}`;
@@ -367,7 +377,7 @@ export function mapData(p, id) {
   d.tiles = clone(p.tilesets?.[m.tileset]);
   if (m.legend !== undefined) d.legend = clone(m.legend);
   d.layers = m.tiles === undefined ? {} : { tiles: m.tiles };
-  if (m.events !== undefined) d.events = clone(m.events);
+  if (m.events !== undefined) d.events = R.dmpEvents(p, id);   // typed events (E2) -> DMP records: type = kind code, param = local index
   if (m.marks !== undefined) d.marks = clone(m.marks);
   return d;
 }
@@ -537,12 +547,15 @@ export class Project {
     return true;
   }
 
-  /** Places that refer to a record: [path] (kind map | tileset | tile ('TILESET.TILE') | sprite). */
+  /** Places that refer to a record: [path] (kind map | tileset | tile ('TILESET.TILE') | sprite | text | flag). */
   usedBy(kind, id) {
     const p = this.data, res = [];
     const maps = Object.entries(p.maps || {});
     if (kind === 'map') {
       if (p.game?.start_map === id) res.push(['game', 'start_map']);
+      res.push(...R.eventRefs(p, 'map', id));
+    } else if (kind === 'text' || kind === 'flag') {
+      res.push(...R.eventRefs(p, kind, id));
     } else if (kind === 'tileset') {
       for (const [mid, m] of maps) if (m.tileset === id) res.push(['maps', mid, 'tileset']);
     } else if (kind === 'tile') {
@@ -555,6 +568,12 @@ export class Project {
           else if (isTable(v) && v.tile === tile) res.push(['maps', mid, 'legend', ch, 'tile']);
         }
       }
+      for (const [mid, m] of maps) {                    // tile changes of switches / secret walls (E2)
+        (Array.isArray(m.events) ? m.events : []).forEach((ev, i) => (Array.isArray(ev?.changes) ? ev.changes : []).forEach((c, j) => {
+          if (p.maps?.[c?.map === undefined ? mid : c.map]?.tileset !== ts || !Array.isArray(c.tiles)) return;
+          c.tiles.forEach((t, k) => { if (t === tile) res.push(['maps', mid, 'events', i, 'changes', j, 'tiles', k]); });
+        }));
+      }
     } else if (kind !== 'sprite') throw new ProjectError(`unknown kind ${JSON.stringify(kind)} (${KINDS.join(', ')})`);
     return res;
   }
@@ -564,7 +583,7 @@ export class Project {
     if (!ID.test(newId)) throw new ProjectError(`${JSON.stringify(newId)}: id must start with a letter or _ and use only letters, digits, _ and -`);
     let parent, key;
     if (kind === 'tile') { const [ts, tile] = splitTile(id); parent = ['tilesets', ts]; key = tile; } else {
-      parent = [{ map: 'maps', tileset: 'tilesets', sprite: 'sprites' }[kind]];
+      parent = [{ map: 'maps', tileset: 'tilesets', sprite: 'sprites', text: 'texts', flag: 'flags' }[kind]];
       if (!parent[0]) throw new ProjectError(`unknown kind ${JSON.stringify(kind)} (${KINDS.join(', ')})`);
       key = id;
     }
