@@ -26,6 +26,8 @@ E_NOLDR  = 8            ; set-up function (INIT, MAPINIT, SPRITESET, GEOMSET) wi
 E_NOX    = 9            ; INIT: dbew.x (XTRA, bank 1 $2000) missing or of another build
 E_NOAM   = 10           ; AMINIT / AMDRAW: dbew.am (automap module, bank 1 $4000) missing or of another build
 E_NOLO   = 11           ; INIT: dbew.lo (bank 0 $1300) of another build
+E_NOARR  = 12           ; RESFILL: an array of the resource is not dimensioned (X = its entry)
+E_SHAPE  = 13           ; RESFILL: an array has another type, number of dimensions or size than the resource (X = entry)
 XTRA_BASE = $2000         ; dbew.x load address (= XTRA in wlib.cfg; BASIC variable end, poke 58,32)
 .ifdef SIM
 AM_BASE  = $5600        ; dbew.am (amap.s) in the sim65 layout (wsim.cfg)
@@ -126,7 +128,9 @@ ldr_hdr:.byte   "DBW", WBW_VERSION
         .word   f_init-1,     0,            0, 0                    ; 0 INIT (1 MAPINIT is resident since 2026-12-01)
         .word   0, 0, 0, 0
         .word   0,            w_spriteset-1, 0, 0                   ; 9 SPRITESET
-        .word   w_geomset-1                                          ; 12 GEOMSET
+        .word   w_geomset-1,  0, 0, 0                               ; 12 GEOMSET
+        .word   0, 0, 0, 0
+        .word   0, f_resfill-1                                       ; 21 RESFILL (E2)
         .export ldr_hdr
 
 ; INIT: lb8[m] = 8 * lowest set bit of m, hb8[m] = 8 * highest set bit + 7 (RAM tables of the transfer)
@@ -194,7 +198,7 @@ functab:
 .else
         .word   vcopy-1                                                     ; 19 VCOPY (XTRA)
 .endif
-        .word   sndset-1                                                    ; 20 SNDSET (step / turn sound, XFER)
+        .word   sndset-1,     ldrcall-1                                     ; 20 SNDSET (step / turn sound, XFER), 21 RESFILL (loader)
 NFUNC = (* - functab) / 2
 
 ; set-up functions (X = 2 F): only with the loader dbew.ini at LDR (signature and build = entry+3 ... entry+8)
@@ -826,6 +830,261 @@ eqtab:
 mg_dmp: .byte   0,'D', 1,'M', 2,1, $FF
 mg_dwg: .byte   0,'D', 1,'W', 2,1, $FF
 mg_sw:  .byte   0,'S', 1,'W', 2,2, $FF       ; SW v2 (lines: w mask bytes, w data bytes)
+; ---------------------------------------------------------------- 21 RESFILL (loader; E2, docs/specs/E1-dbew-editor.md 5.1)
+; Fills the BASIC arrays the program has dimensioned (template: one fixed DIM line with the sizes from the resource
+; header) from the resource game.res at P0 (bank 1, outside the string heap; tools/js/core/dbewres.js): per header entry
+; the array of that name is searched between ARYTAB and STREND (bank 1, BASIC 7 layout; Blitz! keeps the same), its
+; type, number of dimensions and element counts must match; integer elements are copied, string elements become
+; descriptors (length, address) of the texts in the resource (each text keeps 2 spare bytes behind it, U16). Works in
+; interpreted BASIC 7 and in Blitz! (variant C of docs/analysis/array-loader-prototype.md: BASIC's own DIM, the loader
+; only fills). A = 0 ok, X = number of arrays; A = 1 (E_FORMAT) magic / version, 12 (E_NOARR) an array is not
+; dimensioned, 13 (E_SHAPE) another type or size; X = the entry (0 ...) then; Y = 0. Arrays before the failing entry
+; are filled. The BASIC variables (bank 1 $0400-$1FFF) lie under the lib's 8 KB common RAM: the fill runs with 1 KB
+; common RAM, I/O on (to set $D506) and interrupts off. Zero page ZP0 (data pointer), ZP1 (array pointer).
+ARYTAB  = $31
+STREND  = $33
+        .segment LDRSEG
+f_resfill:
+        lda     P0
+        sta     rs_rd+1
+        lda     P0+1
+        sta     rs_rd+2
+        ldy     #0
+        jsr     rs_rd
+        cmp     #'D'
+        bne     @fmt
+        iny
+        jsr     rs_rd
+        cmp     #'R'
+        bne     @fmt
+        iny
+        jsr     rs_rd
+        cmp     #1
+        bne     @fmt
+        iny
+        jsr     rs_rd
+        sta     rs_n
+        cmp     #51             ; header (4 + 5 n bytes) is read with Y
+        bcc     :+
+@fmt:   lda     #E_FORMAT
+        jmp     ret0
+:       sta     ZP0             ; data = P0 + 4 + 5 n
+        asl
+        asl
+        adc     ZP0             ; C = 0 (n <= 50)
+        adc     #4
+        adc     P0
+        sta     ZP0
+        lda     P0+1
+        adc     #0
+        sta     ZP0+1
+        php
+        sei
+        lda     #CR_LIBIO
+        sta     MMUCR
+        lda     MMU_RCR
+        sta     rs_rcr
+        and     #$F0
+        ora     #$04            ; 1 KB common RAM at the bottom: bank 1 $0400-$1FFF visible
+        sta     MMU_RCR
+        lda     #0
+        sta     rs_i
+        lda     #4
+        sta     rs_e
+@next:  lda     rs_i
+        cmp     rs_n
+        bcc     :+
+        lda     #E_OK
+        jmp     @end
+:       lda     ARYTAB          ; search the array by name
+        sta     ZP1
+        lda     ARYTAB+1
+        sta     ZP1+1
+@find:  lda     ZP1
+        cmp     STREND
+        lda     ZP1+1
+        sbc     STREND+1
+        bcs     @noarr
+        ldy     rs_e
+        jsr     rs_rd
+        ldy     #0
+        cmp     (ZP1),y
+        bne     @skip
+        ldy     rs_e
+        iny
+        jsr     rs_rd
+        ldy     #1
+        cmp     (ZP1),y
+        beq     @found
+@skip:  ldy     #2
+        lda     (ZP1),y
+        tax
+        iny
+        lda     (ZP1),y
+        bne     :+
+        cpx     #0
+        beq     @noarr          ; size 0: broken area, stop
+:       tay
+        txa
+        clc
+        adc     ZP1
+        sta     ZP1
+        tya
+        adc     ZP1+1
+        sta     ZP1+1
+        jmp     @find
+@noarr: lda     #E_NOARR
+        jmp     @end
+@shape: lda     #E_SHAPE
+        jmp     @end
+@found: ldy     #0              ; float arrays (no type bit) never come from the resource
+        lda     (ZP1),y
+        bmi     :+
+        iny
+        lda     (ZP1),y
+        bpl     @shape
+:       ldy     rs_e            ; number of dimensions
+        iny
+        iny
+        jsr     rs_rd
+        sta     rs_nd
+        ldy     #4
+        cmp     (ZP1),y
+        bne     @shape
+        ldy     rs_e            ; counts, last dimension first: 2 dims: max2 + 1 at +5, max1 + 1 at +7; 1 dim: max1 + 1 at +5
+        iny
+        iny
+        iny
+        lda     rs_nd
+        cmp     #2
+        bne     :+
+        iny
+:       jsr     rs_rd
+        ldy     #5
+        jsr     rs_cnt
+        bne     @shape
+        lda     rs_nd
+        cmp     #2
+        bne     @elems
+        ldy     rs_e
+        iny
+        iny
+        iny
+        jsr     rs_rd
+        ldy     #7
+        jsr     rs_cnt
+        bne     @shape
+@elems: ldy     #2              ; rs_end = ZP1 + size; ZP1 = first element (ZP1 + 5 + 2 dims)
+        lda     (ZP1),y
+        clc
+        adc     ZP1
+        sta     rs_end
+        iny
+        lda     (ZP1),y
+        adc     ZP1+1
+        sta     rs_end+1
+        lda     rs_nd
+        asl
+        adc     #5
+        adc     ZP1
+        sta     ZP1
+        bcc     :+
+        inc     ZP1+1
+:       ldy     #0
+        lda     (ZP1),y         ; array name byte 0 is gone now: type from the resource entry
+        ldy     rs_e
+        jsr     rs_rd
+        bmi     @int
+@str:   jsr     rs_done         ; string elements: length, address = text in the resource
+        bcs     @adv
+        ldy     #0
+        lda     (ZP0),y
+        sta     (ZP1),y
+        tax
+        lda     ZP0
+        clc
+        adc     #1
+        iny
+        sta     (ZP1),y
+        lda     ZP0+1
+        adc     #0
+        iny
+        sta     (ZP1),y
+        txa                     ; ZP0 += length + 3 (length byte, text, 2 spare bytes)
+        sec
+        adc     #2
+        adc     ZP0
+        sta     ZP0
+        bcc     :+
+        inc     ZP0+1
+:       lda     #3
+        jsr     rs_add1
+        jmp     @str
+@int:   jsr     rs_done         ; integer elements: 2 bytes each, as stored
+        bcs     @adv
+        ldy     #0
+        lda     (ZP0),y
+        sta     (ZP1),y
+        iny
+        lda     (ZP0),y
+        sta     (ZP1),y
+        lda     ZP0
+        clc
+        adc     #2
+        sta     ZP0
+        bcc     :+
+        inc     ZP0+1
+:       lda     #2
+        jsr     rs_add1
+        jmp     @int
+@adv:   inc     rs_i
+        lda     rs_e
+        clc
+        adc     #5
+        sta     rs_e
+        jmp     @next
+@end:   ldx     rs_rcr
+        stx     MMU_RCR
+        ldx     #CR_LIB
+        stx     MMUCR
+        plp
+        ldx     rs_i
+        ldy     #0
+        rts
+; A = resource header byte Y (absolute address set from P0)
+rs_rd:  lda     $FFFF,y
+        rts
+; Z = 1 if the count word (hi, lo) at (ZP1),y equals A + 1 (A = max index 0 ... 255)
+rs_cnt: clc
+        adc     #1
+        tax
+        lda     #0
+        adc     #0
+        cmp     (ZP1),y
+        bne     :+
+        iny
+        txa
+        cmp     (ZP1),y
+:       rts
+; C = 1 when ZP1 >= rs_end (all elements done)
+rs_done:lda     ZP1
+        cmp     rs_end
+        lda     ZP1+1
+        sbc     rs_end+1
+        rts
+rs_add1:clc
+        adc     ZP1
+        sta     ZP1
+        bcc     :+
+        inc     ZP1+1
+:       rts
+rs_n:   .byte   0
+rs_i:   .byte   0
+rs_e:   .byte   0
+rs_nd:  .byte   0
+rs_rcr: .byte   0
+rs_end: .word   0
+
         .segment LDRSEG
 ldr_end:
         .assert ldr_end <= FB+FB_MAX, error, "loader dbew.ini larger than the frame buffer area"
