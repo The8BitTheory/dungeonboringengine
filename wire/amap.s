@@ -351,6 +351,29 @@ am_mul: sta     am_t
         rts
 
 ; VDC: vaddr A = low, Y = high byte (R18/R19, then R31 selected; X changed); vput A (registers kept)
+.ifdef SIM
+; sim65 (wire/test/sim_amap.js, build with SIM_AM): no VDC. vaddr appends the address to two lists (low bytes, high bytes),
+; vput appends the data byte to a log; the pointers are the operands of the stores (sim_al/sim_ah/sim_vd + 1, patched by
+; the test before each call). The test replays the writes against the model.
+vaddr:  pha
+sim_al: sta     $FFFF
+        inc     sim_al+1
+        bne     :+
+        inc     sim_al+2
+:       tya
+sim_ah: sta     $FFFF
+        inc     sim_ah+1
+        bne     :+
+        inc     sim_ah+2
+:       pla
+        rts
+vput:
+sim_vd: sta     $FFFF
+        inc     sim_vd+1
+        bne     :+
+        inc     sim_vd+2
+:       rts
+.else
 vaddr:  pha
         tya
         ldx     #18
@@ -370,6 +393,7 @@ vput:   bit     VDCA
         bpl     vput
         sta     VDCD
         rts
+.endif
 
 am_nib: .byte   $00, $03, $0C, $0F, $30, $33, $3C, $3F, $C0, $C3, $CC, $CF, $F0, $F3, $FC, $FF
 

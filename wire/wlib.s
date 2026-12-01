@@ -60,6 +60,7 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
 .define LOWSEG "WLOW"            ; sim65: $1300 (wire/test/sim/wsim.cfg)
 .define LDRSEG "WLDR"            ; sim65: $8000 (wsim.cfg)
 .define XTRASEG "WXTRA"         ; sim65: $2C00 (wsim.cfg)
+.define AMSEG "WAMAP"           ; sim65, only with SIM_AM (wire/test/sim_amap.js): $5800 (wsim.cfg)
 .else
 .define LIBSEG "CODE"
 .define XFERSEG "XFER"
@@ -193,7 +194,7 @@ e_noldr:lda     #E_NOLDR
 
 ; automap functions (X = 2 F, F = 17, 18): only with dbew.am at AM_BASE (signature and build = entry+3 ... entry+8)
         .segment XTRASEG
-.ifdef SIM
+.if .defined(SIM) .and (.not .defined(SIM_AM))
 amcall: lda     #E_NOAM
         jmp     ret0
 .else
@@ -691,7 +692,7 @@ animpose:
 
         .include "render.s"
         .include "xfer.s"
-.ifndef SIM
+.if (.not .defined(SIM)) .or .defined(SIM_AM)
         .include "amap.s"
 .endif
 

@@ -2139,6 +2139,24 @@ automap on screen. Times (VICE, Blitz): key M 648-661 ms (2 × save, 2 × AMDRAW
 checked by eye. Key hook builds: a `getkey` outside lines 2000 / 6950 now fails the build (the popup reads its key
 through `gosub 6950`; a first version waited forever in Z64K).
 
+**Test sim65 (2026-12-01).** `node wire/test/sim_amap.js` (≈ 5 s; finding T-major-1 of `docs/analysis/memory-review.md`): the lib is
+built with `-DSIM -DSIM_AM` (`build/wire/sim/wsim-am.prg`): `amap.s` is included at `$5800` (segment `WAMAP`, `wsim.cfg`), `amcall` is the
+real one with its signature check; only `vaddr` / `vput` differ in the SIM build (`.ifdef SIM` in amap.s): no VDC, the addresses go
+into two lists (`$0D00` low, `$0E00` high bytes), the data bytes into a log (`$6000-$9F3F`, 16 192 bytes: bitmap of 40 × 25 cells, with
+attributes at most 899 cells). The non-SIM files are byte-identical (md5 of dbew.am / .lib / .x / .lo / .ini and the -h variants
+compared before / after). The map (demo-vector/map.toml with random markers and seen bits, 3 × 2, 255 × 1 / 10, 1 / 10 / 2 × 255,
+254 × 11, random maps with random tile flags and automap characters) lies in place at `$4000` (6 KB). Per scene: MAPINIT, then
+SETPOS / AMINIT / AMDRAW in turn; per AMDRAW the complete sequence of VRAM writes (address and 2 W bytes per line, attribute row
+before the 8 bitmap lines of its cell row), the log counts, the content of the whole map (marking, bit 6) and the return code are compared
+with `amapDraw` / `amapMark` (marking before drawing, W = 0 or H = 0: marking only). Cases: mode 0 / 1 × mark radius 0, 1, 2 (also 3, 255) ×
+built-in / own table (`$5D00`, `$5E00`) × P1 normal / `$FFFF` at nine positions (corners, edge centres, centre) and 18 window sizes
+(0 × 0, 0 × n, n × 0, 1 × 1, 40 × 25, 40 × 22, odd / even W and H), 4 directions, windows beyond all four edges of the 3 × 2 map,
+marker cells, plus 120 random scenes (seed 20261201, 8-15 ops each). Errors: 5 without MAPINIT and without AMINIT, 6 for AMINIT mode > 1
+(old settings kept, also with a custom table) and for W > 40 / H > 25 (nothing written, nothing marked). Result 2026-12-01: 189 scenes,
+4 577 calls (2 206 AMDRAW), 7.7 MB of VRAM bytes compared, all equal; a mutated `amap.s` (marker row, loop end, range limit) is found. Not
+covered: E_NOAM (10; module missing, the standard sim build returns it but is not checked), AMINIT with P0 < 256 as table address, maps
+above about 2 800 cells.
+
 ## SETITEM keeps the automap bits (2026-12-01)
 
 The memory review (docs/analysis/memory-review.md, A-minor-1) found that SETITEM stored X as the whole content byte,
