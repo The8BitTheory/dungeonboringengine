@@ -6,6 +6,7 @@ As of 2026-12-01 (moved here from `AGENTS.md`). Rules for agents (only relevant 
 ## Wireframe lib `dbew` and the vector demo
 
 - `node wire/test/sim_view.js` — sim65 parity with `wire.js` (bitmap, row masks, attributes, sprite count) for 17 configs (`wire/test/views.js`; `demo*` follow `demo/wire/view.toml`), plus boundary, loader and limit checks; prints cycles per render. `--only <config>`, `--full --no-cycles`, `--max`, `--phases`.
+- `node wire/test/sim_amap.js` — sim65 test of the automap module (`wire/amap.s`, F 17 / 18) against `tools/js/core/amap.js`: VRAM writes (bitmap and attribute rows), marking and return codes, 189 scenes / 2 206 AMDRAW, ≈ 5 s (own build `wsim-am.prg` with `-DSIM -DSIM_AM`; `--seed N`, `--random N`).
 - `node wire/test/vice_wire.js --mode full --plain` — the lib in VICE (VRAM, registers, transfer extents, accesses) for hires, double, small.
 - `node wire/test/vice_demo.js --blitz --sprites --styles` — key tour of the demo, both VRAM pages compared with the model at every prompt, ms per animated key; `--z64k --shots DIR --at 0,11,22,29` for Z64K screenshots (visual checks only there).
 - Vector demo game: `node demo-vector/build.js --blitz`; test `node wire/test/vice_demo.js --game demo-vector --blitz --sprites --styles`. `--stop` holds RUN/STOP down from the first prompt on (the game must ignore it); `--esc` emulates one RUN/STOP press
@@ -33,6 +34,7 @@ Source: `dungeonboringengine/docs/analysis/fable-2026-11-26.md` 3.4. Paths refer
 | `game/crawl.bas` logic or AI | `vice_crawl.py`, `--timing` one run per configuration | 25 s (d) + ≈ 1–2 min (e) | engine and VDC-BASIC tests |
 | `tools/web/` (editor app, P8) | `tools/web/smoke.sh` (headless Chrome) plus the `tools/js` tests of the core modules it uses | ≈ 2 s (m) | sim65, VICE |
 | `tools/js/` infrastructure (io, cli) | `cd tools/js && node --test` (all, ≈ 1 min) | ≈ 1 min (m) | sim65, VICE |
+| `wire/amap.s`, `tools/js/core/amap.js` (automap module) | `node wire/test/sim_amap.js` (≈ 5 s) | ≈ 5 s (m) | VICE |
 | `wire/*.s`, `tools/js/core/wire.js` / `wspr.js` (wireframe view `dbew`) | `node wire/test/sim_view.js` (all configs, ≈ 3–5 min; `--only <config>` while iterating, `--full --no-cycles --only demo-styled-col-spr` before commit); for lib layout / transfer / VDC: `node wire/test/vice_wire.js --mode full --plain`; for demo.bas or MOVE / animation: `node wire/test/vice_demo.js --blitz --sprites --styles` (prints ms per animated key, record in the spec); look only in Z64K (`vice_demo.js ... --z64k --shots DIR --at 0,11,22`) | sim ≈ 4 min (m), vice_wire ≈ 3 min (e), vice_demo ≈ 2 min (e) | DBE engine tests (but check `dbe0.2.lib` md5 unchanged when `engine/map.s` changes) |
 | Docs or specs only | none | 0 | everything |
 
