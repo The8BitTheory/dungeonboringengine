@@ -188,6 +188,11 @@ functab:
         .word   notimpl-1,    ldrcall-1,    f_itemset-1,  notimpl-1     ; 8 -, 9 SPRITESET (W3, loader), 10 ITEMSET, 11 -
         .word   ldrcall-1,    notimpl-1,    notimpl-1,    w_screenset-1 ; 12 GEOMSET (loader), 13 -, 14 -, 15 SCREENSET
         .word   f_setitem-1,  amcall-1,     amcall-1                    ; 16 SETITEM, 17 AMINIT, 18 AMDRAW (dbew.am)
+.ifdef SIM
+        .word   notimpl-1                                                   ; 19 VCOPY (no VDC in sim65)
+.else
+        .word   vcopy-1                                                     ; 19 VCOPY (XTRA)
+.endif
 NFUNC = (* - functab) / 2
 
 ; set-up functions (X = 2 F): only with the loader dbew.ini at LDR (signature and build = entry+3 ... entry+8)
@@ -225,6 +230,94 @@ amcall: ldy     #5
         rts
 @no:    lda     #E_NOAM
         jmp     ret0
+.endif
+
+; ---------------------------------------------------------------- 19 VCOPY (block copy bank 1 <-> VRAM)
+; X = 0: bank 1 P0 -> VRAM P1, X = 1: VRAM P1 -> bank 1 P0; P2 = number of bytes (0: nothing). Bank 1 range $2000-$CFFF
+; (below the I/O area), VRAM range $0000-$FFFF without wrap-around: otherwise E_RANGE (nothing copied). I/O on and
+; interrupts off only inside; the VDC address registers are left behind the block (R18/R19). Free VRAM is the caller's
+; business, as is the destination in bank 1 (it may overwrite lib code).
+.ifndef SIM
+vc_rng: jmp     range
+vc_none: jmp   ok
+vcopy:  lda     argx
+        cmp     #2
+        bcs     vc_rng
+        lda     P0+1
+        cmp     #$20
+        bcc     vc_rng
+        lda     P2
+        ora     P2+1
+        beq     vc_none
+        sec                     ; ZP1 = P2 - 1 (offset of the last byte)
+        lda     P2
+        sbc     #1
+        sta     ZP1
+        lda     P2+1
+        sbc     #0
+        sta     ZP1+1
+        clc                     ; last bank 1 byte < $D000
+        lda     P0
+        adc     ZP1
+        lda     P0+1
+        adc     ZP1+1
+        bcs     vc_rng
+        cmp     #$D0
+        bcs     vc_rng
+        clc                     ; last VRAM byte <= $FFFF
+        lda     P1
+        adc     ZP1
+        lda     P1+1
+        adc     ZP1+1
+        bcs     vc_rng
+        lda     P0
+        sta     ZP0
+        lda     P0+1
+        sta     ZP0+1
+        php
+        sei
+        lda     #CR_LIBIO
+        sta     MMUCR
+        ldx     #18
+        lda     P1+1
+        jsr     wrreg
+        ldx     #19
+        lda     P1
+        jsr     wrreg
+        lda     #31
+        sta     VDCA
+@pg:    ldy     #0              ; page: 256 bytes, the last one ZP1 + 1 (X = 0: 256)
+        ldx     #0
+        lda     ZP1+1
+        bne     @n
+        ldx     ZP1
+        inx
+@n:     lda     argx
+        bne     @r
+@w:     lda     (ZP0),y
+:       bit     VDCA
+        bpl     :-
+        sta     VDCD
+        iny
+        dex
+        bne     @w
+        beq     @pe
+@r:     bit     VDCA
+        bpl     @r
+        lda     VDCD
+        sta     (ZP0),y
+        iny
+        dex
+        bne     @r
+@pe:    lda     ZP1+1
+        beq     @end
+        dec     ZP1+1
+        inc     ZP0+1
+        bne     @pg
+@end:   lda     #CR_LIB
+        sta     MMUCR
+        plp
+        jmp     ok
 .endif
         .segment LIBSEG
 
