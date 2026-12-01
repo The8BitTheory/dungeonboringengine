@@ -2239,3 +2239,18 @@ lib; build.sh renames the `.am` file only if it exists. The double build is byte
 .ini before / after). wlib.cfg comments: XFER also holds W4 render code without I/O; dbew.x holds the COLDSEG code; the
 fifth file and BUILD_ID. Tests: sim_view `--full --no-cycles --only hires-styled-col-spr` all ok; vice_wire `--mode
 full --plain` (hires, double, small) all equal; Z64K shots of demo-vector after 0, 11, 22 keys checked by eye.
+
+## Review 2 follow-up: dbew.am behind dbew.x, rpose / w2pose back, weighted build id (2026-12-01, build 032)
+
+Second memory review (`docs/analysis/memory-review2.md`, Fable) and user decisions S2 + S3: three goblin-sized sprite
+sets did not fit (944 bytes short) while the free tails of XTRA and AMAP lay unused in front of the data. **S2:** wlib.cfg
+links AMAP directly behind XTRA (`start = __XTRA_LAST__`; XTRA area up to `$7FFF`), `AM_BASE = am_hdr` (sim65 keeps
+`$5800`, hires has no module); demo-vector/build.js starts the data at the end of dbew.am (load address + length of the
+file) instead of a fixed `$4600`. **S3:** `rpose` / `neg8` and `w2pose` (694 bytes, once per frame) are back in CODE.
+**Build id:** weighted sum of the segment ends (odd weights 1 ... 17), so code moved between two segments changes it (the
+plain sum stayed `$50A5` / `$50AB` over phase 1 / 2 although 2.4 KB moved); double `$053B`, hires `$EE5C`.
+Double build: CODE `$B400–$DBAA` (1 110 bytes free), XTRA `$2000–$3937`, dbew.am `$3938–$3D7E`; demo-vector data: DWG
+`$3D7F`, DMP slot `$550B` (788), goblin set `$581F`, end `$63CF`, **7 217 bytes free** (two more 2 992-byte sets fit,
+1 233 left). The reference demo `demo/wire` keeps its fixed data at `$4000` and needs XTRA to end below it (today `$3937`).
+Tests: sim_view all ok, sim_amap all equal, vice_demo demo-vector Blitz! default 72/72 (381 ms), levels 83/83 (503 ms),
+automap 35/35, interpreted levels 83/83, `--esc` ok, reference demo 72/72, vice_wire all equal; dbe0.2.lib md5 unchanged.

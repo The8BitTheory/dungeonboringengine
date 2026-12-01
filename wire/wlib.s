@@ -30,7 +30,9 @@ XTRA_BASE = $2000         ; dbew.x load address (= XTRA in wlib.cfg; BASIC varia
 .ifdef SIM
 AM_BASE  = $5800        ; dbew.am (amap.s) in the sim65 layout (wsim.cfg)
 .else
-AM_BASE  = $4000        ; dbew.am (amap.s): bank 1 $4000-$45FF (wlib.cfg AMAP; memory plan phase 3, was $5800)
+.ifndef HIRES
+AM_BASE  = am_hdr       ; dbew.am (amap.s): directly behind dbew.x (wlib.cfg AMAP; review 2 S2; was $4000, $5800)
+.endif
 .endif
 LDR      = $8000        ; set-up loader dbew.ini (bank 1, frame buffer area; spec "Set-up loader"): header, table, code
 .if LIBMODE
@@ -826,7 +828,8 @@ clt:    .res CTAB+1             ; + ramp[8]: rcol2 stores the layer-2 colour at 
 bss_end:
 
 ; ---------------------------------------------------------------- build id (signature of all files of one build)
-; End of every segment of the lib; BUILD_ID sums them (16 bit). Defined last so that every segment is complete here.
+; End of every segment of the lib; BUILD_ID is their weighted sum (odd weights, 16 bit: code moved between two segments
+; changes it, a plain sum would not; review 2). Defined last so that every segment is complete here.
         .segment XTRASEG
 xtra_end:
         .segment LOWSEG
@@ -838,9 +841,9 @@ xferx_end:
         .segment "WTAB"
 wtab_end:
 .if .defined(SIM) .or .defined(HIRES)
-BUILD_ID = (code_end + xtra_end + low_end + xfer_end + xferx_end + ldr_end + bss_end + wtab_end) & $FFFF
+BUILD_ID = (code_end + 3 * xtra_end + 5 * low_end + 7 * xfer_end + 9 * xferx_end + 11 * ldr_end + 13 * bss_end + 15 * wtab_end) & $FFFF
 .else
         .segment AMSEG
 am_end:
-BUILD_ID = (code_end + xtra_end + low_end + xfer_end + xferx_end + ldr_end + bss_end + wtab_end + am_end) & $FFFF
+BUILD_ID = (code_end + 3 * xtra_end + 5 * low_end + 7 * xfer_end + 9 * xferx_end + 11 * ldr_end + 13 * bss_end + 15 * wtab_end + 17 * am_end) & $FFFF
 .endif

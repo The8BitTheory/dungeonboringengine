@@ -41,9 +41,9 @@ function sh(cmd, args) {
   if (r.status) throw new Error(`${cmd} ${args.join(' ')}: rc ${r.status}`);
 }
 
-// Bank 1 data area of the game (memory plan phase 3): dbew.am occupies $4000-$45FF (AM_BASE, wlib.cfg AMAP), the frame
-// buffer starts at $8000.
-const DATA_START = 0x4600, DATA_END = 0x8000;
+// Bank 1 data area of the game (memory plan phase 3, review 2 S2): it starts right behind dbew.am, which the lib links
+// directly behind dbew.x (wlib.cfg AMAP); the frame buffer starts at $8000.
+const DATA_END = 0x8000;
 
 /** Builds all files; returns {disk, files, cfg, dwg, map}. */
 export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = false, nocolor = false, keys = null, disk: diskName = null, libs = true, sprites = true, trapexit = false, blitz = false, index = null } = {}) {
@@ -55,11 +55,13 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
   const cfg = W.parseWire(readFileSync(view, 'utf8'));
   if (nostyles) cfg.styles = null;
   if (nocolor) cfg.color = null;
-  // bank 1 data area, packed (memory plan phase 3): dbew.am fixed at $4000-$45FF (lib), then the DWG, one DMP slot for
+  // bank 1 data area, packed (memory plan phase 3): behind dbew.am (load address + length of the file), the DWG, one DMP slot for
   // the largest level (all levels load there), the sprite set(s); the addresses go into demo.bas line 16 (@mem)
   const maps = MAPS.map(([f, src]) => [f, M.loadsToml(readFileSync(join(HERE, src), 'utf8'), src)]);
   const m = maps[0][1];
-  const mem = { dwg: DATA_START };
+  const amf = readFileSync(join(LIBDIR, 'dbew.am'));
+  const mem = { am: amf[0] | (amf[1] << 8) };
+  mem.dwg = mem.am + amf.length - 2;
   cfg.load = mem.dwg;
   const dwg = W.bakeDwg(cfg);
   mem.dmp = mem.dwg + dwg.content.length;
@@ -198,5 +200,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const view = a.includes('--view') ? a[a.indexOf('--view') + 1] : undefined;
   const r = build({ view, nostyles: a.includes('--nostyles'), nocolor: a.includes('--nocolor'), sprites: !a.includes('--nosprites'), keys: a.includes('--keys') ? a[a.indexOf('--keys') + 1] : null, blitz: a.includes('--blitz'), index: nextIndex() });
   console.log(`build ${r.index}: ${r.disk}: DWG ${r.dwg.info.total} bytes, ${r.cfg.widthPx} x ${r.cfg.height}${r.cfg.color ? ', colours' : ''}`);
-  { const x = (v) => '$' + v.toString(16).toUpperCase(), mm = r.mem; console.log(`bank 1 data: dbew.am $4000, DWG ${x(mm.dwg)}, DMP slot ${x(mm.dmp)} (${mm.dmpSlot} bytes), sprite set ${x(mm.sw)}, end ${x(mm.end)}, ${mm.free} bytes free to $8000`); }
+  { const x = (v) => '$' + v.toString(16).toUpperCase(), mm = r.mem; console.log(`bank 1 data: dbew.am ${x(mm.am)}, DWG ${x(mm.dwg)}, DMP slot ${x(mm.dmp)} (${mm.dmpSlot} bytes), sprite set ${x(mm.sw)}, end ${x(mm.end)}, ${mm.free} bytes free to $8000`); }
 }
