@@ -217,7 +217,8 @@ class Model {
     }
   }
 
-  /** One key (lines 2020-2140); fast = keys still in the buffer at MOVE (fast turn). Returns {moved, frames}. */
+  /** One key (lines 2020-2140); fast = keys still in the buffer at MOVE (demo-vector 2120: no intermediate frames then).
+   *  Returns {moved, frames}. */
   key(k, fast = 0) {
     if (this.am) { this.vram = this.am; this.am = null; return { moved: false, frames: 0, answer: true }; }   // 6820: closed
     if (this.pend) return this.answer(k);
@@ -245,7 +246,7 @@ class Model {
     }
     const neu = { ...this.xy(this.pos), v: this.dir };
     const nb = this.nbl;                                // MOVE: count of the last final view
-    const n = W.animFrames(this.d, act, nb, fast);
+    const n = fast && GAME.includes('demo-vector') ? 0 : W.animFrames(this.d, act, nb, fast);   // demo-vector 2120: keys waiting -> only the final view
     if (act <= 3) { this.steps++; if (W.adaptive(this.d, nb)) this.reduced++; }
     for (let k1 = 1; k1 <= n; k1++) {
       const p = W.animPose(this.d, act, old, neu, k1, nb, fast);

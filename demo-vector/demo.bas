@@ -77,8 +77,9 @@
 @N:2112 if x<>0 then 2000
 @S:2113 pc=peek(3072)+256*peek(3073):gosub 3000:gosub 3100
 2115 if x=0 then pc=peek(3072)+256*peek(3073):if ac>3 then dr=(dr+asc(mid$("312",ac-3,1))-48)and3
-2120 n=peek(3078)
-2130 for k=1 to n:sys 3331,4,k,0:next
+# keys typed ahead (Kernal buffer, NDX 208 <> 0): no intermediate frames, only the final view of this move (2026-12-01)
+2120 n=peek(3078):if peek(208) then n=0
+2130 if n>0 then for k=1 to n:sys 3331,4,k,0:next
 2140 sys 3331,4,0,0:sys 3331,18,0,0:gosub 9600:if lk>=0 and x=0 then gosub 6900:if py then 7000
 2150 goto 2000
 # Goblin step: next cell of the route; if the player is standing there, the goblin waits. Object list and phase (also before the

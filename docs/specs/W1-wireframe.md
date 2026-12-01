@@ -2330,3 +2330,15 @@ bytes free (two more goblin-sized sets still fit, 88 left). sim65 layout: the mo
 custom glyph tables `$5400` / `$5500`, DMP area `$1400` (test maps capped at about 2 400 cells). Tests: sim_amap 202
 scenes all equal, sim_view all ok, vice_demo automap 35/35 (Blitz! and interpreted), levelmap 21/21, default 72/72,
 levels 83/83.
+
+## No animation while keys wait (2026-12-01, build 036)
+
+User request: with several keys in the buffer, one frame per move, no animation. demo-vector/demo.bas 2120: `if
+peek(208) then n=0` (NDX: keys typed ahead) skips the intermediate frames, only the final view of the move is drawn; the
+last key in the buffer is animated again. 2130 now guards its loop (`if n>0 then for ...`): a Commodore BASIC FOR loop
+runs once even for `for k=1 to 0` (the test sits at NEXT), so n = 0 still drew VIEW 1; found by counting the real VIEW
+calls per prompt. Game logic in BASIC, no lib change; the lib's halved turn frames while keys wait (`an_fast`, section
+"Turns in 3 steps, fast turns while keys wait") no longer show in demo-vector but stay for other programs. vice_demo.js:
+for demo-vector a move with keys waiting has no intermediate frames. Tests: `--burst 3` (Blitz!) 25/25, `--burst 2`
+(interpreted) 37/37, default 72/72, automap 35/35. `--tour levels --burst 2` fails as before the change (the model does
+not handle level questions inside a key group; before: from prompt 3, now from 41).
