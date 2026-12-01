@@ -21,6 +21,9 @@ not the textured DBE). Decisions already made (2026-12-01):
 | U13 | The editor holds the **values** (extra fields); the build writes them into **predefined arrays** with fixed names (e.g. item stats: first index = item id, second = field: 0 damage, 1 armour, 2 price …). The engine's **loader fills them during engine init** (ideally the set-up loader, so no resident memory is lost); after init all arrays are filled; the documentation lists them. |
 | U14 | Pictures are separate files (referenced from the TOML); `game.bas` is a separate file and must compile with Blitz!. |
 | U15 | **Texts out of the program code** as far as possible: everything narrative or defined in the editor certainly; short texts in the code are acceptable. |
+| U16 | The **loader creates the arrays** itself (no `DIM` in `game.bas`; sizes follow the data). Blitz! internals: `~/git/blitz-compiler/blitz128`. |
+| U17 | Where texts appear (message line, popup) is decided by the game's BASIC code, not by the engine. |
+| U18 | Texts are printed with VDC-BASIC `VMP`, so they reach BASIC as **string arrays** filled by the loader (names, messages); ideally the descriptors point into the text resource (no copy in the string heap). |
 
 Principles that hold for everything below:
 
@@ -196,8 +199,9 @@ compiled behind the fixed fields.
   e.g. `is%(7,0)` = damage of item 7. The build writes the values into a resource file; **engine init** (the set-up
   loader, ML) writes them into the arrays, so no `DATA` lines and no resident code are needed. The game reads plain
   array elements. The DMPs stay as today.
-- **Texts** (U15): narrative and editor-defined texts live in a text resource (bank 1 data area or VRAM), not in the
-  program; BASIC shows a text by its number through an output helper (ML: screen access). No ML for game logic.
+- **Texts** (U15, U18): narrative and editor-defined texts live in a text resource in bank 1, not in the program; the
+  loader fills string arrays with them (e.g. `in$(7)` item name, `tx$(n)` message n); the game prints them with `VMP`
+  wherever its BASIC code wants (U17). No ML for game logic.
 - **Template `game.bas`**: the demo-vector program grows into the template: main loop and movement (today), event
   dispatcher (section 5), inventory and equipment screen, combat, character screen, shops, dialogs, save / load
   (party, flags, the levels from the VRAM slots). The game author changes rules there; the editor never writes BASIC
@@ -222,9 +226,5 @@ the generated BASIC with the existing VICE tests (`vice_demo.js` tours); a brows
 
 ## 11. Open questions
 
-1. **Who creates the arrays**: the loader creates them itself in the BASIC array area (no `DIM` in `game.bas`, sizes
-   follow the data; proposed) or `game.bas` dimensions them with generated sizes and the loader only fills them? Both
-   need a prototype in BASIC 7 *and* Blitz! (array layout, where Blitz! keeps its variables).
-2. **Where texts appear**: message area below the view (40 lines free), popup over the view (as the level question), or
-   both? Item and monster names: also by number from the resource, or as string arrays filled by the loader (needs a
-   prototype: string descriptors pointing into the resource)?
+1. Array loader feasibility in BASIC 7 and Blitz! (create arrays by name, string descriptors into the resource):
+   prototype running, report `docs/analysis/array-loader-prototype.md`.
