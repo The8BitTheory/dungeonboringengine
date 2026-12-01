@@ -13,7 +13,7 @@
 ;            AMINIT, 6 W > 40 or H > 25.
         .segment AMSEG
 am_hdr: .byte   "DBW", WBW_VERSION      ; = entry+3 ... entry+8 of the resident lib
-        .word   code_end
+        .word   BUILD_ID
         .word   am_init-1, am_draw-1    ; F 17, 18 (amcall: AM_BASE+6 + 2 (F - 17))
 
 AMMAXW  = 40

@@ -2067,3 +2067,15 @@ quit (8990) and in the error exits 9000 / 9100 (only after it was installed). Th
 (2026-12-01, build 023) did the same with pokes in demo.bas; it moved into DBE so that every game can use it.
 Tests: `vice_demo.js --esc` (one emulated press -> keyboard buffer `[27]`, interpreted and Blitz!), `--stop` (RUN/STOP
 held, 72/72 prompts, interpreted and Blitz!, mean 381 ms per animated key).
+
+## Build id over all segments (2026-12-01)
+
+Memory review M-minor-5: the build signature (6 bytes "DBW", version, word at entry+7) used `code_end`, which only moves
+when CODE changes; a stale dbew.x / dbew.am / dbew.ini after a change in pit.s, amap.s, LOW or WBSS passed the check,
+and dbew.lo was checked by nothing. Now the word is **BUILD_ID** = 16-bit sum of the end addresses of every segment
+(CODE, XTRA, LOW, XFER, XFERX, LDR, WBSS, WTAB, AMAP; defined at the end of wlib.s). All headers carry it (entry, dbew.x,
+dbew.ini, dbew.am); dbew.lo carries it at `$1301` behind the version byte, and INIT returns **A = 11 (`E_NOLO`)** if it
+differs (after the dbew.x check, A = 9). Build 025: double `$5CA5`, hires `$5C45`. LOW +2 bytes. A file of another
+build whose segments all kept their lengths still passes (no checksum of the contents). Tests: sim_view
+(`--full --no-cycles --only demo-styled-col-spr`) all ok; vice_wire `--mode full --plain` all equal; vice_demo
+(demo-vector, Blitz!) 72/72.

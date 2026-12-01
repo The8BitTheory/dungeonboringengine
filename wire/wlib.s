@@ -25,6 +25,7 @@ E_MODE   = 7            ; GEOMSET: DWG mode does not match the lib build
 E_NOLDR  = 8            ; set-up function (INIT, MAPINIT, SPRITESET, GEOMSET) without the loader dbew.ini at LDR
 E_NOX    = 9            ; INIT: dbew.x (XTRA, bank 1 $2C00) missing or of another build
 E_NOAM   = 10           ; AMINIT / AMDRAW: dbew.am (automap module, bank 1 $5800) missing or of another build
+E_NOLO   = 11           ; INIT: dbew.lo (bank 0 $1300) of another build
 AM_BASE  = $5800        ; dbew.am (amap.s)
 LDR      = $8000        ; set-up loader dbew.ini (bank 1, frame buffer area; spec "Set-up loader"): header, table, code
 .if LIBMODE
@@ -85,24 +86,27 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
 LOW_BASE = $1300
 LOW_SIZE = $0900
 
-; dbew.lo: version byte at $1300, then the routines of LOWSEG
+; dbew.lo: version byte at $1300, build id at $1301 (INIT compares it), then the routines of LOWSEG
         .segment LOWSEG
         .export low_start
 low_start:
         .byte   WBW_VERSION
+        .word   BUILD_ID
 
 ; ---------------------------------------------------------------- set-up loader dbew.ini (LDRSEG at LDR = $8000)
 ; Code that runs only at set-up: INIT, MAPINIT (map.s), GEOMSET, SPRITESET and their table builds. The file is loaded
 ; into the frame buffer area of bank 1 before the set-up calls; the first VIEW (wv_render) finds its signature there and
 ; clears $8000-$9F3F, after that the set-up functions return E_NOLDR until the file is loaded again (spec "Set-up loader").
-; Header: "DBW", version, code_end of the resident lib (= entry+3 ... entry+8: ldrcall compares the 6 bytes), then the
-; function table indexed by 2 F (addresses - 1).
+; Header: "DBW", version, BUILD_ID (= entry+3 ... entry+8: ldrcall compares the 6 bytes), then the function table
+; indexed by 2 F (addresses - 1).
+; BUILD_ID (end of this file): 16-bit sum of the end addresses of every segment of the build, so a file of another build
+; (dbew.x, dbew.am, dbew.ini, dbew.lo) is refused as soon as any segment of the build changed its length.
         .segment XTRASEG
 xtra_sig:.byte  "DBW", WBW_VERSION    ; dbew.x: same 6 bytes as entry+3 (INIT compares them)
-        .word   code_end
+        .word   BUILD_ID
         .segment LDRSEG
 ldr_hdr:.byte   "DBW", WBW_VERSION
-        .word   code_end
+        .word   BUILD_ID
         .word   f_init-1,     f_mapinit-1,  0, 0                    ; 0 INIT, 1 MAPINIT
         .word   0, 0, 0, 0
         .word   0,            w_spriteset-1, 0, 0                   ; 9 SPRITESET
@@ -141,7 +145,7 @@ bss_start:
         .segment XFERSEG        ; entry at $B000 (stub: JSR LIB), then the transfer code (xfer.s), below $D000
 entry:  jmp     dispatch
         .byte   "DBW", WBW_VERSION
-        .word   code_end        ; build of this lib: the loader dbew.ini must carry the same 6 bytes (ldrcall)
+        .word   BUILD_ID        ; build of this lib: dbew.ini, dbew.x, dbew.am carry the same 6 bytes, dbew.lo the id
         .segment LIBSEG
 
 dispatch:
@@ -227,6 +231,12 @@ f_init: ldy     #5              ; dbew.x loaded (signature = build of this lib)?
         bne     @nox
         dey
         bpl     :-
+        lda     low_start+1     ; dbew.lo of this build?
+        cmp     #<BUILD_ID
+        bne     @nolo
+        lda     low_start+2
+        cmp     #>BUILD_ID
+        bne     @nolo
         lda     #>bss_start     ; clear the WBSS pages (bss_start ... end of the page of bss_end - 1)
         sta     ZP0+1
         lda     #0
@@ -258,6 +268,8 @@ f_init: ldy     #5              ; dbew.x loaded (signature = build of this lib)?
         ldy     #0
         rts
 @nox:   lda     #E_NOX
+        jmp     ret0
+@nolo:  lda     #E_NOLO
         jmp     ret0
 e_format: lda   #E_FORMAT       ; (set-up functions only: MAPINIT, GEOMSET, SPRITESET)
         jmp     ret0
@@ -795,3 +807,23 @@ clwk:   .res 2
 clt:    .res CTAB+1             ; + ramp[8]: rcol2 stores the layer-2 colour at ramp[n] (colc = n)
         .include "wbss.s"       ; variables of render.s and xfer.s
 bss_end:
+
+; ---------------------------------------------------------------- build id (signature of all files of one build)
+; End of every segment of the lib; BUILD_ID sums them (16 bit). Defined last so that every segment is complete here.
+        .segment XTRASEG
+xtra_end:
+        .segment LOWSEG
+low_end:
+        .segment XFERSEG
+xfer_end:
+        .segment XFERXSEG
+xferx_end:
+        .segment "WTAB"
+wtab_end:
+.ifdef SIM
+BUILD_ID = (code_end + xtra_end + low_end + xfer_end + xferx_end + ldr_end + bss_end + wtab_end) & $FFFF
+.else
+        .segment AMSEG
+am_end:
+BUILD_ID = (code_end + xtra_end + low_end + xfer_end + xferx_end + ldr_end + bss_end + wtab_end + am_end) & $FFFF
+.endif
