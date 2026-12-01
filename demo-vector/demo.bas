@@ -16,7 +16,7 @@
 20 bload"dbe0.2.stub",b0,u8:bload"dbew.lo",b0,u8:bload"dbew.lib",b1,u8:bload"dbew.ini",b1,u8:bload"dbew.x",b1,u8:bload"dbew.am",b1,u8:bload"dbe0.2.keys",b0,u8:if ds<>0 then 9100
 21 sys 3984,3:ky=1
 30 sys 3328:rreg a,x,y:if a<>0 or x<>1 then 9100
-40 bload"demo.dmp",b1,u8:bload"wire.dwg",b1,u8:if ds<>0 then 9100
+40 bload"wire.dwg",b1,u8:if ds<>0 then 9100
 @S:41 bload"goblin.sw",b1,u8:if ds<>0 then 9100
 # 640 x 200 bitmap with attributes (R25 bits 7, 6), 64 KB VRAM, both pages cleared, attributes white on black (the lib writes
 # those of the view), frame around the view (native x 16-303, y 16-159)
@@ -29,6 +29,13 @@
 125 vcs 40960,1,8:vmp 14082,"x":vmp 30466,"x":vmp 14088,"y":vmp 30472,"y":ox=-1:oy=-1:od=-1
 # MAPINIT (no working copy), GEOMSET (origin from the DWG), SCREENSET (pages 0 / 16384, attributes 32768 / 34816 in P2 / P3,
 # page 0 shown)
+# All levels to VRAM at the start (user request 2026-12-01: no disk loads in the game): each DMP once through the DMP slot
+# md to its VRAM slot vb + i * vl (VCOPY F 19, after line 100 cleared VRAM up to 40959), the main level (i = 0) last, it
+# stays in md. The data pointer goes back to the start for lines 223 ff.; line 236 reads the names again.
+190 restore 650:read nm:dim m$(nm-1),sv(nm-1):for i=0 to nm-1:read m$(i):next:mi=0:restore
+195 for i=nm-1 to 0 step -1:bload(m$(i)),b1,u8:if ds<>0 then 9100
+196 if i>0 then f=19:x=0:y=0:p0=md:p1=vb+i*vl:p2=vl:gosub 9520:if a<>0 then 9100:else sv(i)=1
+197 next
 200 f=1:x=0:y=0:p0=md:p1=0:gosub 9500:if a<>0 then 9100
 205 w=x:pc=peek(3072)+256*peek(3073)
 # start direction from the DMP header (byte 10 of the DMP at md); the program keeps it (turns of MOVE)
@@ -54,7 +61,7 @@
 # Levels and links (table from build.js, lines 650 ...): map file names m$(), per link end: map lm, cell lc, target map lt,
 # target cell lp, target direction ld (255: keep), kind lq (0 stairs down, 1 stairs up, 2 ladder down, 3 ladder up).
 # mi = current map; dx / dy = cell steps N E S W; pa$() / pb$() = the two lines of the level question per kind
-236 restore 650:read nm:dim m$(nm-1),sv(nm-1):for i=0 to nm-1:read m$(i):next:mi=0
+236 restore 650:read nm:for i=0 to nm-1:read m$(i):next
 237 read nl:dim lm(nl),lc(nl),lt(nl),lp(nl),ld(nl),lq(nl):for i=0 to nl-1:read lm(i),lc(i),lt(i),lp(i),ld(i),lq(i):next
 238 dim dx(3),dy(3):dx(1)=1:dx(3)=-1:dy(0)=-1:dy(2)=1
 239 restore 640:dim pa$(3),pb$(3):for i=0 to 3:read pa$(i),pb$(i):next
@@ -110,7 +117,8 @@
 # goblins only on the main level (MAPINIT empties the object list); keys typed ahead are dropped
 7000 c=lp(lk):d=ld(lk):if d=255 then d=dr
 # levels kept in VRAM (VCOPY F 19, 2026-12-01): the DMP of the level left goes to its VRAM slot vb + mi * vl (line 16), a
-# level visited before comes back from there (seen cells, items kept), a new one from the disk
+# level visited before comes back from there (seen cells, items kept); since 2026-12-01 line 195 puts every level there at
+# the start, the disk load (7016) is only the fallback
 7010 sv(mi)=1:f=19:x=0:y=0:p0=md:p1=vb+mi*vl:p2=vl:gosub 9520:if a<>0 then 9100
 7012 mi=lt(lk):if sv(mi)=0 then 7016
 7014 f=19:x=1:y=0:p0=md:p1=vb+mi*vl:p2=vl:gosub 9520:if a=0 then 7020

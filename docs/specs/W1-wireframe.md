@@ -2290,6 +2290,13 @@ almost nothing, so the gain of skipping the disk shows only on a real drive or w
 `--esc` was flaky (the game sometimes took the ESC before the test looked): it now catches the key with a watchpoint on
 NDX `$D0`; 5 runs ok.
 
+**All levels in VRAM from the start (2026-12-01, build 040).** User request: no disk loads inside the game. demo.bas
+190-197 (after line 100 cleared VRAM to 40959, before MAPINIT) loads every level once through the DMP slot and copies it
+to its VRAM slot (VCOPY save, `sv(i) = 1`), the main level last (it stays in the DMP slot); a level change is then always
+a VRAM copy (7014), the `bload` in 7016 is only a fallback. Lib unchanged; line 40 no longer loads `demo.dmp`. Start
+takes the two extra small loads (about 0.8 KB each) longer. Capacity of `$9000–$9FFF`: 5 slots of today's 788 bytes
+(build.js stops if the levels do not fit). Tests: levels tour 83/83 Blitz! (with `--sound`) and interpreted.
+
 ## Automap: view-based reveal (2026-12-01, build 034)
 
 User request: every move reveals as many cells as the viewport shows, "4 ahead, 2 left, 2 right" (example: at X6 Y12
