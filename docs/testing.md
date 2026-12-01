@@ -10,7 +10,8 @@ As of 2026-12-01 (moved here from `AGENTS.md`). Rules for agents (only relevant 
 - `node wire/test/vice_wire.js --mode full --plain` — the lib in VICE (VRAM, registers, transfer extents, accesses) for hires, double, small.
 - `node wire/test/vice_demo.js --blitz --sprites --styles` — key tour of the demo, both VRAM pages compared with the model at every prompt, ms per animated key; `--z64k --shots DIR --at 0,11,22,29` for Z64K screenshots (visual checks only there).
 - Vector demo game: `node demo-vector/build.js --blitz`; test `node wire/test/vice_demo.js --game demo-vector --blitz --sprites --styles`. `--stop` holds RUN/STOP down from the first prompt on (the game must ignore it); `--esc` emulates one RUN/STOP press
-and expects ESC (27) in the keyboard buffer (DBE keyboard helper `dbe0.2.keys`). `--tour levelmap`: automap before and after
+and expects ESC (27) in the keyboard buffer (DBE keyboard helper `dbe0.2.keys`). `--sound`: step / turn sounds per prompt
+against the model (watch on `$D40F`). `--tour levelmap`: automap before and after
 a level round trip (levels kept in VRAM by VCOPY). `node wire/test/vice_vcopy.js` (`--z64k`): VCOPY F 19 in VICE / Z64K. After changing AM_RAYS in tools/js/core/amap.js:
 `node wire/proto/gen_amap_reveal.mjs` (regenerates wire/amap_reveal.inc), then `node wire/test/sim_amap.js`.
 - `node wire/test/prof_view.js <config>` — cycle profile per routine.

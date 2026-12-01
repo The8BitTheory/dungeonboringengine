@@ -2342,3 +2342,20 @@ calls per prompt. Game logic in BASIC, no lib change; the lib's halved turn fram
 for demo-vector a move with keys waiting has no intermediate frames. Tests: `--burst 3` (Blitz!) 25/25, `--burst 2`
 (interpreted) 37/37, default 72/72, automap 35/35. `--tour levels --burst 2` fails as before the change (the model does
 not handle level questions inside a key group; before: from prompt 3, now from 41).
+
+## Step and turn sound, F 20 SNDSET (2026-12-01, build 037)
+
+User request: a bright "tock" per step, a lighter sound per turn, played by the lib (not BASIC) when the drawing of a new
+step starts, not for the intermediate frames. MOVE sets `snd_pend` (1 step, 2 turn) after a successful move; the next
+VIEW (the first intermediate frame, or the final view when BASIC skips the frames while keys wait) plays it once and
+clears it. Blocked moves, further frames, the level change view and VIEWs without a MOVE are silent. The game switches it
+on: **20 SNDSET** X = 0 off (default) / 1 on (sets the SID volume `$D418` to 15, filters off), Y = SID voice 1 ... 3 (0 = 3),
+P0 = sound table in bank 1 below `$D000` (0 = built-in; 2 x 7 bytes, step then turn: frequency lo / hi, pulse width lo /
+hi, control without gate, AD, SR); A = 6 for X > 1 or Y > 3. Notes without sustain that die away; each sound restarts the
+voice (gate off, envelope, gate on). Built-in: step triangle 900 Hz (register 15 327), AD `$01` (decay 24 ms); turn
+triangle 2 kHz (34 060), AD `$00` (6 ms). Code and data in XFER (below `$D000`, I/O on for the SID writes, interrupts
+off): XFER `$B000–$B3D6` (41 bytes free); MOVE / VIEW hooks in XTRA (+20 bytes); CODE +2 (functab). demo.bas 208 switches
+it on (voice 3). Test: `vice_demo.js --sound` watches the stores to `$D40F` (voice 3 frequency hi: `$3B` step, `$85`
+turn) and compares the sounds per prompt with the model's successful moves (WSAD step, QET turn): default 72/72 (Blitz!
+and interpreted), `--burst 3` 25/25 (one sound per move also without frames), levels 83/83, levelmap 21/21; reference
+demo 72/72, sim_view all ok, vice_wire all equal. How it sounds is for the user to judge (not measured).

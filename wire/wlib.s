@@ -194,6 +194,7 @@ functab:
 .else
         .word   vcopy-1                                                     ; 19 VCOPY (XTRA)
 .endif
+        .word   sndset-1                                                    ; 20 SNDSET (step / turn sound, XFER)
 NFUNC = (* - functab) / 2
 
 ; set-up functions (X = 2 F): only with the loader dbew.ini at LDR (signature and build = entry+3 ... entry+8)
@@ -414,6 +415,11 @@ w_move: lda     px
         cpx     #0
         bne     @r
         pha
+        lda     an_act          ; sound due (SNDSET): 1 step, 2 turn; the next VIEW plays it
+        cmp     #4
+        lda     #1
+        adc     #0
+        sta     snd_pend
         lda     an_act          ; 0-3 step: S - 1 (adaptive: S - 2), 4/5: T - 1, 6: 2T - 1
         cmp     #4
         bcc     @s
@@ -709,6 +715,10 @@ f_view: lda     geom_ok
         and     map_ok
         and     scr_ok
         jeq     e_state
+        lda     snd_pend        ; first VIEW after a successful MOVE: step / turn sound (SNDSET)
+        beq     :+
+        jsr     snd_view
+:
         lda     px
         sta     rb_x
         lda     py
@@ -920,6 +930,112 @@ clwk:   .res 2
 clt:    .res CTAB+1             ; + ramp[8]: rcol2 stores the layer-2 colour at ramp[n] (colc = n)
         .include "wbss.s"       ; variables of render.s and xfer.s
 bss_end:
+
+; ---------------------------------------------------------------- 20 SNDSET, step / turn sound (2026-12-01)
+; The sound of a move starts with the drawing of the new step: MOVE sets snd_pend (1 step, 2 turn) after a successful
+; move, the next VIEW (whatever frame: the first intermediate one, or the final view when BASIC skips the frames) plays
+; it once on the SID; blocked moves, further frames and VIEWs without a MOVE are silent. Short notes without sustain
+; (SR = 0) that die away by themselves; a new sound restarts the voice (gate off / on). XFER (below $D000): the SID is
+; reached with I/O on for a moment ($FF00 = $7E, interrupts off), like amap.s and vcopy.
+; 20 SNDSET  X = 0 off (default), 1 on: sets the SID volume to 15 (filters off; BASIC VOL may change it afterwards);
+;            Y = SID voice 1 ... 3 (0 = 3); P0 = sound table in bank 1 below $D000 (0 = built-in): 2 x 7 bytes, step then
+;            turn: frequency lo / hi, pulse width lo / hi, control (waveform, gate bit 0 clear), attack / decay,
+;            sustain / release. A = 0, 6 X > 1 or Y > 3.
+SID     = $D400
+        .segment XFERSEG
+sndset: lda     argx
+        cmp     #2
+        jcs     range
+        lda     argy
+        cmp     #4
+        jcs     range
+        tax
+        bne     :+
+        ldx     #3
+:       lda     snd_voff-1,x
+        sta     snd_vo
+        lda     P0
+        ldy     P0+1
+        bne     :+
+        tax
+        bne     :+
+        lda     #<snd_tab
+        ldy     #>snd_tab
+:       sta     snd_tp
+        sty     snd_tp+1
+        lda     argx
+        sta     snd_on
+        beq     @ok
+        php
+        sei
+        lda     #CR_LIBIO
+        sta     MMUCR
+        lda     #$0F            ; volume 15, filters off ($D418 is write only)
+        sta     SID+$18
+        lda     #CR_LIB
+        sta     MMUCR
+        plp
+@ok:    jmp     ok
+; VIEW: play the due sound (snd_pend 1 step, 2 turn) if SNDSET switched it on; clears snd_pend. Changes A, X, Y, ZP1.
+snd_view:
+        ldx     #0
+        stx     snd_pend
+        ldx     snd_on
+        beq     @r
+        cmp     #1
+        beq     :+
+        lda     #7              ; turn: second entry
+        .byte   $2C
+:       lda     #0
+        tay
+        lda     snd_tp
+        sta     ZP1
+        lda     snd_tp+1
+        sta     ZP1+1
+        ldx     snd_vo
+        php
+        sei
+        lda     #CR_LIBIO
+        sta     MMUCR
+        lda     (ZP1),y         ; frequency, pulse width
+        sta     SID+0,x
+        iny
+        lda     (ZP1),y
+        sta     SID+1,x
+        iny
+        lda     (ZP1),y
+        sta     SID+2,x
+        iny
+        lda     (ZP1),y
+        sta     SID+3,x
+        iny
+        lda     (ZP1),y         ; control: gate off (restart), the envelope, gate on
+        sta     SID+4,x
+        iny
+        lda     (ZP1),y
+        sta     SID+5,x
+        iny
+        lda     (ZP1),y
+        sta     SID+6,x
+        dey
+        dey
+        lda     (ZP1),y
+        ora     #1
+        sta     SID+4,x
+        lda     #CR_LIB
+        sta     MMUCR
+        plp
+@r:     rts
+snd_voff: .byte 0, 7, 14
+; built-in sounds (PAL, frequency register = Hz * 17.03): step "tock" triangle 900 Hz, decay 24 ms; turn "tick" triangle
+; 2 kHz, decay 6 ms (lighter)
+snd_tab:.byte   <15327, >15327, 0, 0, $10, $01, $00
+        .byte   <34060, >34060, 0, 0, $10, $00, $00
+snd_on: .byte   0               ; SNDSET X
+snd_vo: .byte   14              ; voice offset (voice 3)
+snd_tp: .word   snd_tab
+snd_pend: .byte 0               ; MOVE -> VIEW: 1 step, 2 turn
+        .segment LIBSEG
 
 ; ---------------------------------------------------------------- build id (signature of all files of one build)
 ; End of every segment of the lib; BUILD_ID is their weighted sum (odd weights, 16 bit: code moved between two segments

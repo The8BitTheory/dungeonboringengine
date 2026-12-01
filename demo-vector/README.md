@@ -67,6 +67,8 @@ camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASI
   horizontal lines" and "Pre-rendered pattern faces via VMC / VCL"): a fast horizontal line path (prototype, rejected),
   pre-rendered pattern faces composed by VMC / VCL (≈ −28 % on frontal stairs, ≈ 2 % averaged over this map's views);
   scripts in wire/proto/vmc/, popup / journal mockups wire/proto/mockups.mjs.
+- Sound (2026-12-01): a "tock" per step and a lighter "tick" per turn, played by the lib with the first view of a move
+  (SNDSET F 20, demo.bas 208, SID voice 3).
 - Keys typed ahead (2026-12-01): a move with more keys in the buffer shows only its final view (demo.bas 2120), the last key
   is animated.
 - Automap (2026-11-30): module dbew.am (bank 1 right behind dbew.x; the address follows from the build, AMINIT F 17 / AMDRAW F 18, spec "Automap module dbew.am"); key M

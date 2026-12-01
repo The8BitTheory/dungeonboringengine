@@ -89,6 +89,7 @@ let KEYS = (opt('keys', opt('tour') === 'levels' ? LEVEL_TOUR : opt('tour') === 
 const STYLES = flag('styles');
 const STOPKEY = flag('stop');                           // --stop: RUN/STOP held down all the time (Kernal UDTIM: $91 = $7F after every scan, $F65D); the game must ignore it
 const STOPSCAN = 0xF65D;                                // rts of the Kernal keyboard scan, right after sta $91 (kernal 318020-05)
+const SOUND = flag('sound');                            // --sound: per prompt the step / turn sounds (watch on SID voice 3 frequency hi, $D40F) against the model
 const ESCKEY = flag('esc');                             // --esc: one RUN/STOP press emulated in the Kernal matrix scan at the first prompt; expects ESC (27) in the keyboard buffer
 const SCAN_ANY = 0xC576, SCAN_BIT = 0xC5A5;             // kernal 318020-05 SCNKEY: cpx #$FF after ldx $DC01 (any key?), bit loop head (A = column bits, Y = key index)
 const BLITZ = flag('blitz');                            // Blitz! compilation of demo.bas (no BASIC line in $3B/$3C: every GETIN with an empty buffer is the prompt)
@@ -290,7 +291,7 @@ async function runVice(disk, boot, port, outdir) {
     const errAt = ev[0] | (ev[1] << 8);
     await m.bp(errAt);
     await m.bp(GETIN);
-    let i = -1, press = 0, escArmed = false, escWait = 0;          // press: scans left with the emulated RUN/STOP down
+    let i = -1, press = 0, escArmed = false, escWait = 0, snd = [];          // press: scans left with the emulated RUN/STOP down
     for (;;) {
       let pc;
       try { [pc] = await m.go(); } catch (e) { if (e instanceof vs.Exited) return; throw e; }
@@ -307,6 +308,11 @@ async function runVice(disk, boot, port, outdir) {
           const r = /\.;[0-9a-f]{4} ([0-9a-f]{2}) [0-9a-f]{2} ([0-9a-f]{2})/.exec(await m.cmd('r'));
           if (parseInt(r[2], 16) === 56) { await m.cmd(`r a = ${(parseInt(r[1], 16) & 0x7f).toString(16)}`); press--; }
         }
+        continue;
+      }
+      if (SOUND && pc !== GETIN && pc !== STOPSCAN) {           // watchpoint: a store to $D40F (A = frequency hi)
+        const ra = /\.;[0-9a-f]{4} ([0-9a-f]{2})/.exec(await m.cmd('r'));
+        snd.push(ra[1] === '3b' ? 'S' : ra[1] === '85' ? 'T' : '?' + ra[1]);
         continue;
       }
       if (escArmed && pc !== GETIN) {                             // --esc: watchpoint on NDX ($D0): a key was put in (or taken)
@@ -337,7 +343,9 @@ async function runVice(disk, boot, port, outdir) {
       if (existsSync(vramf)) rmSync(vramf);
       await m.cmd(`bsave "${vramf}" 0 0000 ${(VTOP - 1).toString(16)}`);
       await m.cmd('bank ram00');
-      res.prompts.push({ i, cyc, show, vram: new Uint8Array(readFileSync(vramf)) });
+      res.prompts.push({ i, cyc, show, vram: new Uint8Array(readFileSync(vramf)), snd: snd.join('') });
+      snd = [];
+      if (SOUND && i < 0) await m.cmd('watch store d40f');   // from the first prompt on (SNDSET ran before)
       if (STOPKEY && i < 0) { const v = await m.mem(0x328, 2); res.stopvec = v[0] | (v[1] << 8); await m.bp(STOPSCAN); }   // held from the first prompt on (it would stop the boot)
       if (ESCKEY && i < 0) { press = 2; escArmed = true;   // held for 2 scans: one key (repeat starts much later)
         await m.bp(SCAN_ANY); await m.bp(SCAN_BIT); await m.cmd('watch store 00d0'); continue; }
@@ -364,13 +372,14 @@ function compare(r, d, map, maps = null, links = null) {
   let bad = 0, moved = 0, blocked = 0;
   const seen = { moved: new Set(), blocked: new Set() };
   for (const p of r.prompts) {
-    let note = '', frames = 0, lv = false, pop = false;
+    let note = '', frames = 0, lv = false, pop = false, es = '';
     if (p.i >= 0) {
       const g = GROUPS[p.i];
       for (let gi = 0; gi < g.length; gi++) {            // demo.bas 2110: a blocked move empties the buffer (rest of the group)
         const k = g[gi];
         const o = model.key(k, gi < g.length - 1 ? 1 : 0);   // keys still waiting at MOVE: fast turn
         frames += o.frames;
+        if (o.moved && 'WSADQET'.includes(k)) es += 'WSAD'.includes(k) ? 'S' : 'T';   // SNDSET: one sound per successful move
         if (o.level) { moved++; seen.moved.add(k); lv = true; break; }   // demo.bas 7040: keys typed ahead are dropped
         if (o.popup) { pop = true; if (o.moved) { moved++; seen.moved.add(k); } break; }   // 6900: question, buffer dropped
         if (o.answer || o.amap) break;                  // 6800 drops the keys typed ahead
@@ -379,6 +388,7 @@ function compare(r, d, map, maps = null, links = null) {
       }
     }
     const msg = [];
+    if (SOUND && es !== p.snd) msg.push(`sounds ${p.snd || '-'} <> model ${es || '-'}`);
     if (pop) {                                        // the popup is on screen: not modelled, not compared
       rows.push({ i: p.i, key: p.i >= 0 ? GROUPS[p.i] : '-', x: model.pos % model.map.width, y: Math.floor(model.pos / model.map.width), mi: model.mi, lv, pop, dir: model.dir, frames, ms: p.cyc / 1000, msg });
       continue;
