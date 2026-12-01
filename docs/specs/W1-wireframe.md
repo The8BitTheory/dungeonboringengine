@@ -2272,3 +2272,20 @@ Results (identical in VICE 3.10 and Z64K, both speeds; lengths 1, 255, 256, 257,
 page boundaries): time for 788 bytes, CIA 2 (real time): VICE FAST 16.8-18.8 ms, slow 30.0-31.2 ms; Z64K FAST 17.4-19.3 ms,
 slow 33.1-35.6 ms (about 22 / 40 us per byte, i.e. 44 cycles per byte at 2 MHz: the VDC ready wait dominates, not the loop;
 single calls vary between 13 and 41 us per byte with the phase of the ready bit).
+
+## Levels kept in VRAM with VCOPY (2026-12-01, build 033)
+
+User decision after the K3 prototype (section "VCOPY", F 19, range checks kept): demo-vector keeps every visited level in
+VRAM, so seen cells, items and SETCELL changes survive a level change and a level visited before needs no disk load.
+Game logic in BASIC: demo.bas 7010 copies the DMP slot of the level left to its VRAM slot (`vb + mi * vl`, flag
+`sv(mi)`), 7012-7016 copy the target back from VRAM if it was visited, else `bload` it; 9520 sets P2. build.js writes
+`vb` = 36864 (`$9000`, behind the area line 100 fills) and `vl` = DMP slot size into line 16 and stops if the slots
+pass 40960 (font): today 3 x 788 = 2 364 bytes. Lib and layout: XTRA `$2000–$39E7` (VCOPY 176 bytes), dbew.am
+`$39E8–$3E2E`, CODE `$B400–$DBAC` (1 107 free); data: DWG `$3E2F`, DMP slot `$55BB`, goblin set `$58CF`, end `$647F`,
+**7 041 bytes free** (two more goblin-sized sets fit, 1 057 left). Tests: new `vice_demo.js --tour levelmap` (automap,
+down, back, automap: the main level's seen cells survive; down again: the lower level comes back from VRAM; automap)
+21/21 Blitz! and interpreted; levels 83/83 Blitz! and interpreted, default 72/72, automap 35/35, reference demo 72/72,
+`vice_vcopy.js` PASS. Level change in VICE 277–390 ms (the VCOPY save adds about 18 ms; VICE's trapped disk loads take
+almost nothing, so the gain of skipping the disk shows only on a real drive or with true drive emulation, not measured).
+`--esc` was flaky (the game sometimes took the ESC before the test looked): it now catches the key with a watchpoint on
+NDX `$D0`; 5 runs ok.

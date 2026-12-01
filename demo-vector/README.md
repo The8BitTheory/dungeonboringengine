@@ -60,7 +60,8 @@ camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASI
   key (the ladder at 9,8 is in view on the tour).
   A level change in VICE 400-550 ms (stairs) / 900-1230 ms (ladder: the step's frames too), disk loads included (a3af4c9,
   before the question popup). Since build 027 the change loads only the DMP (MAPINIT resident): 233-384 ms from the Y
-  answer to the next prompt.
+  answer to the next prompt. Since build 033 visited levels stay in VRAM (VCOPY, lines 7010-7016): seen cells and changes
+  survive, a level visited before needs no disk load.
 - Level question popup before every level change (Y/N, saved / restored by VDC block copies; spec "Level question
   popup"). Performance research of the same day, not built (spec "Pattern line cost, copyable patterns, fast
   horizontal lines" and "Pre-rendered pattern faces via VMC / VCL"): a fast horizontal line path (prototype, rejected),

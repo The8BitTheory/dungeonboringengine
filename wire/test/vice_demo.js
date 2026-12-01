@@ -54,6 +54,9 @@ const TOUR = 'WWWWSSADADQWWEETWWWQDQWWAAWDDSEEWWWWTWWSSSDAQWAAEWDTWWWWWWSSSA';
 // --tour automap (demo-vector, 2026-11-30): walks through the yard and along the corridors, key M (automap popup over the view,
 // demo.bas 6800-6820) at several places, closed by space; the popup is compared with tools/js/core/amap.js
 const AM_TOUR = 'M ' + 'WWWW' + 'M ' + 'QWWEWWW' + 'M ' + 'TWWWWWWQ' + 'M ' + 'WWWWW' + 'M ';
+// --tour levelmap (2026-12-01, levels kept in VRAM by VCOPY): automap, stairs down and back up, automap again (the seen
+// cells of the main level must have survived the round trip), then down again (the lower level comes back from VRAM)
+const LM_TOUR = 'M ' + 'QWWY' + 'M ' + 'WTWY' + 'M ' + 'WTWY' + 'M ';
 const LEVEL_TOUR = 'QWWY' + 'WTWY' + 'WWWEWQWWWWWQWWEWWQW' + 'NWY' + 'TWY' + 'QWWEWWWWWWWQWY' + 'TWY' + 'EWWWWWWWQWWWWQWWWWWEWWWQWWWY' + 'WTWY';
 
 const args = process.argv.slice(2);
@@ -82,7 +85,7 @@ function spriteTour(map) {
   throw new Error('no path to the goblin area');
 }
 
-let KEYS = (opt('keys', opt('tour') === 'levels' ? LEVEL_TOUR : opt('tour') === 'automap' ? AM_TOUR : TOUR)).toUpperCase();
+let KEYS = (opt('keys', opt('tour') === 'levels' ? LEVEL_TOUR : opt('tour') === 'automap' ? AM_TOUR : opt('tour') === 'levelmap' ? LM_TOUR : TOUR)).toUpperCase();
 const STYLES = flag('styles');
 const STOPKEY = flag('stop');                           // --stop: RUN/STOP held down all the time (Kernal UDTIM: $91 = $7F after every scan, $F65D); the game must ignore it
 const STOPSCAN = 0xF65D;                                // rts of the Kernal keyboard scan, right after sta $91 (kernal 318020-05)
@@ -124,6 +127,7 @@ class Model {
     this.tile = W.mapAccess(map);
     this.am = null;                                     // automap (demo-vector): seen bits per cell, popup save area
     this.amc = map.content.slice();                     // content layer of the loaded DMP (AMDRAW marks bit 6, radius 1)
+    this.mi0 = 0;                                       // index of the current level (for its VRAM copy)
     this.vram = new Uint8Array(65536);
     for (const b of PAGES) frame(this.vram, b);
     this.vram.fill(15, 0x8000, 0x9000);                 // demo.bas line 100: VMF 32768,15,4096
@@ -178,7 +182,9 @@ class Model {
   level(L) {
     this.mi = L.tmap; this.map = this.maps[L.tmap][1]; this.tile = W.mapAccess(this.map);
     this.pos = L.tcell; if (L.tdir !== 255) this.dir = L.tdir;
-    this.amc = this.map.content.slice(); this.mark();    // the DMP is loaded again: seen bits start empty (7065 marks)
+    (this.amcs ||= {})[this.mi0] = this.amc;              // demo.bas 7010: the level left goes to VRAM (VCOPY) with its seen bits
+    this.amc = this.amcs[L.tmap] || this.map.content.slice(); this.mark();   // back from VRAM, or fresh from the disk (7065 marks)
+    this.mi0 = L.tmap;
     if (this.scene) { this.scene.mapW = this.map.width; this.scene.mapH = this.map.height; }
     const q = this.xy(this.pos);
     this.view(...this.render(q.x, q.y, this.dir, 0, true));
@@ -283,7 +289,7 @@ async function runVice(disk, boot, port, outdir) {
     const errAt = ev[0] | (ev[1] << 8);
     await m.bp(errAt);
     await m.bp(GETIN);
-    let i = -1, press = false, escArmed = false;
+    let i = -1, press = 0, escArmed = false, escWait = 0;          // press: scans left with the emulated RUN/STOP down
     for (;;) {
       let pc;
       try { [pc] = await m.go(); } catch (e) { if (e instanceof vs.Exited) return; throw e; }
@@ -298,18 +304,27 @@ async function runVice(disk, boot, port, outdir) {
       if (pc === SCAN_BIT) {                                                          // row 7 (Y = 56): column 7 = RUN/STOP down
         if (press) {
           const r = /\.;[0-9a-f]{4} ([0-9a-f]{2}) [0-9a-f]{2} ([0-9a-f]{2})/.exec(await m.cmd('r'));
-          if (parseInt(r[2], 16) === 56) { await m.cmd(`r a = ${(parseInt(r[1], 16) & 0x7f).toString(16)}`); press = false; }
+          if (parseInt(r[2], 16) === 56) { await m.cmd(`r a = ${(parseInt(r[1], 16) & 0x7f).toString(16)}`); press--; }
         }
+        continue;
+      }
+      if (escArmed && pc !== GETIN) {                             // --esc: watchpoint on NDX ($D0): a key was put in (or taken)
+        await m.cmd('bank ram00');
+        const nk = (await m.mem(0xD0))[0];
+        if (nk) { res.escbuf = await m.mem(0x34A, nk); m.send('quit\n'); return; }
         continue;
       }
       if (pc !== GETIN) continue;
       await m.cmd('bank ram00');
-      if (escArmed && press) continue;                            // --esc: wait until the Kernal has scanned the emulated press
-      if (escArmed) {                                             // --esc: the emulated RUN/STOP press has been scanned
-        const n = (await m.mem(0xD0))[0];
-        res.escbuf = n ? await m.mem(0x34A, n) : [];
-        m.send('quit\n');
-        return;
+      if (escArmed) {                                             // --esc: GETIN entry, before it takes a key: look at the buffer
+        const nk = (await m.mem(0xD0))[0];
+        if (nk || (press <= 0 && ++escWait > 50)) {              // a key arrived, or none 50 GETINs after the last emulated scan
+          res.escbuf = nk ? await m.mem(0x34A, nk) : [];
+          press = 0;
+          m.send('quit\n');
+          return;
+        }
+        continue;
       }
       if ((await m.mem(0xD0))[0]) continue;                       // a key is in the buffer: GETIN fetches it
       const [l0, l1] = await m.mem(0x3B, 2);
@@ -323,7 +338,8 @@ async function runVice(disk, boot, port, outdir) {
       await m.cmd('bank ram00');
       res.prompts.push({ i, cyc, show, vram: new Uint8Array(readFileSync(vramf)) });
       if (STOPKEY && i < 0) { const v = await m.mem(0x328, 2); res.stopvec = v[0] | (v[1] << 8); await m.bp(STOPSCAN); }   // held from the first prompt on (it would stop the boot)
-      if (ESCKEY && i < 0) { press = true; escArmed = true; await m.bp(SCAN_ANY); await m.bp(SCAN_BIT); continue; }
+      if (ESCKEY && i < 0) { press = 2; escArmed = true;   // held for 2 scans: one key (repeat starts much later)
+        await m.bp(SCAN_ANY); await m.bp(SCAN_BIT); await m.cmd('watch store 00d0'); continue; }
       i++;
       if (i >= GROUPS.length) { m.send('quit\n'); return; }
       const g = GROUPS[i];

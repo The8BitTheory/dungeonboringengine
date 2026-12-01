@@ -44,6 +44,8 @@ function sh(cmd, args) {
 // Bank 1 data area of the game (memory plan phase 3, review 2 S2): it starts right behind dbew.am, which the lib links
 // directly behind dbew.x (wlib.cfg AMAP); the frame buffer starts at $8000.
 const DATA_END = 0x8000;
+// VRAM slots for the levels' DMPs (VCOPY): free VRAM after the attributes of page 1, below the position-line font
+const VSLOT_BASE = 36864, VSLOT_END = 40960;   // $9000-$9FFF (demo.bas line 100 fills $8000-$8FFF)
 
 /** Builds all files; returns {disk, files, cfg, dwg, map}. */
 export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = false, nocolor = false, keys = null, disk: diskName = null, libs = true, sprites = true, trapexit = false, blitz = false, index = null } = {}) {
@@ -90,7 +92,10 @@ export function build({ view = join(HERE, 'view.toml'), out = OUT, nostyles = fa
     .split('\n').filter((l) => !(sprites ? l.startsWith('@N:') : l.startsWith('@S:'))).map((l) => l.replace(/^@[SN]:/, '')).join('\n');
   if (!/^650 data @links$/m.test(text)) throw new Error('demo.bas: line 650 (link table placeholder) missing');
   if (!/^16 @mem$/m.test(text)) throw new Error('demo.bas: line 16 (memory layout placeholder) missing');
-  text = text.replace(/^16 @mem$/m, `16 md=${mem.dmp}:mg=${mem.dwg}:ms=${mem.sw}`);
+  // VRAM slots of the levels (VCOPY, demo.bas 7010-7016): one DMP slot per level from 36864 ($9000, behind the area
+  // line 100 fills), below the font at 40960
+  if (VSLOT_BASE + maps.length * mem.dmpSlot > VSLOT_END) throw new Error(`VRAM level slots: ${maps.length} x ${mem.dmpSlot} bytes do not fit in ${VSLOT_BASE}-${VSLOT_END - 1}`);
+  text = text.replace(/^16 @mem$/m, `16 md=${mem.dmp}:mg=${mem.dwg}:ms=${mem.sw}:vb=${VSLOT_BASE}:vl=${mem.dmpSlot}`);
   text = text.replace(/^650 data @links$/m, linkData(maps));
   if (keys !== null) text = keyHook(text, keys);
   if (trapexit) {                                       // tests: an error ends the emulator through the debug cartridge: exit code = BASIC error number (9000) or 100 + a / ds (9100)
