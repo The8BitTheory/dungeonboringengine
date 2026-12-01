@@ -231,7 +231,7 @@ node demo/build.js [--out DIR] [--no-disk] [--budget] [--blitz]
 | `node test/sim/run_sim.js`, `node test/sim/run_crawl.js` | the 6502 engine in sim65 against the reference | ≈ 49 s, ≈ 5 s |
 | `node test/vice_view.js`, `vice_demo.js`, `vice_zp.js`, `vice_vclprof.js` | the engine in VICE | 15–40 s |
 
-Which tests a change needs: `AGENTS.md`. The goldens in `tools/js/test/golden/` are frozen results of the Python reference (last commit with it: `e4a044f`); an intended format change updates them together with the change.
+Which tests a change needs: `docs/testing.md`. The goldens in `tools/js/test/golden/` are frozen results of the Python reference (last commit with it: `e4a044f`); an intended format change updates them together with the change.
 
 ## 9. Troubleshooting
 

@@ -18,7 +18,8 @@ Build: `node demo-vector/build.js --blitz` (every build from the command line ge
 runnable d81 with the index in its name). Test: `node wire/test/vice_demo.js --game demo-vector --blitz --sprites --styles`
 (key tour, both VRAM pages compared with the model, ms per animated key; `--z64k --shots DIR --at 0,11,22` for screenshots).
 The test's goblin model reads the routes from `demo.bas` (DATA lines 620–630); game logic that changes the goblins or the
-map at run time needs the test model extended along with it. `--tour levels`: a tour through all level links (ladder down
+map at run time needs the test model extended along with it. Keys are read only in lines 2000 and 6950 (`gosub 6950`
+elsewhere): the key-hook build for Z64K replaces exactly these two `getkey`s, and `build.js` refuses any other. `--tour levels`: a tour through all level links (ladder down
 and back, stairs down and back, stairs up and back, ladder up and back); the test model changes the level as demo.bas does.
 
 Levels (2026-11-30): stairs are wall tiles (styles 5 down / 6 up of `view.toml`, user decision "A": a doorway; down: two
