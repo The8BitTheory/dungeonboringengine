@@ -1,7 +1,13 @@
 # dbew / demo-vector review: memory distribution (branch `vector-demo`, HEAD ce8e8c1, 2026-11-30)
 
 > Status (2026-12-01): analysis by Fable (read-only review), nothing implemented yet. Open questions are at the end;
-> the user has not decided them. The SETITEM finding (seen / marker bits cleared) was re-checked by the main agent.
+> the user has not decided them.
+>
+> **Correction by the main agent (2026-12-01):** A-minor-1 (SETITEM) is not a bug. The documented interface is
+> "X = content byte (item and automap bits)" (docs/formats.md, P6-engine.md 16); callers pass the bits themselves
+> (P7-crawl line 5500: `SYS3331,16,64` keeps bit 6). `engine/map.s` is shared with DBE, and `dbe0.2.lib` must stay
+> byte-identical (W1 decision D1). demo-vector does not call SETITEM. No change made; question 7 stays open as an
+> interface question.
 
 **LARGE RESTRUCTURING: no.** The code itself does not need to be rewritten or re-architected. What is needed is a
 re-layout: a handful of load addresses and `.segment` assignments (config level: `wlib.cfg`, `view.toml` `load`,
