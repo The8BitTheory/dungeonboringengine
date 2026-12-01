@@ -1,6 +1,6 @@
 # Vector demo game (demo-vector/README.md), started 2026-11-29 as a copy of the wireframe demo demo/wire/demo.bas (tag dbew-0.1).
 # Needs VDC-BASIC v3 (BOOT) for the frame around the view and dbe0.2.stub / dbew.lo (bank 0 $1300) / dbew.lib (bank 1 $9F40) /
-# dbew.ini (set-up loader, bank 1 $8000: INIT, MAPINIT, GEOMSET, SPRITESET; the first VIEW clears it, a later set-up loads it again).
+# dbew.ini (set-up loader, bank 1 $8000: INIT, GEOMSET, SPRITESET; the first VIEW clears it, a later set-up loads it again; MAPINIT is resident, a level change needs no loader).
 # dbew.x (bank 1 $2000-$3FFF, resident code: abyss, ladders, shades, ...) lies above the BASIC variables: line 1 ends them at $2000 (was $4000; $3800 until the ladders, $2C00 until 2026-12-01).
 # Runs in FAST (2 MHz) all the time (80 columns only). W3 sprites: lines marked @S: exist only in the build with goblins (build.js default, --nosprites removes them), lines marked @N:
 # only without. RUN/STOP does not break and types ESC (27, so VICE can keep its PC ESC -> RUN/STOP mapping): DBE keyboard
@@ -104,7 +104,7 @@
 # Level change to link lk: load the map and the set-up loader (the first VIEW cleared it), MAPINIT, SETPOS at the target;
 # goblins only on the main level (MAPINIT empties the object list); keys typed ahead are dropped
 7000 c=lp(lk):d=ld(lk):if d=255 then d=dr
-7010 mi=lt(lk):bload(m$(mi)),b1,u8:bload"dbew.ini",b1,u8:if ds<>0 then 9100
+7010 mi=lt(lk):bload(m$(mi)),b1,u8:if ds<>0 then 9100
 7020 f=1:x=0:y=0:p0=16384:p1=0:gosub 9500:if a<>0 then 9100
 7030 w=x:f=2:x=d:y=0:p0=c:p1=0:gosub 9500:if a<>0 then 9100
 7040 pc=c:dr=d:ox=-1:oy=-1:od=-1:poke 208,0

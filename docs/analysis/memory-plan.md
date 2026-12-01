@@ -47,6 +47,9 @@ game decision of its own (not part of this plan). M5 (MAPINIT resident) still re
 - **Phase 1 (M3) done** (build 026): XTRA `$2000–$3FFF`, 3 496 bytes free; tests and timings unchanged (W1 spec
   "Memory plan phase 1").
 
+- **Phase 2 (M4 + M5) done** (build 027): CODE 1 803 bytes free, XTRA 1 042, loader 1 257; level change loads only the
+  DMP (W1 spec "Memory plan phase 2").
+
 ## Phases
 
 Each phase is its own commit with a numbered demo build.

@@ -135,7 +135,7 @@ Like DBE (`docs/formats.md`); different or new:
 | 15 | `SCREENSET` | P0 = VRAM page 0, P1 = VRAM page 1, X = page shown now (0/1); W5: P2 / P3 = attribute area of page 0 / 1 (R20/R21 value, used only with a colour DWG) | A = 0; page extents reset |
 | 9, 13, 14 | – | – | A = 255 (W3: `SPRITESET` for monochrome sprites) |
 
-**Set-up functions** (since 2026-11-29, section "Set-up loader"): 0 `INIT`, 1 `MAPINIT`, 9 `SPRITESET` and 12 `GEOMSET`
+**Set-up functions** (since 2026-11-29, section "Set-up loader"; MAPINIT resident since 2026-12-01): 0 `INIT`, 9 `SPRITESET` and 12 `GEOMSET`
 are code of the loader file `dbew.ini` (bank 1 `$8000`) and exist only while it is resident, i.e. from its `BLOAD` until
 the first `VIEW` (which clears `$8000–$9F3F`). Without it they return A = 8 (`E_NOLDR`), X = Y = 0, and change nothing;
 the other functions (including `SCREENSET` and `ITEMSET`) are always there. A later set-up loads `dbew.ini` again.
@@ -174,9 +174,9 @@ branch. `GEOMSET` rejects a DWG of the other mode with A = 7 (`E_MODE`).
 | `dbe0.2.stub` (DBE) | 0 `$0D00-$0DDC` | CODE | 221 | stub, calls the lib in bank 1 |
 | `dbe0.2.keys` (DBE, optional) | 0 `$0F90-$0FF5` | CODE | 102 | keyboard helper, section "RUN/STOP ignored, RUN/STOP types ESC" |
 | `dbew.lo` | 0 `$1300-$1BB0` | LOW | 2 225 | version byte, build id, render inner loops; common RAM, runs with I/O on or off |
-| `dbew.x` | 1 `$2000-$3257` | XTRA | 4 696 | resident code: abyss, ladders, shades, SETCELL / SETITEM; INIT checks its signature |
+| `dbew.x` | 1 `$2000-$3BED` | XTRA | 7 150 | resident code: abyss, ladders, shades, map functions incl. MAPINIT, MOVE, SCREENSET, VIEW head, animpose, `rpose`, `w2pose`; INIT checks its signature |
 | `dbew.am` (optional) | 1 `$5800-$5C46` | AMAP | 1 095 | automap module, section "Automap module dbew.am" |
-| `dbew.ini` | 1 `$8000-$8799` | LDR | 1 946 | set-up loader (INIT, MAPINIT, GEOMSET, SCREENSET, SPRITESET); lies in the frame buffer until the first `VIEW` clears it |
+| `dbew.ini` | 1 `$8000-$84E8` | LDR | 1 257 | set-up loader (INIT, GEOMSET, SPRITESET; MAPINIT resident since build 027); lies in the frame buffer until the first `VIEW` clears it |
 | `dbew.lib` | 1 `$9F40-$DFC0` | XFERX, XFER, CODE | 4 256 + 783 + 11 201 (+ fill) | main code, load address `$9F40` |
 | (no file) | 1 `$E000-$F40F` | WBSS, WTAB | 2 024 + 3 088 | variables and tables, cleared / built by INIT |
 
@@ -197,7 +197,7 @@ id at `$9600 … $9B00`, the kept faces (11 × 48 bytes) at `$9C00–$9E0F`, the
 buffer and `$9600–$96FF`); **at set-up the area holds the loader `dbew.ini`** from `$8000`, section "Set-up loader".
 Layout of `dbew.lib`: `$9F40–$AFDF` segment XFERX (transfer `xfer.s`, the mode file, quarter-square multiply; runs with
 I/O on or off, bank 1 RAM below `$C000`), `$B000` entry (segment XFER, entry then W4 render code, until `$B3FF`), from
-`$B400` CODE (`$D000–$DFC0` lies under I/O, the lib runs with `$FF00 = $7F`). Variables `$E000–$E7FF` (incl. page
+`$B400` CODE (`$D000–$D8F4` lies under I/O, the lib runs with `$FF00 = $7F`). Variables `$E000–$E7FF` (incl. page
 extents and row masks, read with I/O on), tables `$E800–$F40F` (W buffer, id buffer, row table, tile tables; since W5
 the double build has MAXNC = 320 and keeps the colour RAM, lb8/hb8 and chi there too, see "Depth colours (W5)"), item
 list of the cell loop (W3) `$F410–$F4FF`, quarter squares `$F500–$F8FF`, sprite list `$F900–$FBFF`, blit shift tables R
@@ -243,7 +243,7 @@ lib call**; rows marked "lib-visible" lie there, BASIC text and VDC-BASIC above 
 | Range | Owner / content | Used | Free |
 |---|---|---|---|
 | `$0400–$1FFF` | BASIC variables, arrays, strings (`poke 58,32`); not visible to the lib | about 3 030 (measured 2026-12-01: variables + arrays 1 259, string peak 1 767) | about 4 100 |
-| `$2000–$3FFF` | `dbew.x` (XTRA, `$2000–$3257`) | 4 696 | 3 496 |
+| `$2000–$3FFF` | `dbew.x` (XTRA, `$2000–$3BED`) | 7 150 | 1 042 |
 | `$4000–$47FF` | DMP `demo.dmp` (`$4000–$4313`); `up.dmp` / `down.dmp` (288 each) load to the same address | 788 | 1 260 |
 | `$4800–$57FF` | sprite set `goblin.sw` (`$4800–$53AF`) | 2 992 | 1 104 |
 | `$5800–$5FFF` | `dbew.am` (AMAP, `$5800–$5C46`: code, glyph table, nibble table, variables) | 1 095 | 953 |
@@ -252,7 +252,7 @@ lib call**; rows marked "lib-visible" lie there, BASIC text and VDC-BASIC above 
 | `$9600–$9F3F` | W4 buffers (`$9600–$9F0F`: 6 × 256 per column, kept faces, VM2 / LVM) | 2 320 | 48 |
 | `$9F40–$AFFF` | XFERX (`$9F40–$AFDF`): transfer, attributes, `qmul16`, blit, colour, floor, thick edges | 4 256 | 32 |
 | `$B000–$B3FF` | XFER (`$B000–$B30E`): entry, W4 render code | 783 | 241 |
-| `$B400–$DFFF` | CODE (`$B400–$DFC0`); `$D000–$DFC0` lies under I/O | 11 201 | 63 |
+| `$B400–$DFFF` | CODE (`$B400–$D8F4`, render only); `$D000–$D8F4` lies under I/O | 9 461 | 1 803 |
 | `$E000–$E7FF` | WBSS variables (`$E000–$E7E7`) | 2 024 | 24 |
 | `$E800–$F40F` | WTAB: `wl` / `idb` / `wh` 3 × 320, colour RAM 192, `rowl` / `rowh` 2 × 200, tile tables 3 × 256, `lb8` / `hb8` / `chi` 3 × 256 | 3 088 | 0 (about 28 unused inside) |
 | `$F410–$F4FF` | item list of the cell loop (80 × 3) | 240 | 0 |
@@ -2197,3 +2197,21 @@ INIT hung). Free in XTRA: 3 496 bytes (was 424). The sim65 layout is unchanged (
 wlib.s, line 1 of demo-vector/demo.bas and demo/wire/demo.bas, vice_wire.js. Tests: vice_demo demo-vector Blitz! default
 72/72 (mean 381 ms per animated key, unchanged), `--tour levels` 83/83 (502 ms, unchanged), `--tour automap` 35/35,
 interpreted 72/72, reference demo demo/wire Blitz! 72/72; vice_wire `--mode full --plain` all equal.
+
+## Memory plan phase 2: cold code to XTRA, MAPINIT resident (2026-12-01, build 027)
+
+Memory plan M4 + M5. Segment switches only (no code changed), checked by a read-only analysis (no fall-through or short
+branch across the boundaries): to `COLDSEG` (= XTRA in the real lib, LIBCODE in the sim65 build, whose WXTRA is only
+5 KB) moved `rpose` + `neg8` (525 bytes) and `w2pose` (169) of render.s, the map functions of engine/map.s (`cell_range`
+... `f_itemset`, `.ifdef WIRE` segment lines only; `dbe0.2.lib` md5 unchanged), `w_move`, `w_screenset`, `f_view`,
+`animpose`, and from the loader MAPINIT with `mtiles` / `offtab`, the helpers `p0_zp0` ... `addtab`, `eqtab` and
+`e_format`. `functab` entry 1 points to `f_mapinit` directly; the loader table entry 1 is 0. Double build: CODE
+`$B400–$D8F4` (1 803 bytes free, was 63), XTRA `$2000–$3BED` (1 042 free), dbew.ini 1 257 bytes (was 1 946); hires CODE
+`$24A9`, XTRA `$1BF0`. demo.bas line 7010 no longer loads dbew.ini at a level change (only the DMP). vice_demo.js:
+the interpreted build now also counts the level question (line 6950) as a prompt, so `--tour levels` runs interpreted.
+Tests: sim_view (`--full --no-cycles --only demo-styled-col-spr`, loader check now expects MAPINIT = 0 without the
+loader) all ok; sim_amap all equal; vice_demo demo-vector Blitz! default 72/72 (mean 381 ms per animated key,
+unchanged), levels 83/83 (502 ms, unchanged), automap 35/35, interpreted default 72/72 and levels 83/83, reference demo
+72/72, `--esc` ok; vice_wire `--mode full --plain` all equal. Level change (key Y of the question to the next prompt:
+DMP load, MAPINIT, SETPOS, VIEW) in VICE now 233–384 ms (8 changes, Blitz!); the recorded 400–550 ms (a3af4c9) were
+taken before the question popup existed and measured the move key, so they are not directly comparable.

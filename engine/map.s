@@ -8,11 +8,12 @@
 ; argx, argy, t0-t3, acc, val, ptrs (map_cells, map_cont, map_tiles, map_ev), map_ok ... map_auto, pos, vdir,
 ; px, py, itemtab, itemn and the tile tables tpl, tph, tsm (256 bytes each; mtiles fills them).
 ; Variable order matters: MAPINIT copies header bytes 6-11 to map_ne (map_ne, pos, vdir, map_out).
-; WIRE: the set-up helpers (p0_zp0 ... addtab) and MAPINIT (with mtiles) lie in the loader dbew.ini (segment LDRSEG of
+; WIRE: the set-up helpers (p0_zp0 ... addtab), MAPINIT (with mtiles) and the other map functions lie in COLDSEG (dbew.x,
+; resident; memory plan phase 2, 2026-12-01); before they were in the loader dbew.ini (segment LDRSEG of
 ; wire/wlib.s, docs/specs/W1-wireframe.md "Set-up loader"); the rest stays in LIBSEG.
 
 .ifdef WIRE
-        .segment LDRSEG
+        .segment COLDSEG
 .endif
 p0_zp0: lda     P0              ; ZP0 = P0
         sta     ZP0
@@ -95,7 +96,7 @@ addtab: sta     t3
         rts
 
 .ifdef WIRE
-        .segment LIBSEG
+        .segment COLDSEG
 .endif
 .ifndef WIRE
 ; Pool (3.2): U = acc, base = P1. C = 1: violation
@@ -227,7 +228,7 @@ calcxy: lda     pos
 
 ; ---------------------------------------------------------------- 1 MAPINIT
 .ifdef WIRE
-        .segment LDRSEG
+        .segment COLDSEG
 .endif
 f_mapinit:
         lda     #0
@@ -469,7 +470,7 @@ mtiles: lda     map_tiles
 ; Table of the offset check: addend (byte index from map_wh), left shift, header offset of the sum
 offtab: .byte   0,0,14, 0,0,16, 2,3,18, 4,2,20
 .ifdef WIRE
-        .segment LIBSEG
+        .segment COLDSEG
 .endif
 
 ; ---------------------------------------------------------------- 2 SETPOS
@@ -719,7 +720,7 @@ setl:   jsr     cell_range
         sta     (ZP0),y
         jmp     ok
 .ifdef WIRE
-        .segment LIBSEG
+        .segment COLDSEG
 .endif
 
 ; ---------------------------------------------------------------- 10 ITEMSET

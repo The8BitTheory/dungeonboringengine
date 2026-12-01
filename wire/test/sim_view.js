@@ -502,7 +502,7 @@ for (const mode of [0, 1]) {
   else console.log('W4: GEOMSET with openings and VW * VH > $1600 -> A = 6 ok');
 }
 // set-up loader (spec "Set-up loader"): the first VIEW clears $8000-$9F3F (frame buffer zero, loader gone); afterwards the
-// set-up functions INIT, MAPINIT, SPRITESET, GEOMSET return E_NOLDR = 8, the others work; a reloaded loader works again
+// set-up functions INIT, SPRITESET, GEOMSET return E_NOLDR = 8, the others work (MAPINIT is resident since 2026-12-01); a reloaded loader works again
 for (const mode of [0, 1]) {
   const dw = W.bakeDwg(W.parseWire(viewOf(mode ? 'demo-styled-col' : 'hires-styled-col-spr'))).content;
   const ldr = (await run(prgOf(mode), new Scene().dump(FB, 0x1F40), 0x1F40)).items[0].data;
@@ -520,7 +520,7 @@ for (const mode of [0, 1]) {
   if (firstDiff(fbAfter.subarray(0, vw), ref.bitmap, W.parseDwg(dw).vw)) errs.push('first VIEW frame');
   if (fbAfter.subarray(vw, 0x1600).some((b) => b)) errs.push('frame buffer area not cleared behind the frame');   // ($9600-: W4 buffers)
   const g = it.slice(6, 11).map((x) => x.a);
-  if (g.join() !== '8,8,8,8,0') errs.push(`without the loader GEOMSET/INIT/MAPINIT/SPRITESET/SCREENSET A = ${g} (want 8,8,8,8,0)`);
+  if (g.join() !== '8,8,0,8,0') errs.push(`without the loader GEOMSET/INIT/MAPINIT/SPRITESET/SCREENSET A = ${g} (want 8,8,0,8,0)`);
   if (it[11].a !== 0 || it[12].a !== 0 || String.fromCharCode(...it[13].data) === 'DBW') errs.push(`reloaded loader: GEOMSET A = ${it[11].a}, VIEW A = ${it[12].a}`);
   if (errs.length) { fails += errs.length; console.log(`FAIL ${name} build loader: ${errs.join('; ')}`); }
   else console.log(`${name} build: loader (first VIEW clears it, then E_NOLDR, reload works) ok`);

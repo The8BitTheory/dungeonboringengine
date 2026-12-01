@@ -313,7 +313,7 @@ async function runVice(disk, boot, port, outdir) {
       }
       if ((await m.mem(0xD0))[0]) continue;                       // a key is in the buffer: GETIN fetches it
       const [l0, l1] = await m.mem(0x3B, 2);
-      if (!BLITZ && (l0 | (l1 << 8)) !== 2000) continue;                    // not the prompt of demo.bas (line 2000)
+      if (!BLITZ && ![2000, 6950].includes(l0 | (l1 << 8))) continue;      // not a prompt of demo.bas (line 2000, level question 6950)
       const cyc = i >= 0 ? await vs.stopwatch(m) : 0;
       await m.cmd('bank ram01');
       const show = (await m.mem(lbl.pg_show, 1))[0];

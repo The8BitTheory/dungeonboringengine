@@ -58,7 +58,9 @@ camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASI
   (section "Levels" above). Ladder and shade code in dbew.x (now 5 KB at $2C00-$3FFF, BASIC variables end at $2C00). A
   ladder in view costs ≈ 45 000 cycles per frame (rails and rungs as plain runs); VICE sprite tour 378 ms per animated
   key (the ladder at 9,8 is in view on the tour).
-  A level change in VICE 400-550 ms (stairs) / 900-1230 ms (ladder: the step's frames too), disk loads included.
+  A level change in VICE 400-550 ms (stairs) / 900-1230 ms (ladder: the step's frames too), disk loads included (a3af4c9,
+  before the question popup). Since build 027 the change loads only the DMP (MAPINIT resident): 233-384 ms from the Y
+  answer to the next prompt.
 - Level question popup before every level change (Y/N, saved / restored by VDC block copies; spec "Level question
   popup"). Performance research of the same day, not built (spec "Pattern line cost, copyable patterns, fast
   horizontal lines" and "Pre-rendered pattern faces via VMC / VCL"): a fast horizontal line path (prototype, rejected),

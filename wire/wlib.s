@@ -61,6 +61,7 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
 .define LOWSEG "WLOW"            ; sim65: $1300 (wire/test/sim/wsim.cfg)
 .define LDRSEG "WLDR"            ; sim65: $8000 (wsim.cfg)
 .define XTRASEG "WXTRA"         ; sim65: $2C00 (wsim.cfg)
+.define COLDSEG "LIBCODE"       ; sim65: cold code with the rest (WXTRA is only 5 KB there)
 .define AMSEG "WAMAP"           ; sim65, only with SIM_AM (wire/test/sim_amap.js): $5800 (wsim.cfg)
 .else
 .define LIBSEG "CODE"
@@ -68,6 +69,7 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
 .define XFERXSEG "XFERX"
 .define LOWSEG "LOW"            ; bank 0 $1300-$1BFF (dbew.lo, loaded next to the stub): common RAM during every lib call
 .define LDRSEG "LDR"            ; bank 1 $8000-$9F3F (dbew.ini): set-up code, only until the first VIEW clears the area
+.define COLDSEG "XTRA"          ; cold code (per call / per frame), resident in dbew.x (memory plan phase 2)
 .define XTRASEG "XTRA"          ; bank 1 $2000-$3FFF (dbew.x): resident code (abyss, ladders, shades), below the BASIC variable end
 .define AMSEG "AMAP"            ; bank 1 $5800-$5FFF (dbew.am): automap module (optional)
 .endif
@@ -112,7 +114,7 @@ xtra_sig:.byte  "DBW", WBW_VERSION    ; dbew.x: same 6 bytes as entry+3 (INIT co
         .segment LDRSEG
 ldr_hdr:.byte   "DBW", WBW_VERSION
         .word   BUILD_ID
-        .word   f_init-1,     f_mapinit-1,  0, 0                    ; 0 INIT, 1 MAPINIT
+        .word   f_init-1,     0,            0, 0                    ; 0 INIT (1 MAPINIT is resident since 2026-12-01)
         .word   0, 0, 0, 0
         .word   0,            w_spriteset-1, 0, 0                   ; 9 SPRITESET
         .word   w_geomset-1                                          ; 12 GEOMSET
@@ -173,7 +175,7 @@ notimpl:
         rts
 
 functab:
-        .word   ldrcall-1,    ldrcall-1,    f_setpos-1,   w_move-1      ; 0 INIT, 1 MAPINIT (loader), 2 SETPOS, 3 MOVE
+        .word   ldrcall-1,    f_mapinit-1,  f_setpos-1,   w_move-1      ; 0 INIT (loader), 1 MAPINIT, 2 SETPOS, 3 MOVE
         .word   f_view-1,     f_cell-1,     f_setcell-1,  notimpl-1     ; 4 VIEW, 5 CELL, 6 SETCELL, 7 -
         .word   notimpl-1,    ldrcall-1,    f_itemset-1,  notimpl-1     ; 8 -, 9 SPRITESET (W3, loader), 10 ITEMSET, 11 -
         .word   ldrcall-1,    notimpl-1,    notimpl-1,    w_screenset-1 ; 12 GEOMSET (loader), 13 -, 14 -, 15 SCREENSET
@@ -276,13 +278,16 @@ f_init: ldy     #5              ; dbew.x loaded (signature = build of this lib)?
         jmp     ret0
 @nolo:  lda     #E_NOLO
         jmp     ret0
-e_format: lda   #E_FORMAT       ; (set-up functions only: MAPINIT, GEOMSET, SPRITESET)
+        .segment COLDSEG
+e_format: lda   #E_FORMAT       ; (MAPINIT, GEOMSET, SPRITESET)
         jmp     ret0
+        .segment LDRSEG
 e_mode: lda     #E_MODE
         jmp     ret0
         .segment LIBSEG
 
         .include "map.s"
+        .segment COLDSEG        ; w_move (memory plan phase 2)
 
 ; ---------------------------------------------------------------- 3 MOVE with animation state
 ; Before the move: position and direction kept in an_ox/an_oy/an_ov; after a successful move (X = 0) an_act =
@@ -579,7 +584,7 @@ w_spriteset:
 .endif
         jmp     ok
 
-        .segment LIBSEG
+        .segment COLDSEG        ; SCREENSET, VIEW head, animpose (memory plan phase 2)
 ; ---------------------------------------------------------------- 15 SCREENSET
 w_screenset:
         ldx     #7              ; P0, P1 pages, P2, P3 attribute areas (W5) -> pg0, pg1, ap0, ap1
@@ -703,12 +708,13 @@ animpose:
         .segment LIBSEG
 code_end:                       ; end of the resident CODE (INIT: P0; build check of the loader)
 
-        .segment LDRSEG
+        .segment COLDSEG        ; resident: MAPINIT uses it
 ; ---------------------------------------------------------------- header checks (chkeq)
 eqtab:
 mg_dmp: .byte   0,'D', 1,'M', 2,1, $FF
 mg_dwg: .byte   0,'D', 1,'W', 2,1, $FF
 mg_sw:  .byte   0,'S', 1,'W', 2,2, $FF       ; SW v2 (lines: w mask bytes, w data bytes)
+        .segment LDRSEG
 ldr_end:
         .assert ldr_end <= FB+FB_MAX, error, "loader dbew.ini larger than the frame buffer area"
         .segment LIBSEG

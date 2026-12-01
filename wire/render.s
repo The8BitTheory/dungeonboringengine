@@ -260,6 +260,7 @@ rc3 = *
 rclear_e:     rts
 
 ; ---------------------------------------------------------------- pose header, directions, map stepping
+        .segment COLDSEG        ; once per frame (memory plan phase 2)
 rpose:  lda     rb_pose         ; pose block = dwg + directory[pose]
         asl
         tay
@@ -469,6 +470,7 @@ neg8:   eor     #$FF
         clc
         adc     #1
         rts
+        .segment LIBSEG
 
 ; neighbour cell beyond side fside of the current cell (xc, yc, celld): A <> 0 (skip the face) if it is blocked (tsm bit 6:
 ; OCCLUDING and all four walls) or the cell is occluding and the neighbour a panel
@@ -2163,6 +2165,7 @@ vrce = *
 MAXDECO = 24
 
 ; style table, hz256, relevance mask of the cell loop (W1: OCCLUDING + wall, W2: any wall)
+        .segment COLDSEG        ; once per frame (memory plan phase 2)
 w2pose: ldx     #5              ; W3: row start of the cell loop (rfaces advances xr, yr, pr)
 :       lda     xr,x
         sta     xr0,x
@@ -2241,6 +2244,7 @@ w2pose_m:
         sta     rmk2+1
         rts
 
+        .segment LIBSEG
 ; A = style -> Z = 0 and ZP0 = pattern (byte 0 = number of lines) if the style has lines, else Z = 1
 haspat: beq     haspat_no
         cmp     nsty
