@@ -18,6 +18,9 @@ not the textured DBE). Decisions already made (2026-12-01):
 | U10 | Party, combat, weapon and player stats and the combat formulas are **BASIC** (template), not set in the editor. |
 | U11 | Own app (`tools/dbew-editor/`). Tile set **per map**; several maps may use the same one. |
 | U12 | Game data reach BASIC as **pre-filled arrays** (`m%(7)` instead of `peek(1234+7)`), section 9. |
+| U13 | The editor holds the **values** (extra fields); the build writes them into **predefined arrays** with fixed names (e.g. item stats: first index = item id, second = field: 0 damage, 1 armour, 2 price …). The engine's **loader fills them during engine init** (ideally the set-up loader, so no resident memory is lost); after init all arrays are filled; the documentation lists them. |
+| U14 | Pictures are separate files (referenced from the TOML); `game.bas` is a separate file and must compile with Blitz!. |
+| U15 | **Texts out of the program code** as far as possible: everything narrative or defined in the editor certainly; short texts in the code are acceptable. |
 
 Principles that hold for everything below:
 
@@ -188,10 +191,13 @@ compiled behind the fixed fields.
 
 ## 9. BASIC template and generated data
 
-- The editor's data become **pre-filled BASIC arrays** (U12): one array per field, index = record number, e.g.
-  `ih%(i)` (an item field), `mh%(m)` (monster HP), `in$(i)` (item name); the generated program part fills them at the
-  start and names the record numbers as constants where useful. Fields and arrays are listed in a generated comment
-  block. The DMPs stay as today. No ML for game logic; text output may use an ML / VDC-BASIC helper (screen).
+- The editor's data become **pre-filled BASIC arrays** (U12, U13) with fixed, documented names: per kind one integer
+  array, first index = record id, second = field (fixed fields first, then the extra fields in their editor order),
+  e.g. `is%(7,0)` = damage of item 7. The build writes the values into a resource file; **engine init** (the set-up
+  loader, ML) writes them into the arrays, so no `DATA` lines and no resident code are needed. The game reads plain
+  array elements. The DMPs stay as today.
+- **Texts** (U15): narrative and editor-defined texts live in a text resource (bank 1 data area or VRAM), not in the
+  program; BASIC shows a text by its number through an output helper (ML: screen access). No ML for game logic.
 - **Template `game.bas`**: the demo-vector program grows into the template: main loop and movement (today), event
   dispatcher (section 5), inventory and equipment screen, combat, character screen, shops, dialogs, save / load
   (party, flags, the levels from the VRAM slots). The game author changes rules there; the editor never writes BASIC
@@ -216,12 +222,9 @@ the generated BASIC with the existing VICE tests (`vice_demo.js` tours); a brows
 
 ## 11. Open questions
 
-1. **Stat values**: the editor holds the values (as extra fields: an item's `dmg`, a monster's `hp`), BASIC holds the
-   formulas (U10)? Or do the values live in BASIC too?
-2. **Pictures**: PNG files beside the TOML, referenced by path (proposed), or embedded in the TOML (base64)? `game.bas`
-   stays a separate file?
-3. **Filling the arrays** (U12): the BASIC variables end at `$2000` (about 7 KB for all variables, arrays and strings).
-   `DATA` + `READ` at the start costs the values twice (program and variables) and start time; loading a pre-built
-   array image (`bload` into the variable area) costs nothing extra but depends on the array layout of BASIC 7 and
-   Blitz! (prototype first). Long texts as strings fill the variable area fast; alternative: texts in the bank 1 data
-   area, printed by number.
+1. **Who creates the arrays**: the loader creates them itself in the BASIC array area (no `DIM` in `game.bas`, sizes
+   follow the data; proposed) or `game.bas` dimensions them with generated sizes and the loader only fills them? Both
+   need a prototype in BASIC 7 *and* Blitz! (array layout, where Blitz! keeps its variables).
+2. **Where texts appear**: message area below the view (40 lines free), popup over the view (as the level question), or
+   both? Item and monster names: also by number from the resource, or as string arrays filled by the loader (needs a
+   prototype: string descriptors pointing into the resource)?
