@@ -88,8 +88,10 @@ zp_a    = ZPB+0         ; free for render.s / xfer.s (16 bytes, see their header
         .word   LDR
         .segment "XTRAHDR"
         .word   XTRA_BASE
+.ifndef HIRES
         .segment "AMHDR"
         .word   AM_BASE
+.endif
 .endif
 LOW_BASE = $1300
 LOW_SIZE = $0900
@@ -204,8 +206,8 @@ e_noldr:lda     #E_NOLDR
 
 ; automap functions (X = 2 F, F = 17, 18): only with dbew.am at AM_BASE (signature and build = entry+3 ... entry+8)
         .segment XTRASEG
-.if .defined(SIM) .and (.not .defined(SIM_AM))
-amcall: lda     #E_NOAM
+.if .defined(HIRES) .or (.defined(SIM) .and (.not .defined(SIM_AM)))   ; no dbew.am: hires build (the module draws
+amcall: lda     #E_NOAM                                                 ; double-width glyphs), plain sim65 build
         jmp     ret0
 .else
 amcall: ldy     #5
@@ -705,7 +707,7 @@ animpose:
 
         .include "render.s"
         .include "xfer.s"
-.if (.not .defined(SIM)) .or .defined(SIM_AM)
+.if (.not .defined(HIRES)) .and ((.not .defined(SIM)) .or .defined(SIM_AM))
         .include "amap.s"
 .endif
 
@@ -835,7 +837,7 @@ xfer_end:
 xferx_end:
         .segment "WTAB"
 wtab_end:
-.ifdef SIM
+.if .defined(SIM) .or .defined(HIRES)
 BUILD_ID = (code_end + xtra_end + low_end + xfer_end + xferx_end + ldr_end + bss_end + wtab_end) & $FFFF
 .else
         .segment AMSEG

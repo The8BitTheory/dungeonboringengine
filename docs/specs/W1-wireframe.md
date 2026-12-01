@@ -2230,3 +2230,12 @@ goblin-sized sets do not fit next to this DWG). Found while testing: line 206 re
 DMP address (`peek(16394)`); a level change without its own target direction then took a wrong value; now `peek(md+10)`.
 Tests: vice_demo demo-vector Blitz! default 72/72 (381 ms), levels 83/83 (503 ms; level changes 235–385 ms), automap
 35/35, interpreted levels 83/83, `--esc` ok, reference demo 72/72; vice_wire all equal; sim_amap all equal.
+
+## Memory plan phase 4: clean-up (2026-12-01, build 030)
+
+The hires build no longer builds `dbew-h.am` (memory review M-minor-6: the module draws double-width glyphs): amap.s is
+not included with `-DHIRES`, AMHDR / AMAP are optional segments, AMINIT / AMDRAW return `E_NOAM` (10) in the hires
+lib; build.sh renames the `.am` file only if it exists. The double build is byte-identical (md5 of dbew.lib, .x, .am, .lo,
+.ini before / after). wlib.cfg comments: XFER also holds W4 render code without I/O; dbew.x holds the COLDSEG code; the
+fifth file and BUILD_ID. Tests: sim_view `--full --no-cycles --only hires-styled-col-spr` all ok; vice_wire `--mode
+full --plain` (hires, double, small) all equal; Z64K shots of demo-vector after 0, 11, 22 keys checked by eye.

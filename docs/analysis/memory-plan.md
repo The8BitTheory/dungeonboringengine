@@ -1,6 +1,7 @@
 # Memory plan for dbew / demo-vector (2026-12-01)
 
-Implementation plan for the memory review `memory-review.md` (Fable, 2026-11-30). Nothing implemented yet.
+Implementation plan for the memory review `memory-review.md` (Fable, 2026-11-30). Implemented 2026-12-01 (phases 0-4, builds
+025-030).
 
 ## User decisions (2026-12-01)
 
@@ -52,6 +53,10 @@ game decision of its own (not part of this plan). M5 (MAPINIT resident) still re
 
 - **Phase 3 (M1) done** (build 029): dbew.am `$4000`, data packed from `$4600`, 5 040 bytes free at the end; room for
   one more goblin-sized set, not for two (W1 spec "Memory plan phase 3").
+
+- **Phase 4 done** (build 030): no `dbew-h.am`, wlib.cfg comments, Z64K check. **Plan complete.** Result (double build):
+  CODE 1 803 bytes free (was 63), XTRA 1 042 (8 KB area), loader 1 257 bytes (was 1 946), bank 1 data area 5 040 bytes free in
+  one block (was 4 holes), level change without loading the loader; BASIC variables 7 168 bytes (about 3 KB used).
 
 ## Phases
 
