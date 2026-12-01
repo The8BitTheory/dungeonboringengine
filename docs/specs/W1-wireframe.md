@@ -2315,7 +2315,7 @@ after 1, 7, 15 keys checked. Cost: mean per animated key 381 -> 394 ms (default 
 ## Automap reveal made specific (2026-12-01, build 035)
 
 User request: the automap calculations may be specific and use concrete instead of general arithmetic and lookup tables.
-Measured in sim65 (`wire/proto` bench: 200 AMDRAW 0 x 0 calls on the demo map, minus the same scene without them; the
+Measured in sim65 (`node wire/proto/bench_amap.mjs`: 200 AMDRAW 0 x 0 calls on the demo map, minus the same scene without them; the
 harness overhead of one call is about 6 800 cycles, measured with mark radius 0): the generic `am_reveal` cost 28 100
 cycles per call, i.e. about 21 300 net (25 x `am_mul`, 25 x `tileflags`, a table walk for the rays, 16-bit helper
 calls). The specific version: one multiplication per call, the cell pointer walks by the forward / right steps (-W, +1,
