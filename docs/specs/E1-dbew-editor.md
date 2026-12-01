@@ -413,6 +413,88 @@ Tests (2026-12-01, e8cce64):
 - Note: with a forwarded X display (`DISPLAY` set by ssh -X) every headless Chrome start waits ≈ 16 s for its GPU
   process; `smoke.sh` unsets `DISPLAY` (`tools/web/smoke.sh` has the same delay, unchanged).
 
+### 10.3 E2 status (2026-12-01)
+
+Built (commits ca73b74 lib, 7a6a470 core / builder / template / models, c552400 editor on `vector-demo`):
+
+- **Project file** (5.1): `[texts.ID] text`, `[flags.ID] start`, typed `[[maps.ID.events]]` (`at`, `kind`, `trigger`,
+  `once`, `needs_flag`, `sets_flag`, the kind's fields by id). Schema, validation, compile and `game.res` are one module,
+  `tools/js/core/dbewres.js` (no DOM, no fs); `project.js` validates through it, writes the DMP records of the typed
+  events (`mapData`: type = kind code, param = local index), knows `text` / `flag` in `usedBy` / `rename` (and map
+  references of teleports, links and tile changes, tile names of tile changes), writes `changes` inline. Fields per kind:
+  text `text`; trap `damage = [min, max]`, `text`; teleport `map`, `to = [x, y]`, `dir` (N E S W keep); link the same +
+  `link` (stairs_down, stairs_up, ladder_down, ladder_up); switch `changes` (optional), `text`, needs `sets_flag`;
+  secret `changes`, `text`; lock `flag`, `text`; heal `amount`, `text`; basic `number`; `changes = [{ map, at, tiles =
+  [A, B] }]` (map default: the event's map).
+- **Conversion**: `node tools/js/cli/dbew-convert.js --e2 GAME.toml` (`toE2`; `convert()` applies it too): the type-128
+  pairs become `link` events with the explicit target of the former `links()`; the compiled link rows equal the DATA
+  lines 651-658 of build 041 (test). The E0 **enemy events** (type 1 at 12,1 / 13,2 / 15,5) were never read by
+  `demo.bas` (only MOVE's P2 pointed at them): they became placeholders `kind = "monster"` (`param` kept), not compiled
+  (not in the DMP, not in `ev%`) until E4; behaviour unchanged.
+- **game.res** (format in `dbewres.js` header): `"DR"`, version 1, 6 entries of 5 bytes (BASIC name, dimensions, max
+  index 1 / 2: one byte each), then the data in BASIC order; texts and map files as length + bytes + 2 spare bytes.
+  Arrays: `tx$`, `fl%`, `ev%(e, 0 … 10)`, `eo%`, `ch%(c, 0 … 3)`, `ma$` (5.1 table; p1 … p4 per kind: `dbewres.js`
+  `KINDS`; switch and secret wall have the text in p3, lock p1 flag, p2 text, heal p1 amount, p2 text). Texts are
+  shown in capitals (VMP font: codes 32 … 93 without `\`).
+- **Builder**: `game.res` packed behind the sprite set (`mr` in line 16 `@mem`); the `@links` DATA lines are gone (an old
+  program with them is refused). Layout of the demo (build 041 → now): DMP slot 788 → 816 (event records), sprite set
+  `$5CAC` → `$5CC8`, **game.res `$6878`, 830 bytes**, data end `$6BB6`, 5 194 bytes free to `$8000` (was 6 052); VRAM
+  level slots 3 × 816. BASIC variable memory of the arrays: 533 bytes (template arrays `sv cq% eq kc ke` ≈ 180 more; the
+  six float link arrays `lm … lq` and `m$` of E1 are gone).
+- **Lib**: F 21 **RESFILL** in `dbew.ini` (W1 section "RESFILL and game.res"): `dbew.ini` 1 259 → 1 758 bytes (LDR
+  `$8000-$86DB`), CODE + 2 bytes (functab); resident segments unchanged otherwise; `dbe0.2.lib` byte-identical (md5
+  `57dad504…`).
+- **Template** (`demo-vector/demo.bas`): line 42 `bload"game.res"`, 45 the fixed DIM line, 46 RESFILL, 47 template
+  arrays and `hp`; dispatcher 7100-7590 (enter events via MOVE P2 after the step's frames, SPACE = use on the cell in
+  front, once / needs / sets, kinds 7310-7390), message area 7450-7480 (bitmap lines 184-199 under the position line,
+  2 × 36 characters, broken at spaces), HP on the position line (9650; example rule: never below 1), door locks checked
+  before MOVE (7150, list of the level's locks from 7500), tile changes by SETCELL (7550; other levels on entry, 7520),
+  teleports (SETPOS, or the level change without question), links through the existing question / level change
+  (6900, 7000), BASIC hook 8500 (`bn`). Rules (reserved names, no CLR / RUN after init): template header and
+  `demo-vector/README.md`.
+- **Demo content** (`game.toml`): a sign (use, 0,10), a dart trap (4,10), a fountain (heal, use, 5,9), a pressure plate
+  (5,11, flag `plate`) and the magic barrier it opens (lock, 8,2), a secret wall (use, 9,4 → 9,4 and 10,4 corridor), a
+  teleport 1,14 → 17,7 into the corridor behind the new gate at 14,7, the BASIC hook (18,8), the teleport back (18,9 →
+  1,13), a once text (3,9), on the level above a lever (use, 9,5, flag `gate`) that opens / closes the gate at 14,7 of
+  the main level (applied when the player comes back).
+- **Editor**: inspector event forms (dropdowns, tile change rows, target cell picked in the grid), Texts and Flags tabs
+  (number, width check with a message-area preview, used by, rename / delete), grid markers per kind and dashed target
+  cells, problems with jumps to texts / flags / event cells, budget and limits with `game.res` (README there).
+
+Checks (problems panel and builder): references, ranges, kind rules (validate); ≤ 255 events per map, ≤ 256 events /
+texts / flags / changes in all, ≤ 8 events per cell and 8 locks per map (template), a text that does not fit the
+message area (warning), unused flags (warning), stairs links on walkable / ladder links on solid cells (warning), BASIC
+array bytes > 2 500 (warning).
+
+Deviations from 5.1 and decisions for review:
+
+- Switch / secret wall carry a text (p3); a switch may have no changes (it only toggles its flag: the pressure plate).
+- Door lock: blocks the step **before** MOVE (a blocked move, no sound, the lock's text); it takes no once / needs /
+  sets. Locks per level are listed at level entry (≤ 8), so a step costs one short loop only on levels with locks.
+- Link events need the trigger enter; on a solid cell (stairs) the blocked step finds them by a scan of the level's
+  events (7100), on a walkable cell (ladder) MOVE's P2 does.
+- Message area layout (2 lines directly under the position line, capitals, white) and HP on the position line ("HP nn",
+  never below 1) are a first proposal (user decision open). A message stays until the next successful move.
+- Monster placeholders (E0 enemies) are kept in the project and shown in the editor, not compiled.
+
+Tests (2026-12-01, 7a6a470 / c552400):
+
+- `cd tools/js && node --test test/project.test.js test/dbew-editor.test.js`: 30/30 (new: E2 upgrade = build 041 link
+  rows, toE2, compile arrays, game.res bytes, wrap / screen codes, layout with game.res, validation messages, rename /
+  usedBy of texts / flags / maps; DMP hashes of E2 recorded; DWG and sprite set still those of build 040).
+- `node wire/test/vice_resfill.js` and `--blitz`: PASS (all elements, string operations and garbage collection, new
+  scalars after the fill, assignment, error codes 1 / 12 / 13; game.res changed only in the spare bytes: interpreted 11
+  bytes, Blitz! 2).
+- `vice_demo.js --game demo-vector --blitz --sprites --styles`: default 72/72, `--tour levels` 83/83 (interpreted
+  83/83), `--tour levelmap` 21/21, `--tour automap` 35/35, `--burst 3` 25/25, `--sound` 72/72, **`--tour events`
+  178/178 (Blitz! and interpreted; also with `--sound`)**; the model now also compares the text rows (position line, HP,
+  message area) and the font at VRAM 40960. `sim_view.js --full --no-cycles --only demo-styled-col-spr` all ok,
+  `vice_wire.js --mode full --plain` all equal. `tools/dbew-editor/smoke.sh` ok.
+- Time per animated key, default sprite tour (Blitz!, VICE): 421 ms (E0 baseline 385 ms, f586c90). Measured on the same
+  build: without the gate at 14,7 396 ms, without gate and lock 391 ms: the template costs ≈ 6 ms per key, the lock check
+  on the main level ≈ 5 ms, the grating now visible on the tour ≈ 25 ms (more faces). Levels tour 514 ms (508), events
+  tour 508 ms (interpreted 887 ms).
+
 ## 11. Open questions
 
 none at the moment.

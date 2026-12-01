@@ -7,9 +7,9 @@ the model `tools/js/core/wire.js` (sim65 parity, see [AGENTS.md](../AGENTS.md)),
 
 | File | Content |
 |---|---|
-| `game.toml` | **all game data in one file** (since 2026-12-01, phase E0 of [docs/specs/E1-dbew-editor.md](../docs/specs/E1-dbew-editor.md), schema 2.1): `[game]` (title, start map, program, disk name), `[view]` (viewport, depth 4, camera_back 0.45, wall height 1.0, animation, wall styles, grey depth colours, thick edges, floor dots, ladders, abyss, `tile_seams` off), tile set `[tilesets.dungeon]` (shared by all maps), the levels `[maps.main]` (copy of `demo/demo.toml` with the abyss as walkable floor; stairs and ladders since 2026-11-30), `[maps.up]` and `[maps.down]` (the small levels above and below: two rooms each, each leads back to the main level), the goblin sprite set `[sprites.goblin]`. Read and written by `tools/js/core/project.js` (comments are kept); converted on 2026-12-01 from the former `map.toml`, `map-up.toml`, `map-down.toml`, `view.toml`, `goblin.toml` (`tools/js/cli/dbew-convert.js`, command in its header) |
+| `game.toml` | **all game data in one file** (since 2026-12-01, phase E0 of [docs/specs/E1-dbew-editor.md](../docs/specs/E1-dbew-editor.md), schema 2.1): `[game]` (title, start map, program, disk name), `[view]` (viewport, depth 4, camera_back 0.45, wall height 1.0, animation, wall styles, grey depth colours, thick edges, floor dots, ladders, abyss, `tile_seams` off), tile set `[tilesets.dungeon]` (shared by all maps), the levels `[maps.main]` (copy of `demo/demo.toml` with the abyss as walkable floor; stairs and ladders since 2026-11-30), `[maps.up]` and `[maps.down]` (the small levels above and below: two rooms each, each leads back to the main level), the goblin sprite set `[sprites.goblin]`, since E2 the texts `[texts.*]`, flags `[flags.*]` and typed events `[[maps.ID.events]]` (section "Events" below). Read and written by `tools/js/core/project.js` (comments are kept); converted on 2026-12-01 from the former `map.toml`, `map-up.toml`, `map-down.toml`, `view.toml`, `goblin.toml` (`tools/js/cli/dbew-convert.js`, command in its header) |
 | `art/goblin.png` | goblin picture (made by `demo/build.js` `makeGoblinPng`), referenced by `[sprites.goblin]` |
-| `demo.bas` | the game program (BASIC 7 + VDC-BASIC v3, calls the lib with `sys 3331,f,x,y`; `@S:` lines only with sprites) |
+| `demo.bas` | the game program and template (BASIC 7 + VDC-BASIC v3, calls the lib with `sys 3331,f,x,y`; `@S:` lines only with sprites; since E2 the event dispatcher, section "Events") |
 | `build.js` | thin wrapper around the generic builder `tools/js/cli/dbew-build.js` with `game.toml`: builds `build/demo-vector/vector-demo[-blitz]-NNN.d81` (`--blitz`, `--nosprites`, `--nostyles`, `--nocolor`, `--keys S`, `--out DIR`, `--no-index`); NNN = build index, counter in `.build-index` (not in git), also in the disk name; `--no-index` builds without consuming an index (comparison builds) |
 
 Build: `node demo-vector/build.js --blitz` (same as `node tools/js/cli/dbew-build.js demo-vector/game.toml --blitz`; every build from the command line gets the next index; always hand over a
@@ -26,10 +26,10 @@ Levels (2026-11-30): stairs are wall tiles (styles 5 down / 6 up, `[view.styles.
 slanted lines (light grey) to the top half of a passage (dark grey), up: steps (light grey) to the lower half of a passage
 (dark grey); the nearer line wins a shared colour cell); walking into them changes the level at once. Ladders are cells without walls
 with floor style 2 (ladder down, hatch in the floor) or ceiling style 2 (ladder up, hatch in the ceiling) (`[ladder]`,
-user decision "B": with rungs; spec "Ladders"); stepping onto one changes the level after the step. A link is an event of
-type 128 with the link number as parameter, once in each of two maps; the builder pairs them (`links` in `dbew-build.js`) and writes the table
-into demo.bas (DATA 650 ...): the target of stairs is their one walkable neighbour, facing away from them; the target of a
-ladder is the ladder cell itself, the direction stays. demo.bas 7000-7120: link lookup per step, level change =
+user decision "B": with rungs; spec "Ladders"); stepping onto one changes the level after the step. A link is a `link` event
+with its target (map, cell, direction or keep, link kind; since E2; until E1 a pair of type-128 events that the builder
+paired into DATA lines 650 ..., converted by `dbew-convert.js --e2` with the same targets: stairs lead to their one
+walkable neighbour, facing away from them; a ladder to the ladder cell itself, the direction stays). demo.bas 7000-7125: link of the blocked cell (stairs) or the enter event of the new cell (ladder), level change =
 `bload` of the DMP (all into the one DMP slot; MAPINIT is resident, no loader needed), MAPINIT, SETPOS, VIEW;
 goblins only on the main level (MAPINIT empties the object list); keys typed ahead are dropped. Before the change a
 popup asks (demo.bas 6900-6950, "GO DOWN?  (Y/N)" etc.; the covered area is saved and restored with VDC block copies;
@@ -38,10 +38,47 @@ need not agree (the links go by cell).
 
 Position line (2026-11-30, user request: feedback aid): below the view "X xx  Y yy  D" (cell and view direction), VDC
 character set packed to 8 rows at VRAM 40960 (VCS/VMP), only changed fields rewritten on both pages: +14 ms per key
-(the whole line every key cost 73 ms). vice_demo skips rows 166-199 of both pages (text not modelled).
+(the whole line every key cost 73 ms). Since E2 vice_demo models the text rows too (position line, HP, message area, font at 40960).
 
 Known constraints so far: at most 2 monsters; the look of the demo view (grey depth colours, thick near edges, depth 4,
 camera 0.45 cells behind the cell centre, wall height 1.0); Blitz! compiled BASIC.
+
+## Events (E2, 2026-12-01; docs/specs/E1-dbew-editor.md 5.1 / 10.3)
+
+Data: `[texts.ID]`, `[flags.ID]` and `[[maps.ID.events]]` in `game.toml` (edited in the dbew editor: inspector event
+forms, Texts and Flags tabs). The builder compiles them (`tools/js/core/dbewres.js`) into `game.res` (bank 1 behind the
+sprite set, `mr` in line 16) and into the DMPs (one record per event: type = kind code, param = local index).
+
+**Template rules** (`demo.bas`; keep them in a game built on it):
+
+- Engine init order: line 1 (`poke 57,0:poke 58,32:clr`), the libs, INIT, `bload"game.res"` (42), **the fixed DIM line
+  (45; never edit it, it runs once)**, RESFILL F 21 (46; in `dbew.ini`, so before the first VIEW), then the rest.
+- **No `CLR` and no `RUN` after line 1** (they delete the filled arrays; reloading would need line 45 + 46 again, and a
+  second DIM is REDIM'D).
+- **Reserved array names** (filled by RESFILL, never DIM them elsewhere or use the names for other data): `tx$(n)` texts,
+  `fl%(f)` flags (0 off, 1 on; the game changes them), `ev%(e,k)` events (k: 0 kind (0 = disabled), 1 trigger (1 enter,
+  2 use), 2 once, 3 needs flag, 4 sets flag (-1 none), 5 map, 6 cell, 7 ... 10 p1 ... p4), `eo%(m)` first event of map m
+  (`eo%(nm)` = number of events), `ch%(c,k)` tile changes (0 map, 1 cell, 2 tile A, 3 tile B), `ma$(m)` map files.
+  Assigning to a `tx$()` element is allowed.
+- Template variables: `hp` / `hm` hit points (example rule: traps and fountains, never below 1), `mf` message shown,
+  `cq%()` tile changes waiting for their level, `kc()` / `ke()` door locks of the level, `eq()` events of one cell,
+  `nm` maps, `nc` changes, `mh` map height, `eb` / `ne` DMP event records of the level, `bn` number of a BASIC event.
+- Dispatcher: after a successful step's final view the **enter** events of the new cell (MOVE P2 -> DMP records,
+  7200); **SPACE** runs the **use** events of the cell in front (7400); a step into a cell with a **door lock** whose flag
+  is off is blocked before MOVE (7150, shows the lock's text); disabled (`once` ran) and needs-flag-off events are
+  skipped; sets flag after the event (a switch toggles its flag instead). Kinds 7310-7390: text, trap (random damage),
+  teleport (SETPOS; another level: the level change without question), link (the level question 6900 and the level
+  change 7000), switch / secret wall (SETCELL now, changes for another level when it is entered, 7520), heal, BASIC
+  (**hook line 8500** with `bn` = the event's number: the game's own rules go there).
+- Message area: bitmap lines 184-199 under the position line, 2 lines of 36 characters (texts are broken at the last
+  space; the editor warns when a text does not fit), cleared by the next successful move; HP on the position line.
+- Demo events: sign (0,10, use from 1,10), dart trap 4,10, fountain 5,9 (use from 5,10), pressure plate 5,11 (flag
+  `plate`) opening the magic barrier at 8,2, secret wall 9,4 (use from 8,4), teleport 1,14 -> 17,7 behind the gate
+  14,7, BASIC hook 18,8, teleport back 18,9 -> 1,13, once text 3,9; level above: lever 9,5 (use from 8,5, flag `gate`)
+  opening the gate 14,7 of the main level. Test: `node wire/test/vice_demo.js --game demo-vector --blitz --sprites
+  --styles --tour events` (every kind, 178 prompts; `--dry` prints the model's path and messages).
+- Open (user decisions): look of the message area and the HP display, what happens at HP 0, the E0 enemy events kept as
+  `monster` placeholders until E4.
 
 ## State (2026-11-30, build 022)
 

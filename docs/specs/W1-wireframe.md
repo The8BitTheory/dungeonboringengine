@@ -138,9 +138,10 @@ Like DBE (`docs/formats.md`); different or new:
 | 12 | `GEOMSET` | P0 = DWG, P1 = origin (`$FFFF` = from the DWG; W5: the attribute offset always comes from the DWG) | A = 1 format, 6 frame buffer too large, 7 (`E_MODE`, dbew only) DWG mode does not match the lib build (double `dbew.lib`, hires `dbew-h.lib`) |
 | 15 | `SCREENSET` | P0 = VRAM page 0, P1 = VRAM page 1, X = page shown now (0/1); W5: P2 / P3 = attribute area of page 0 / 1 (R20/R21 value, used only with a colour DWG) | A = 0; page extents reset |
 | 9, 13, 14 | – | – | A = 255 (W3: `SPRITESET` for monochrome sprites) |
+| 21 | `RESFILL` (set-up loader, E2) | P0 = resource `game.res` in bank 1 | fills the arrays the program has dimensioned by name (section "RESFILL and game.res"); A = 0, X = number of arrays; A = 1 format, 12 (`E_NOARR`) an array is not dimensioned, 13 (`E_SHAPE`) other type / size, X = the entry |
 
-**Set-up functions** (since 2026-11-29, section "Set-up loader"; MAPINIT resident since 2026-12-01): 0 `INIT`, 9 `SPRITESET` and 12 `GEOMSET`
-are code of the loader file `dbew.ini` (bank 1 `$8000`) and exist only while it is resident, i.e. from its `BLOAD` until
+**Set-up functions** (since 2026-11-29, section "Set-up loader"; MAPINIT resident since 2026-12-01): 0 `INIT`, 9 `SPRITESET`, 12 `GEOMSET`
+and 21 `RESFILL` (E2) are code of the loader file `dbew.ini` (bank 1 `$8000`) and exist only while it is resident, i.e. from its `BLOAD` until
 the first `VIEW` (which clears `$8000–$9F3F`). Without it they return A = 8 (`E_NOLDR`), X = Y = 0, and change nothing;
 the other functions (including `SCREENSET` and `ITEMSET`) are always there. A later set-up loads `dbew.ini` again.
 
@@ -183,7 +184,7 @@ branch. `GEOMSET` rejects a DWG of the other mode with A = 7 (`E_MODE`).
 | `dbew.lo` | 0 `$1300-$1BB0` | LOW | 2 225 | version byte, build id, render inner loops; common RAM, runs with I/O on or off |
 | `dbew.x` | 1 `$2000-$3937` | XTRA | 6 456 | resident code: abyss, ladders, shades, map functions incl. MAPINIT, MOVE, SCREENSET, VIEW head, animpose (`rpose` / `w2pose` are in CODE again); INIT checks its signature; XTRA area `$2000-$7FFF`, AMAP follows it |
 | `dbew.am` (optional) | 1 `$3938-$3D7E` (right behind XTRA) | AMAP | 1 095 | automap module, section "Automap module dbew.am" |
-| `dbew.ini` | 1 `$8000-$84E8` | LDR | 1 257 | set-up loader (INIT, GEOMSET, SPRITESET; MAPINIT resident since build 027); lies in the frame buffer until the first `VIEW` clears it |
+| `dbew.ini` | 1 `$8000-$86DB` | LDR | 1 756 | set-up loader (INIT, GEOMSET, SPRITESET, RESFILL (E2; 1 257 bytes before); MAPINIT resident since build 027); lies in the frame buffer until the first `VIEW` clears it |
 | `dbew.lib` | 1 `$9F40-$DBAA` | XFERX, XFER, CODE | 4 256 + 783 + 10 155 (+ fill) | main code, load address `$9F40` |
 | (no file) | 1 `$E000-$F40F` | WBSS, WTAB | 2 024 + 3 088 | variables and tables, cleared / built by INIT |
 
@@ -2372,3 +2373,38 @@ it on (voice 3). Test: `vice_demo.js --sound` watches the stores to `$D40F` (voi
 turn) and compares the sounds per prompt with the model's successful moves (WSAD step, QET turn): default 72/72 (Blitz!
 and interpreted), `--burst 3` 25/25 (one sound per move also without frames), levels 83/83, levelmap 21/21; reference
 demo 72/72, sim_view all ok, vice_wire all equal. How it sounds is for the user to judge (not measured).
+
+## RESFILL and game.res (E2, 2026-12-01, commit ca73b74)
+
+Phase E2 of `docs/specs/E1-dbew-editor.md` (5.1, 10.3): texts, flags and events of the game reach BASIC as pre-filled
+arrays with fixed names (U12, U16 variant C of `docs/analysis/array-loader-prototype.md`). The builder writes them
+into **`game.res`** (`tools/js/core/dbewres.js`), packed into the bank 1 data area behind the sprite set (demo: `$6878`,
+830 bytes; `mr` in line 16); it stays there while the game runs (the string elements point into it, outside the string
+heap `FRETOP .. MEMSIZ` = below `$2000`).
+
+**Format** (PRG, load address from the builder; position independent): `+0` "DR", `+2` version 1, `+3` n arrays,
+`+4` n entries of 5 bytes: BASIC 7 name (integer: both bytes bit 7, string: the second), number of dimensions, max
+index 1, max index 2 (0 for one dimension); then the data of every array in entry order: integer elements hi, lo in BASIC
+order (first index fastest), string elements as length, text bytes, **2 spare bytes** (BASIC 7 adds the move distance
+to the back-link word there when the array area moves; Blitz! marks an overwritten element's old string there). The
+template's fixed DIM line reads the max indices with PEEK (`mr + 7 + 5 i`, `mr + 8 + 5 i`).
+
+**21 RESFILL** (`wire/wlib.s`, segment LDR): P0 = `game.res`. For every entry the array of that name is searched between
+ARYTAB (`$31`) and STREND (`$33`) in bank 1; type, number of dimensions and element counts (BASIC header: counts hi /
+lo, last dimension first) must match; integer elements are copied, string elements get (length, address of the text)
+descriptors; the data pointer moves over the texts. The BASIC variables (bank 1 `$0400-$1FFF`) lie under the lib's
+8 KB common RAM: RESFILL switches the common RAM to 1 KB (`$D506`, I/O on, interrupts off) for the fill and restores it.
+Zero page `ZP0` / `ZP1` only. Interpreted BASIC 7 and Blitz! (Blitz! keeps the BASIC 7 array layout; its compiled DIM
+sets the array slots, RESFILL never touches them). Rules for the program: the DIM line runs once after line 1's `CLR`
+and before RESFILL; no `CLR` / `RUN` afterwards; the names `tx$ fl% ev% eo% ch% ma$` are reserved.
+
+Size: `dbew.ini` 1 259 → 1 758 bytes (LDR `$8000-$86DB`; double build; hires `$8000-$86AC`): the loader table + 18 bytes
+(entries up to F 21), RESFILL ≈ 480 bytes; CODE + 2 bytes (functab entry 21 → `ldrcall`; CODE `$B400-$DC6C`, hires
+`$DB64`); XTRA, AMAP, XFER, XFERX, LOW unchanged (dbew.am stays at `$39FC`). `dbe0.2.lib` byte-identical.
+
+Tests: `node wire/test/vice_resfill.js [--blitz]` (real lib, `game.res` of `demo-vector/game.toml`, the template DIM line,
+every element checked against DATA generated from the compiled arrays, string operations and garbage collection, new
+scalars after the fill (interpreted: the array area moves), assignment to an element, error codes 1 / 12 / 13, only the
+spare bytes of `game.res` changed): PASS both modes (2026-12-01). The game uses it in every `vice_demo.js` tour of
+`demo-vector` (`--tour events` plays every event kind). `sim_view.js --full --no-cycles --only demo-styled-col-spr` all
+ok, `vice_wire.js --mode full --plain` all equal.
