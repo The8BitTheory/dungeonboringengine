@@ -21,6 +21,10 @@ Quick look without the folder picker (read only, saving downloads the file):
 screenshots): `tab=tiles` (also `texts`, `flags`), `sel=X0,Y0,X1,Y1` (select a rectangle), `amap=1` (automap overlay),
 `spr=1` (sprite on the selected cell), `test=edit` (the scripted interaction of `smoke.sh`).
 
+Online (GitHub Pages, https, so the folder picker works on any machine; the project folder is always the local one of
+the browser's machine): `https://the8bittheory.github.io/dungeonboringengine/tools/dbew-editor/`, the demo project
+read only with `?http=../../&open=demo-vector/game.toml`. The site is published with `tools/web/publish.sh`.
+
 Building the disk stays a command line step: `node tools/js/cli/dbew-build.js demo-vector/game.toml --blitz`.
 
 ## Keys
