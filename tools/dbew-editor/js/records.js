@@ -29,14 +29,13 @@ export class Records {
     const recs = pr.data[this.key] || {};
     const list = Object.keys(recs);
     if (!recs[this.sel]) this.sel = list[0] || null;
-    const head = el('tr', {}, ...(this.kind === 'text' ? ['#', 'id', 'text', 'lines', 'used'] : ['#', 'id', 'start', 'used']).map((h) => el('th', {}, h)));
+    const head = el('tr', {}, ...(this.kind === 'text' ? ['#', 'id', 'text', 'length', 'used'] : ['#', 'id', 'start', 'used']).map((h) => el('th', {}, h)));
     const rows = list.map((id, n) => {
       const r = recs[id], used = pr.usedBy(this.kind, id).length;
       const cls = id === this.sel ? 'active' : '';
       if (this.kind === 'text') {
-        const w = R.wrap(r.text ?? '');
         return el('tr', { class: cls, onclick: () => { this.sel = id; this.draw(); } }, el('td', {}, String(n)), el('td', {}, id),
-          el('td', { class: 'small' }, String(r.text ?? '')), el('td', { class: w ? '' : 'bad' }, w ? String(w.length) : 'too long'), el('td', {}, String(used)));
+          el('td', { class: 'small' }, String(r.text ?? '')), el('td', {}, String((r.text ?? '').length)), el('td', {}, String(used)));
       }
       return el('tr', { class: cls, onclick: () => { this.sel = id; this.draw(); } }, el('td', {}, String(n)), el('td', {}, id),
         el('td', {}, r.start ? 'on' : 'off'), el('td', {}, String(used)));
@@ -64,16 +63,16 @@ export class Records {
       ta.value = r.text ?? '';
       const prev = el('pre', { class: 'msgprev', id: 'text-preview' });
       const show = () => {
-        const w = R.wrap(ta.value), bad = [...ta.value].find((c) => R.petText(c) === null);
-        prev.textContent = w ? w.map((l) => l.toUpperCase().padEnd(R.MSG.cols)).join('\n') : `does not fit: ${R.MSG.lines} lines of ${R.MSG.cols} characters, broken at spaces`;
-        prev.classList.toggle('bad', !w || bad !== undefined);
+        const bad = [...ta.value].find((c) => R.petText(c) === null);
+        prev.textContent = ta.value.toUpperCase();
+        prev.classList.toggle('bad', bad !== undefined);
         info.textContent = `${ta.value.length} characters, ${ta.value.length + 3} bytes in game.res${bad !== undefined ? ` · ${JSON.stringify(bad)} cannot be shown` : ''}`;
       };
       const info = el('div', { class: 'small muted' });
       ta.oninput = show;
       ta.onchange = () => pr.set([...path, 'text'], ta.value);
       show();
-      kids.push(field('Text', ta), el('div', { class: 'field' }, el('span', {}, 'Message area'), prev), info);
+      kids.push(field('Text', ta), el('div', { class: 'field' }, el('span', {}, 'Preview'), prev), info);
     } else {
       const cb = el('input', { type: 'checkbox', checked: !!r.start, id: 'flag-start' });
       cb.onchange = () => pr.set([...path, 'start'], cb.checked);

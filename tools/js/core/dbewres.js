@@ -43,8 +43,6 @@ export const TRIGGERS = Object.freeze({ enter: 1, use: 2 });
 export const LINK_KINDS = Object.freeze(['stairs_down', 'stairs_up', 'ladder_down', 'ladder_up']);
 export const DIRS = Object.freeze(['N', 'E', 'S', 'W', 'keep']);
 const COMMON = ['at', 'kind', 'trigger', 'once', 'needs_flag', 'sets_flag'];
-/** Message area of the template (demo.bas): 2 lines of 36 characters below the view; texts are word wrapped into it. */
-export const MSG = Object.freeze({ cols: 36, lines: 2 });
 /** Limits (spec 8; one byte per max index in the game.res header, local event index = DMP param byte). */
 export const RLIMITS = Object.freeze({ eventsPerMap: 255, events: 256, texts: 256, flags: 256, changes: 256, maps: 255, perCell: 8, locksPerMap: 8, textLen: 255 });
 /** Order and BASIC names of the arrays in game.res. */
@@ -81,22 +79,6 @@ export function petName(s) {
     if (c >= 65 && c <= 90) return c + 128;
     return c;
   });
-}
-
-/** Lines of a text in the message area as the template wraps it (demo.bas 7400: a text longer than one line breaks at
- *  the last space within the first cols + 1 characters); null if it does not fit (more lines, or no space to break). */
-export function wrap(s, { cols = MSG.cols, lines = MSG.lines } = {}) {
-  const out = [];
-  let t = String(s);
-  while (t.length > cols) {
-    if (out.length >= lines - 1) return null;
-    const j = t.lastIndexOf(' ', cols);
-    if (j < 1) return null;
-    out.push(t.slice(0, j));
-    t = t.slice(j + 1);
-  }
-  out.push(t);
-  return out;
 }
 
 // ---------------------------------------------------------------------------------------------- validation
@@ -303,10 +285,6 @@ export function compile(p) {
   if (events.length > RLIMITS.events) error(`${events.length} events in all (game.res takes at most ${RLIMITS.events})`);
   if (changes.length > RLIMITS.changes) error(`${changes.length} tile changes in all (at most ${RLIMITS.changes})`);
   if (maps.length > RLIMITS.maps) error(`${maps.length} maps (at most ${RLIMITS.maps})`);
-  for (const id of texts) {
-    const t = p.texts[id]?.text;
-    if (typeof t === 'string' && !wrap(t)) warn(`texts.${id}: does not fit the message area (${MSG.lines} lines of ${MSG.cols} characters, broken at spaces)`, { text: id });
-  }
   const used = new Set(events.flatMap((ev) => [ev.row[3], ev.row[4], ev.kind === 'lock' ? ev.row[7] : -1]).filter((f) => f >= 0));
   flags.forEach((f, i) => { if (!used.has(i)) warn(`flags.${f}: not used by any event`, { flag: f }); });
   const arrays = {

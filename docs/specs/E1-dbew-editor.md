@@ -462,9 +462,9 @@ Built (commits ca73b74 lib, 7a6a470 core / builder / template / models, c552400 
   cells, problems with jumps to texts / flags / event cells, budget and limits with `game.res` (README there).
 
 Checks (problems panel and builder): references, ranges, kind rules (validate); ≤ 255 events per map, ≤ 256 events /
-texts / flags / changes in all, ≤ 8 events per cell and 8 locks per map (template), a text that does not fit the
-message area (warning), unused flags (warning), stairs links on walkable / ladder links on solid cells (warning), BASIC
-array bytes > 2 500 (warning).
+texts / flags / changes in all, ≤ 8 events per cell and 8 locks per map (template), unused flags (warning), stairs links on walkable / ladder links on solid cells (warning), BASIC
+array bytes > 2 500 (warning). No check of the message area: where and how texts appear is the game's BASIC
+(2026-12-02); the editor only previews the text generically.
 
 Deviations from 5.1 and decisions for review:
 

@@ -67,7 +67,7 @@ canvas { image-rendering: pixelated; display: block; }
 .pickhint { color: var(--accent); }
 #grid.picking { cursor: crosshair; }
 table.records td.bad, .msgprev.bad { color: var(--err); }
-.msgprev { font: 13px/1.25 var(--mono); background: #000; color: #fff; padding: 4px 6px; margin: 0; min-width: 37ch; }
+.msgprev { font: 13px/1.25 var(--mono); background: #000; color: #fff; padding: 4px 6px; margin: 0; max-width: 40ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .recform { min-width: 360px; max-width: 520px; }
 .users { margin: 0; padding-left: 16px; }
 .users li.link { cursor: pointer; text-decoration: underline dotted; }

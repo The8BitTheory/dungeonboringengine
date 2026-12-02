@@ -70,15 +70,14 @@ Keys other than Ctrl+S do nothing while a form field has the focus.
   tile: name (renaming updates every reference), index, wall style per face N E S W or the same on all faces, floor,
   ceiling, flags, automap glyph; **Add tile**, **Delete tile** (asks, lists the users). Preview: the tile alone in the
   3D view from its four sides.
-- **Texts tab** (E2): the texts (number = index of `tx$()` in the game, id, text, lines in the message area, users) and
-  the form of the selected one: id (renaming updates every event), text with a preview of the message area as the game
-  shows it (2 lines of 36 characters, capitals, broken at spaces; red when it does not fit or has a character the font
-  lacks), bytes in `game.res`, the events that use it (a click shows the cell); **Add text**, **Delete text** (asks,
+- **Texts tab** (E2): the texts (number = index of `tx$()` in the game, id, text, length, users) and
+  the form of the selected one: id (renaming updates every event), text with a generic preview (capitals as the font
+  shows them, red when a character is missing in the font; the layout on screen is the game's BASIC), bytes in `game.res`, the events that use it (a click shows the cell); **Add text**, **Delete text** (asks,
   lists the users).
 - **Flags tab** (E2): the flags (number = index of `fl%()`, start value, users), id, start value, users; add / delete.
 - **Problems** (bottom; the header badge counts them): `project.js` validate (with the events, texts and flags of
   `dbewres.js`), then the builder-level checks of `dbewlayout.js` (start map first, sprite sets, map warnings, lib and
-  template limits, events per cell / map, texts that do not fit, unused flags, link cells, bank 1 / VRAM overflow); a
+  template limits, events per cell / map, unused flags, link cells, bank 1 / VRAM overflow); a
   click on a problem with a place jumps to the map cell, the event's cell, the tile, the text or the flag.
 - **Budget**: the bank 1 data area as `dbew-build.js` packs it (one implementation: `tools/js/core/dbewlayout.js`):
   dbew.x, dbew.am (read from `build/wire/dbew.am` when the opened folder has it, else the estimate of the lib build

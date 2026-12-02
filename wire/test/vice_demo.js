@@ -36,6 +36,22 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import * as W from '../../tools/js/core/wire.js';
 import * as R from '../../tools/js/core/dbewres.js';
+
+/** Lines of a text in the message area of demo.bas (7400, 7450-7480: 2 lines of 36 characters, a longer text breaks at
+ *  the last space within the first 37 characters); null if it does not fit. Template only: the editor knows no layout. */
+export function wrap(s, cols = 36, lines = 2) {
+  const out = [];
+  let t = String(s);
+  while (t.length > cols) {
+    if (out.length >= lines - 1) return null;
+    const j = t.lastIndexOf(' ', cols);
+    if (j < 1) return null;
+    out.push(t.slice(0, j));
+    t = t.slice(j + 1);
+  }
+  out.push(t);
+  return out;
+}
 import { move } from '../../tools/js/core/move.js';
 import { amapDraw, amapReveal } from '../../tools/js/core/amap.js';
 import { encodePng } from '../../tools/js/core/io/png.js';
@@ -219,7 +235,7 @@ class Model {
 
   message(t) {
     if (typeof t === 'number') { if (t < 0) return; t = this.tx[t]; }
-    const lines = R.wrap(t);
+    const lines = wrap(t);
     if (!lines) throw new Error(`message does not fit: ${t}`);
     this.clearMsg();
     this.vmp2(14722, R.petText(lines[0]));

@@ -417,7 +417,7 @@ describe('events, texts, flags, game.res (dbewres.js, E2)', () => {
     const q = structuredClone(p);
     q.texts.hello.text = 'x'.repeat(40);
     q.flags.unused = { start: false };
-    assert.deepEqual(R.compile(q).problems.map((x) => x.msg), ['texts.hello: does not fit the message area (2 lines of 36 characters, broken at spaces)', 'flags.unused: not used by any event']);
+    assert.deepEqual(R.compile(q).problems.map((x) => x.msg), ['flags.unused: not used by any event']);
   });
   test('game.res bytes: header for the DIM line, integers hi / lo first index fastest, texts with 2 spare bytes', () => {
     const c = R.compile(P.parse(SMALL));
@@ -438,12 +438,9 @@ describe('events, texts, flags, game.res (dbewres.js, E2)', () => {
     const prg = R.resPrg(c, 0x6878);
     assert.deepEqual([...prg.slice(0, 2)], [0x78, 0x68]);
   });
-  test('texts: screen codes and the word wrap of the message area', () => {
+  test('texts: screen codes', () => {
     assert.deepEqual(R.petText('Ab 1!'), [65, 66, 32, 49, 33]);
     assert.equal(R.petText('a_b'), null);
-    assert.deepEqual(R.wrap('a sign: the lever upstairs opens the east gate.'), ['a sign: the lever upstairs opens the', 'east gate.']);
-    assert.equal(R.wrap('x'.repeat(37)), null);
-    assert.equal(R.wrap(`${'a '.repeat(30)}${'b '.repeat(20)}`), null);
   });
   test('layout: game.res behind the sprite set, in the budget; checks', () => {
     const p = P.parse(readFileSync(GAME, 'utf8'));

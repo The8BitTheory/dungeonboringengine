@@ -149,9 +149,6 @@ describe('layout and checks (dbewlayout.js)', () => {
     const r = structuredClone(p);
     r.maps.up.tiles = r.maps.up.tiles.replace('#..>', '#...');   // the stairs of a link event become floor
     assert.ok(L.checks(r, { resolve }).some((c) => /maps\.up: stairs_down link at 3,2 on a walkable cell/.test(c.msg) && c.at.map === 'up' && c.at.x === 3));
-    const t = structuredClone(p);
-    t.texts.sign.text = 'x'.repeat(40);
-    assert.ok(L.checks(t, { resolve }).some((c) => c.level === 'warning' && /texts\.sign: does not fit the message area/.test(c.msg) && c.at.text === 'sign'));
     const u = structuredClone(p);
     for (let i = 0; i < 9; i++) u.maps.main.events.push({ at: [2, 12], kind: 'text', text: 'sign' });
     assert.ok(L.checks(u, { resolve }).some((c) => c.level === 'error' && /9 events on cell 2,12/.test(c.msg)));
