@@ -3,7 +3,13 @@
 # dbew.ini (set-up loader, bank 1 $8000: INIT, GEOMSET, SPRITESET; the first VIEW clears it, a later set-up loads it again; MAPINIT is resident, a level change needs no loader).
 # dbew.x (bank 1 from $2000, about 6.5 KB: resident code incl. map functions; dbew.am and then the data DWG / DMP slot / sprite set follow directly behind it, addresses in line 16) lies above the BASIC variables: line 1 ends them at $2000 (was $4000; $3800 until the ladders, $2C00 until 2026-12-01).
 # Runs in FAST (2 MHz) all the time (80 columns only). W3 sprites: lines marked @S: exist only in the build with goblins (build.js default, --nosprites removes them), lines marked @N:
-# only without. RUN/STOP does not break and types ESC (27, so VICE can keep its PC ESC -> RUN/STOP mapping): DBE keyboard
+# only without; lines marked @I: only in the interpreted build (--blitz removes them).
+# The lib is called with the DBE keywords (B1, docs/dbebasic.md): DINIT, DMAP, DMOVE, DVIEW ... set the parameter block and
+# call the lib; DERR(0), DRX(0), DRY(0) give A, X, Y of the last call, DPAR(n) its P0 ... P3, DOBJ / DOBJN fill the object
+# list. Interpreted, the extension dbebasic (bank 0 $3800, lines 12-13) runs them; for Blitz! the builder converts them to
+# POKE / SYS / RREG first (tools/js/core/dbebasic.js), so the compiled program needs no extension. Keyword names are
+# reserved inside variable names too (no variable may start with DRX, DPAR, DOBJ ...), and za, zx, zy, z0 ... z9 belong to
+# the converter. RUN/STOP does not break and types ESC (27, so VICE can keep its PC ESC -> RUN/STOP mapping): DBE keyboard
 # helper dbe0.2.keys (bank 0 $0F90, engine/keys.s), line 21 sys 3984,3; 8995 restores the Kernal vectors (sys 3984,0) on quit
 # and errors. Every move is animated (MOVE P3 frames).
 # Bank 1: dbew.am right behind dbew.x, then DWG, DMP slot, sprite set, game.res packed (the builder writes the addresses into
@@ -14,26 +20,32 @@
 # (k: 0 kind (0 disabled), 1 trigger (1 enter, 2 use), 2 once, 3 needs flag, 4 sets flag (-1 none), 5 map, 6 cell,
 # 7 ... 10 p1 ... p4), eo%(m) first event of map m (eo%(nm) = all), ch%(c,k) tile changes (0 map, 1 cell, 2 tile A, 3 tile B),
 # ma$(m) disk file of map m. Engine init order: line 1 CLR, bload game.res (42), the fixed DIM line (45, never edit, runs
-# once), RESFILL F 21 (46, in dbew.ini: before the first VIEW). After that NO CLR and NO RUN (they delete the arrays).
+# once), RESFILL (DRES, 46, in dbew.ini: before the first VIEW). After that NO CLR and NO RUN (they delete the arrays).
 # Assigning to tx$() elements is allowed. Keys: W forward, S back, A/D sideways, Q/E turn, T turn around, SPACE use (the
 # cell in front), M automap, X quit. VRAM: page 0 at 0, page 1 at 16384 (640 x 200 bitmap each), attributes
 # (W5 depth colours, cell = 8 x 8 native pixels) of page 0 at 32768, of page 1 at 34816 (80 x 25 bytes each).
 1 poke 57,0:poke 58,32:clr:trap 9000
 2 if peek(dec("1c03"))<>dec("30") then print"needs vdc-basic v3 (run boot)":end
 10 print"wireframe demo ...":bank 0:fast:poke 2592,10
+# The DBE keywords (interpreted build only): load dbebasic after VDC-BASIC (it chains its hooks in front of VDC-BASIC's),
+# check its version byte ($3803 = v1.0; not through 9100, which reads DERR(0)) and install it (SYS 14336; RREG A 1 = it was
+# installed already, also fine)
+@I:12 bload"dbebasic",b0,u8:if ds<>0 or peek(dec("3803"))<>dec("10") then slow:print"needs dbebasic v1.0, ds=";ds:end
+@I:13 sys 14336
 16 @mem
 20 bload"dbe0.2.stub",b0,u8:bload"dbew.lo",b0,u8:bload"dbew.lib",b1,u8:bload"dbew.ini",b1,u8:bload"dbew.x",b1,u8:bload"dbew.am",b1,u8:bload"dbe0.2.keys",b0,u8:if ds<>0 then 9100
 21 sys 3984,3:ky=1
-30 sys 3328:rreg a,x,y:if a<>0 or x<>1 then 9100
+# DINIT: DRX(0) = lib version (dbew 1)
+30 dinit:if derr(0) or drx(0)<>1 then 9100
 40 bload"wire.dwg",b1,u8:if ds<>0 then 9100
 @S:41 bload"goblin.sw",b1,u8:if ds<>0 then 9100
 42 bload"game.res",b1,u8:if ds<>0 then 9100
 # The fixed DIM line of the template (E1 U16, variant C): max indices from the header of game.res (entry i at mr + 4 + 5 i,
-# max index 1 at + 3, max index 2 at + 4); then RESFILL (F 21, P0 = mr) fills the arrays by name (A = 12 / 13: an array is
-# missing / has another shape). nm maps, nc tile changes; sv() levels in VRAM, cq%() tile changes waiting for their level,
+# max index 1 at + 3, max index 2 at + 4); then RESFILL (DRES mr, F 21) fills the arrays by name (DERR(0) = 12 / 13: an
+# array is missing / has another shape). nm maps, nc tile changes; sv() levels in VRAM, cq%() tile changes waiting for their level,
 # eq() events of one cell, kc() / ke() door locks of the level (cell / event); hp / hm party hit points (example rule)
 45 bank 1:dim tx$(peek(mr+7)),fl%(peek(mr+12)),ev%(peek(mr+17),10),eo%(peek(mr+22)),ch%(peek(mr+27),3),ma$(peek(mr+32)):bank 0
-46 f=21:x=0:y=0:p0=mr:p1=0:gosub 9500:if a<>0 then 9100
+46 dres mr:if derr(0) then 9100
 47 bank 1:nm=peek(mr+22):nc=peek(mr+27)+1:bank 0:dim sv(nm-1),cq%(nc-1),eq(7),kc(7),ke(7):hm=20:hp=hm:oh=-1:mf=0
 # 640 x 200 bitmap with attributes (R25 bits 7, 6), 64 KB VRAM, both pages cleared, attributes white on black (the lib writes
 # those of the view), frame around the view (native x 16-303, y 16-159)
@@ -44,36 +56,38 @@
 110 rgo 25,192:disp 0:attr 32768:rgw 26,dec("f0")
 120 for pg=0 to 1:vdm 0,pg*16384,80:vdr 14,14,292,148,1:vdr 12,12,296,152,1:next
 125 vcs 40960,1,8:vmp 14082,"x":vmp 30466,"x":vmp 14088,"y":vmp 30472,"y":vmp 14112,"hp":vmp 30496,"hp":ox=-1:oy=-1:od=-1
-# MAPINIT (no working copy), GEOMSET (origin from the DWG), SCREENSET (pages 0 / 16384, attributes 32768 / 34816 in P2 / P3,
-# page 0 shown)
+# DMAP = MAPINIT (no working copy), DGEOM = GEOMSET (origin from the DWG), DSCREEN = SCREENSET (pages 0 / 16384, page 0
+# shown, attributes 32768 / 34816)
 # All levels to VRAM at the start (user request 2026-12-01: no disk loads in the game): each DMP once through the DMP slot
-# md to its VRAM slot vb + i * vl (VCOPY F 19, after line 100 cleared VRAM up to 40959), the main level (i = 0) last, it
+# md to its VRAM slot vb + i * vl (DVCOPY 0 = RAM to VRAM, after line 100 cleared VRAM up to 40959), the main level (i = 0) last, it
 # stays in md. The map files ma$() come from game.res (RESFILL, line 46).
 190 mi=0
 195 for i=nm-1 to 0 step -1:bload(ma$(i)),b1,u8:if ds<>0 then 9100
-196 if i>0 then f=19:x=0:y=0:p0=md:p1=vb+i*vl:p2=vl:gosub 9520:if a<>0 then 9100:else sv(i)=1
+196 if i>0 then dvcopy 0,md,vb+i*vl,vl:if derr(0) then 9100:else sv(i)=1
 197 next
-200 f=1:x=0:y=0:p0=md:p1=0:gosub 9500:if a<>0 then 9100
-205 w=x:mh=y:pc=peek(3072)+256*peek(3073):gosub 7500
+# DMAP: DRX(0) = width, DRY(0) = height, DPAR(0) = start cell
+200 dmap md:if derr(0) then 9100
+205 w=drx(0):mh=dry(0):pc=dpar(0):gosub 7500
 # start direction from the DMP header (byte 10 of the DMP at md); the program keeps it (turns of MOVE)
 206 bank 1:dr=peek(md+10):bank 0
-# AMINIT (automap module dbew.am): mode 1 = only cells seen, mark 255 = what the player sees (own row + 4 ahead, 2 left and right, no view through walls; AMDRAW 0 x 0 after every move marks them)
-207 f=17:x=1:y=255:p0=0:p1=0:gosub 9500:if a<>0 then 9100
-# SNDSET (2026-12-01): the lib plays a step / turn sound with the first view of every move (SID voice 3, built-in sounds)
-208 f=20:x=1:y=3:p0=0:p1=0:gosub 9500:if a<>0 then 9100
-210 f=12:x=0:y=0:p0=mg:p1=65535:gosub 9500:if a<>0 then 9100
-220 poke 3076,0:poke 3077,128:poke 3078,0:poke 3079,136:f=15:x=0:y=0:p0=0:p1=16384:gosub 9500:if a<>0 then 9100
-# SPRITESET (set 0 = goblin at ms; 255 = not in the lib yet: go on), 2 goblins (design: at most 2 monsters) with fixed routes (data 620-640) and the object
-# list ($0C50: count, $0C51: 6 bytes each: cell, set 0, direction $FF, phase (fc + g) and 3, sub-position centre) as in demo/demo.bas
-@S:221 f=9:x=0:y=0:p0=ms:p1=0:gosub 9500:if a<>0 and a<>255 then 9100
+# DAMINIT (automap module dbew.am): mode 1 = only cells seen, mark 255 = what the player sees (own row + 4 ahead, 2 left and right, no view through walls; AMDRAW 0 x 0 after every move marks them)
+207 daminit 1,255:if derr(0) then 9100
+# DSOUND (SNDSET, 2026-12-01): the lib plays a step / turn sound with the first view of every move (SID voice 3, built-in sounds)
+208 dsound 1,3:if derr(0) then 9100
+210 dgeom mg:if derr(0) then 9100
+220 dscreen 0,16384,0,32768,34816:if derr(0) then 9100
+# DSPRITES (SPRITESET: set 0 = goblin at ms; 255 = not in the lib yet: go on), 2 goblins (design: at most 2 monsters) with fixed
+# routes (data 620-640) and the object list (DOBJN count; DOBJ g, cell, set 0, direction 255, phase (fc + g) and 3, flags 4 =
+# sub-position centre) as in demo/demo.bas
+@S:221 dsprites 0,ms:if derr(0)<>0 and derr(0)<>255 then 9100
 @S:222 ng=2:dim rl(1),rt(1,15),gi(1)
 @S:223 for g=0 to ng-1:read rl(g):for i=0 to rl(g)-1:read x,y:rt(g,i)=y*w+x:next:next
-# route cells as low / high bytes once (rv, rh), the constant fields of the object list (set 0, direction $FF, sub-position 4)
-# once; per step only cell and phase change
-@S:224 dim rv(1,15),rh(1,15):for g=0 to ng-1:for i=0 to rl(g)-1:t=rt(g,i):rh(g,i)=int(t/256):rv(g,i)=t-256*rh(g,i):next
-@S:225 b=3153+6*g:poke b+2,0:poke b+3,255:poke b+5,4:next:poke 3152,ng:fc=0:gosub 3100
-230 sys 3331,4,0,0:rreg a,x,y:if a<>0 then 9100
-231 sys 3331,18,0,0
+# all fields of the objects once (flags 4 = sub-position centre; DOBJ leaves the fields it is not given as they are); per
+# step line 3100 sets cell, set, direction and phase
+@S:225 for g=0 to ng-1:dobj g,rt(g,0),0,255,0,4:next:dobjn ng:fc=0:gosub 3100
+# first view, automap marks (DAMDRAW 0 x 0)
+230 dview:if derr(0) then 9100
+231 damdraw 0,0
 235 gosub 9600:gosub 9650
 # Levels and links: link events (kind 4: p1 target map, p2 cell, p3 direction (255: keep), p4 kind 0 stairs down, 1 stairs
 # up, 2 ladder down, 3 ladder up). mi = current map; dx / dy = cell steps N E S W; pa$() / pb$() = the two lines of the
@@ -85,8 +99,8 @@
 630 data 6, 15,5, 16,5, 17,5, 18,5, 17,5, 16,5
 640 data "a staircase leads down.","go down?  (y/n)","a staircase leads up.","go up?  (y/n)"
 645 data "a ladder leads down.","climb down?  (y/n)","a ladder leads up.","climb up?  (y/n)"
-# Main loop: one key = one move, intermediate frames K = 1 ... P3, then the final view (K = 0). Keys typed ahead stay in the
-# Kernal keyboard buffer (10 keys, $0A20); a blocked move (X <> 0, e.g. against a wall) empties it; while keys wait, MOVE (the lib) makes a turn show every second frame
+# Main loop: one key = one move, intermediate frames K = 1 ... DPAR(3), then the final view (K = 0). Keys typed ahead stay in the
+# Kernal keyboard buffer (10 keys, $0A20); a blocked move (mx <> 0, e.g. against a wall) empties it; while keys wait, MOVE (the lib) makes a turn show every second frame
 2000 getkey k$
 2010 if k$="X" then 8990
 2015 if k$="M" then gosub 6800:goto 2000
@@ -96,23 +110,25 @@
 2100 if ac<0 then 2000
 # A step into a locked cell (door lock, kind 7: its flag is off) is blocked before MOVE like a wall (lb = 1, line 7150)
 2105 lb=0:if ac<4 and nk>0 then gosub 7150
-# A step into stairs (blocked, X = 1: the cell in front) with a link event: lk = event, the level changes at once (after
-# the question); e1 = first DMP event record of the new position (MOVE P2): its enter events run after the step's frames
-2110 if lb then x=1:poke 208,0:else sys 3331,3,ac,0:rreg a,x,y:if x<>0 then poke 208,0
-2111 lk=-1:e1=peek(3076)+256*peek(3077):if ac<4 and x=1 and lb=0 then gosub 7100:if lk>=0 then gosub 6900:if py then 7000
+# DMOVE: mx = DRX(0) = 0 moved / 1 blocked / 2 object (the later calls change DRX, so the program keeps it); DPAR(0) = new
+# position, DPAR(2) = first DMP event record of the new position, DPAR(3) = number of intermediate frames
+# A step into stairs (blocked, mx = 1: the cell in front) with a link event: lk = event, the level changes at once (after
+# the question); e1 = DPAR(2): the enter events of the new position run after the step's frames
+2110 if lb then mx=1:poke 208,0:else dmove ac:mx=drx(0):if mx<>0 then poke 208,0
+2111 lk=-1:e1=dpar(2):if ac<4 and mx=1 and lb=0 then gosub 7100:if lk>=0 then gosub 6900:if py then 7000
 2112 lk=-1
-@N:2113 if x<>0 then 2000
-@S:2114 if x=0 then pc=peek(3072)+256*peek(3073)
+@N:2113 if mx<>0 then 2000
+@S:2114 if mx=0 then pc=dpar(0)
 @S:2115 gosub 3000:gosub 3100
-2116 if x=0 then pc=peek(3072)+256*peek(3073):if ac>3 then dr=(dr+asc(mid$("312",ac-3,1))-48)and3
+2116 if mx=0 then pc=dpar(0):if ac>3 then dr=(dr+asc(mid$("312",ac-3,1))-48)and3
 # a message stays until the next successful move
-2117 if x=0 and mf then gosub 7480
+2117 if mx=0 and mf then gosub 7480
 # keys typed ahead (Kernal buffer, NDX 208 <> 0): no intermediate frames, only the final view of this move (2026-12-01)
-2120 n=peek(3078):if peek(208) or x then n=0
-2130 if n>0 then for k=1 to n:sys 3331,4,k,0:next
-# after the final view: the enter events of the new cell (line 7200); a link asks first (6900), a teleport to another
-# level (lj) changes the level without a question
-2140 sys 3331,4,0,0:sys 3331,18,0,0:gosub 9600:lj=0:if x=0 and ac<4 and e1<65535 then gosub 7200
+2120 n=dpar(3):if peek(208) or mx then n=0
+2130 if n>0 then for k=1 to n:dview k:next
+# after the final view and the automap marks (DAMDRAW 0 x 0: VRAM addresses kept, not needed for 0 x 0): the enter events of
+# the new cell (line 7200); a link asks first (6900), a teleport to another level (lj) changes the level without a question
+2140 dview:damdraw 0,0:gosub 9600:lj=0:if mx=0 and ac<4 and e1<65535 then gosub 7200
 2144 if lj then 7000
 2145 if lk>=0 then gosub 6900:if py then 7000
 2150 goto 2000
@@ -122,12 +138,12 @@
 @S:3010 for g=0 to ng-1:n=gi(g)+1:if n>=rl(g) then n=0
 @S:3020 if rt(g,n)<>pc then gi(g)=n
 @S:3030 next:return
-@S:3100 b=3153:for g=0 to ng-1:i=gi(g):poke b,rv(g,i):poke b+1,rh(g,i):poke b+4,(fc+g) and 3:b=b+6:next:return
-# Automap (2026-11-30): key M shows the map over the view on both pages (AMDRAW 18 x 18 cells = the view area 144 x 144,
+@S:3100 for g=0 to ng-1:dobj g,rt(g,gi(g)),0,255,(fc+g)and3:next:return
+# Automap (2026-11-30): key M shows the map over the view on both pages (DAMDRAW 18 x 18 cells = the view area 144 x 144,
 # bitmap 1282, attributes 162 of the page); the covered area is saved to free VRAM (49152 ... / 59520 ...) first and copied
 # back after any key; keys typed ahead are dropped
 6800 poke 208,0:for pg=0 to 1:mb=pg*16384+1282:mt=32768+pg*2048+162:vmc mb,49152+pg*5184,36,144,36,80:vmc mt,59520+pg*648,36,18,36,80
-6810 f=18:x=18:y=18:p0=mb:p1=mt:gosub 9500:if a<>0 then 9100
+6810 damdraw 18,18,mb,mt:if derr(0) then 9100
 6820 next:gosub 6950:for pg=0 to 1:mb=pg*16384+1282:mt=32768+pg*2048+162:vmc 49152+pg*5184,mb,36,144,80:vmc 59520+pg*648,mt,36,18,80:next:return
 # Level question (popup, 2026-11-30): keys typed ahead dropped; on both pages the covered area (bitmap lines 112-143,
 # byte columns 6-33, and its attribute cells) is saved to free VRAM (45056 ... / 47104 ...) with block copies, cleared,
@@ -139,25 +155,25 @@
 6940 for pg=0 to 1:b=pg*16384+8966:a=32768+pg*2048+1126:vmc pg*1024+45056,b,28,32,80:vmc pg*128+47104,a,28,4,80:next:return
 6950 getkey k$:return
 # Level change to link event lk (or, lk < 0, to level tm, cell c, direction d of a teleport): load the map (MAPINIT is
-# resident, no loader needed), MAPINIT, SETPOS at the target; goblins only on the main level (MAPINIT empties the object
+# resident, no loader needed), DMAP, DSETPOS at the target; goblins only on the main level (MAPINIT empties the object
 # list); keys typed ahead are dropped
 7000 if lk>=0 then tm=ev%(lk,7):c=ev%(lk,8):d=ev%(lk,9)
 7005 if d=255 then d=dr
-# levels kept in VRAM (VCOPY F 19, 2026-12-01): the DMP of the level left goes to its VRAM slot vb + mi * vl (line 16), a
+# levels kept in VRAM (DVCOPY, 2026-12-01; 0 = RAM to VRAM, 1 = VRAM to RAM): the DMP of the level left goes to its VRAM slot vb + mi * vl (line 16), a
 # level visited before comes back from there (seen cells, items kept); since 2026-12-01 line 195 puts every level there at
 # the start, the disk load (7016) is only the fallback
-7010 sv(mi)=1:f=19:x=0:y=0:p0=md:p1=vb+mi*vl:p2=vl:gosub 9520:if a<>0 then 9100
+7010 sv(mi)=1:dvcopy 0,md,vb+mi*vl,vl:if derr(0) then 9100
 7012 mi=tm:if sv(mi)=0 then 7016
-7014 f=19:x=1:y=0:p0=md:p1=vb+mi*vl:p2=vl:gosub 9520:if a=0 then 7020
+7014 dvcopy 1,md,vb+mi*vl,vl:if derr(0)=0 then 7020
 7015 goto 9100
 7016 bload(ma$(mi)),b1,u8:if ds<>0 then 9100
-7020 f=1:x=0:y=0:p0=md:p1=0:gosub 9500:if a<>0 then 9100
-7030 w=x:mh=y:f=2:x=d:y=0:p0=c:p1=0:gosub 9500:if a<>0 then 9100
+7020 dmap md:if derr(0) then 9100
+7030 w=drx(0):mh=dry(0):dsetpos c,d:if derr(0) then 9100
 7035 gosub 7500
 7040 pc=c:dr=d:ox=-1:oy=-1:od=-1:poke 208,0
-@S:7050 if mi=0 then poke 3152,ng:gosub 3100
-7060 sys 3331,4,0,0:rreg a,x,y:if a<>0 then 9100
-7065 sys 3331,18,0,0
+@S:7050 if mi=0 then dobjn ng:gosub 3100
+7060 dview:if derr(0) then 9100
+7065 damdraw 0,0
 7070 gosub 9600:goto 2000
 # Link event (kind 4) of the blocked cell in front (stairs: direction of action ac): lk = event, -1 none
 7100 s=(dr+asc(mid$("0231",ac+1,1))-48)and3:c=pc+dx(s)+dy(s)*w:if eo%(mi+1)=eo%(mi) then return
@@ -170,7 +186,7 @@
 7150 s=(dr+asc(mid$("0231",ac+1,1))-48)and3:c=pc+dx(s)+dy(s)*w
 7155 for i=0 to nk-1:if kc(i)=c then e=ke(i):if ev%(e,0) then if fl%(ev%(e,7))=0 then lb=1:t=ev%(e,8):gosub 7450
 7160 next:return
-# Enter events of the new position: the DMP event records from e1 (MOVE P2: cell lo / hi, kind, local index) while the
+# Enter events of the new position: the DMP event records from e1 (DPAR(2) of DMOVE: cell lo / hi, kind, local index) while the
 # cell is this one (records sorted by cell); global event = eo%(mi) + local index
 7200 nq=0:bank 1
 7205 a=eb+4*e1:if peek(a)+256*peek(a+1)=pc and nq<8 then eq(nq)=eo%(mi)+peek(a+3):nq=nq+1:e1=e1+1:if e1<ne then 7205
@@ -194,10 +210,11 @@
 # 2 trap: damage p1 ... p2 (random), text p3; example rule: the party's hit points hp (never below 1 in the demo)
 7320 d=ev%(e,7)+int(rnd(1)*(ev%(e,8)-ev%(e,7)+1)):hp=hp-d:if hp<1 then hp=1
 7322 gosub 9650:t=ev%(e,9):goto 7450
-# 3 teleport: map p1, cell p2, direction p3 (255 keep); another level: the level change of line 7000 (lj), no question
+# 3 teleport: map p1, cell p2, direction p3 (255 keep); another level: the level change of line 7000 (lj), no question;
+# this level: DSETPOS
 7330 tm=ev%(e,7):c=ev%(e,8):d=ev%(e,9):if d=255 then d=dr
 7332 q=nq:poke 208,0:if tm<>mi then lj=1:return
-7334 f=2:x=d:y=0:p0=c:p1=0:gosub 9500:pc=c:dr=d:rd=1:return
+7334 dsetpos c,d:pc=c:dr=d:rd=1:return
 # 4 link: the question and the level change at the main level (lines 2145, 6900, 7000)
 7340 lk=e:q=nq:return
 # 5 switch (lever: use, pressure plate: enter): toggles its sets flag; the changes p1 ... p1 + p2 - 1 get tile A (flag
@@ -238,13 +255,13 @@
 7505 nk=0:if eo%(mi+1)=eo%(mi) then 7520
 7510 for e=eo%(mi) to eo%(mi+1)-1:if ev%(e,0)=7 and nk<8 then kc(nk)=ev%(e,6):ke(nk)=e:nk=nk+1
 7515 next
-7520 for cc=0 to nc-1:if cq%(cc) then if ch%(cc,0)=mi then f=6:x=cq%(cc)-1:y=0:p0=ch%(cc,1):p1=0:gosub 9500:cq%(cc)=0
+7520 for cc=0 to nc-1:if cq%(cc) then if ch%(cc,0)=mi then dsetcell ch%(cc,1),cq%(cc)-1:cq%(cc)=0
 7525 next:return
-# Tile change cc to tile tt: on this level SETCELL now (rd: draw the view again), else when its level is entered (cq%)
+# Tile change cc to tile tt: on this level DSETCELL now (rd: draw the view again), else when its level is entered (cq%)
 7550 if ch%(cc,0)<>mi then cq%(cc)=tt+1:return
-7555 f=6:x=tt:y=0:p0=ch%(cc,1):p1=0:gosub 9500:rd=1:return
+7555 dsetcell ch%(cc,1),tt:rd=1:return
 # View again after a tile change or a teleport (no MOVE: no frames, no sound), automap marks, position line
-7590 sys 3331,4,0,0:sys 3331,18,0,0:gosub 9600:return
+7590 dview:damdraw 0,0:gosub 9600:return
 # BASIC hook (event kind basic, U3): bn = the event's number. The game's own rules go here (U10); example: number 1
 # shows a short text
 8500 if bn=1 then t$="a cold draught. (basic hook 1)":gosub 7455
@@ -253,10 +270,7 @@
 8995 if ky then sys 3984,0:ky=0
 8996 return
 9000 trap:gosub 8995:slow:print"?error";er;"in line";el:end
-9100 trap:gosub 8995:slow:print"load or setup error, ds=";ds;" a=";a:end
-9500 poke 3072,p0-256*int(p0/256):poke 3073,int(p0/256):poke 3074,p1-256*int(p1/256):poke 3075,int(p1/256)
-9510 sys 3331,f,x,y:rreg a,x,y:return
-9520 poke 3076,p2-256*int(p2/256):poke 3077,int(p2/256):goto 9500
+9100 trap:gosub 8995:slow:print"load or setup error, ds=";ds;" a=";derr(0):end
 # Position line below the view (both pages, line 176): "X xx  Y yy  D", only the fields that changed (a VMP character is
 # a blit: the whole line on both pages cost 73 ms per key)
 9600 yy=int(pc/w):xx=pc-yy*w

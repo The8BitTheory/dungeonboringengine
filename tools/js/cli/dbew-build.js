@@ -5,6 +5,8 @@
 //        [--view FILE] [--out DIR] [--no-index]
 //   --blitz      Blitz! compilation (improved runtime, --fastmath auto; disk STEM-blitz-NNN.d81)
 //   --nosprites  program without the @S: lines (sprite sets, SPRITESET, object list; the @N: lines instead), no sprite sets on the disk
+//                (lines marked @I: exist only in the interpreted program, e.g. loading the DBE keyword extension dbebasic;
+//                --blitz removes them, the compiled program gets the keywords converted and needs no extension)
 //   --nostyles   DWG without the [view.styles] tables; --nocolor: DWG without [view.color] (white on black)
 //   --keys S     key hook build for tests: the program takes the keys from S (W S A D Q E T, no X) instead of GETKEY and ends
 //                with the debug cartridge ($D7FF = 0) when they are used up (disk STEM-keys.d81)
@@ -84,7 +86,8 @@ export function build({ project, view = null, out = null, nostyles = false, noco
   writeFileSync(files['game.res'], lay.res.prg);
   const prog = join(out, 'demo.prg');
   let text = readFileSync(join(pr.dir, game.program || 'demo.bas'), 'utf8')
-    .split('\n').filter((l) => !(sprites ? l.startsWith('@N:') : l.startsWith('@S:'))).map((l) => l.replace(/^@[SN]:/, '')).join('\n');
+    .split('\n').filter((l) => !(sprites ? l.startsWith('@N:') : l.startsWith('@S:')) && !(blitz && l.startsWith('@I:')))
+    .map((l) => l.replace(/^@[SNI]:/, '')).join('\n');
   if (/@links/.test(text)) throw new Error('program: line 650 data @links is gone since E2 (the level links are link events in game.res)');
   if (!/^16 @mem$/m.test(text)) throw new Error('program: line 16 (memory layout placeholder) missing');
   text = text.replace(/^16 @mem$/m, `16 md=${mem.dmp}:mg=${mem.dwg}:ms=${mem.sw}:mr=${mem.res}:vb=${L.VSLOT_BASE}:vl=${mem.dmpSlot}`);
@@ -96,7 +99,7 @@ export function build({ project, view = null, out = null, nostyles = false, noco
   writeFileSync(bas, text);
   // DBE keywords (B1): Blitz! gets them converted to POKE / SYS / RREG (tools/js/core/dbebasic.js, before blitzprep);
   // the interpreted program needs the extension: dbebasic = 'auto' puts build/dbebasic on the disk when the program
-  // uses a keyword (the template loads it from B1c on: BLOAD"DBEBASIC",B0 and SYS 14336 after VDC-BASIC), true always
+  // uses a keyword (the template loads it in its @I: lines 12-13: BLOAD"DBEBASIC",B0 and SYS 14336 after VDC-BASIC), true always
   const dbeLines = uses(text, { tokens: loadTokens() });
   if (blitz) {
     const conv = join(out, 'demo-dbe.bas');
