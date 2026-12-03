@@ -21,6 +21,7 @@ real BASIC keywords; for Blitz! a converter turns them back into direct `SYS` / 
 | B1-8 | Keyword names as section 4. |
 | B1-9 | Lib error codes never raise a BASIC error; the program checks `DERR`. |
 | B1-10 | Own DBE token file `engine/dbebasic.txt`; `bastok.py` (VDC-BASIC) gets an option `--tokens FILE`. |
+| B1-11 | (2026-12-03, "A") `DAMDRAW w, h [,vram [,attr]]`: vram and attr are optional and, when left out, keep their P0 / P1 value (as `DLIB`), so `damdraw 0,0` converts to the cheap `sys3331,18,0,0:rregza,zx,zy` of the main step. |
 
 ## 1. Goals and non-goals
 
@@ -100,7 +101,7 @@ only) and stores A, X, Y and P0-P3 afterwards.
 | `DSETPOS cell, dir` | 2 SETPOS | | P0, X | |
 | `DMOVE action` | 3 MOVE | 0 forward … 6 turn around | X | → DRX = 0 moved / 1 blocked / 2 object, DRY = tile or object, DPAR(0) = position, DPAR(1) = content byte, DPAR(2) = first event (65535 none), DPAR(3) = intermediate frames (P3) |
 | `DVIEW [frame [,noflip]]` | 4 VIEW | frame 0 … P3 (0), no page flip (0) | X, Y | |
-| `DAMDRAW w, h, vram [,attr]` | 18 AMDRAW | cells, VRAM of bitmap / attributes (`$FFFF`) | X, Y, P0, P1 | |
+| `DAMDRAW w, h [,vram [,attr]]` | 18 AMDRAW | cells, VRAM of bitmap / attributes (`$FFFF` = untouched) | X, Y, P0, P1 | vram / attr not given keep their P0 / P1 value (B1-11; `damdraw 0,0` after the set-up's AMDRAW) |
 | `DSETCELL cell, tile` | 6 SETCELL | | P0, X | |
 | `DSETITEM cell, content [,clear]` | 16 SETITEM | content byte, automap bits to clear (0) | P0, X, Y | |
 | `DITEM item, set` | 10 ITEMSET | item 0-63, sprite set + 1 (0 = none) | X, Y | |
@@ -124,7 +125,7 @@ Example (the template's main step, demo.bas 2110-2140 today):
 2110 dmove ac:if drx(0)=1 then poke 208,0
 2111 e1=dpar(2):pc=dpar(0)
 2130 for k=1 to dpar(3):dview k:next
-2140 dview:damdraw 0,0,mb,mt
+2140 dview:damdraw 0,0
 ```
 
 ## 5. Results
@@ -334,10 +335,12 @@ so only the BASIC side is measured; empty loop subtracted; 2026-12-03):
 | `p0=c:f=5:x=0:y=0:gosub 9500:t=x` | 16 431 | `t=dcell(c)` | 7 801 |
 | `e1=peek(3076)+256*peek(3077)` | 2 350 | `e1=dpar(2)` | 2 351 |
 | `sys 3331,18,0,0` (P0 / P1 kept from the set-up) | 1 055 | `damdraw 0,0,mb,mt` | 12 986 |
+| (after B1-11) | | `damdraw 0,0` | 1 055 (same code as the old form) |
 
 So the converted keywords are as fast as or faster than the template's forms, except where the template relies on P slots
 kept from an earlier call (`AMDRAW` in the main step): the keyword writes its parameters every time (B1c: `dlib 18` gives the
-old `sys3331,18,0,0`; decision for B1c).
+old `sys3331,18,0,0`; decision for B1c). Decided 2026-12-03 as B1-11: `DAMDRAW` vram / attr optional and kept, so
+`damdraw 0,0` converts to exactly the old form.
 
 **Tests** (2026-12-03):
 - `cd tools/js && node --test test/dbebasic-convert.test.js`: 7 tests pass (keyword table = descriptors and tables of

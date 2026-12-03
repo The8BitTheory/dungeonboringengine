@@ -68,7 +68,8 @@ export const CASES = [
   ['dobj 1,c0+w+1,0,255', 'poke 3159,(c0+w+1)-256*int((c0+w+1)/256):poke 3160,int((c0+w+1)/256):poke 3161,0:poke 3162,255'],
   ['dsetpos c0+0*dcell(c0+1),d0', `${P({ 0: 'c0+1' })}:${SYS(5)}:${P({ 0: 'c0' })}:${SYS(2, 'd0')}`],
   ['dview', SYS(4, 0, 0)],
-  ['damdraw 0,0,0', `${P({ 0: 0, 1: 65535 })}:${SYS(18, 0, 0)}`],
+  ['damdraw 0,0,0,65535', `${P({ 0: 0, 1: 65535 })}:${SYS(18, 0, 0)}`],
+  ['damdraw 0,0', SYS(18, 0, 0)],
   ['dview 0,1', SYS(4, 0, 1)],
   ['dmove 0', SYS(3, 0)],
   'n=peek(3078)',
@@ -85,6 +86,8 @@ export const CASES = [
   ['for k=1 to dpar(3):dview k:next:dview', 'for k=1 to n:sys 3331,4,k,0:next:sys 3331,4,0,0:rreg a,x,y'],
   ['damdraw 18,18,1282,32930', `${P({ 0: 1282, 1: 32930 })}:${SYS(18, 18, 18)}`],
   ['damdraw 18,18,17666,0', `${P({ 0: 17666, 1: 0 })}:${SYS(18, 18, 18)}`],
+  ['damdraw 18,18,1282', `${P({ 0: 1282 })}:${SYS(18, 18, 18)}`],
+  ['damdraw 18,18', SYS(18, 18, 18)],
   ['t=dcell(c0)', `${P({ 0: 'c0' })}:${SYS(5)}:t=x`],
   ['t=dcell(c0+w*h)', `${P({ 0: 'c0+w*h' })}:${SYS(5)}:t=x`],
   ['dsetcell c0+1,t', `${P({ 0: 'c0+1' })}:${SYS(6, 't')}`],
@@ -107,14 +110,14 @@ export const CASES = [
   ['dlib 2,2,0,c0', `${P({ 0: 'c0' })}:${SYS(2, 2)}`],
   ['dlib 16,1,64,c0+3,1,2,3', `${P({ 0: 'c0+3', 1: 1, 2: 2, 3: 3 })}:${SYS(16, 1, 64)}`],
   ['dview', SYS(4, 0, 0)],
-  ['damdraw 0,0,0', `${P({ 0: 0, 1: 65535 })}:${SYS(18, 0, 0)}`],
+  ['damdraw 0,0,0', `${P({ 0: 0 })}:${SYS(18, 0, 0)}`],
 ];
 
 // lines 1000-1999: never executed; LIST round trip and keyboard round trip (typed again at the end)
 const ROUND = [
   'dinit:dmap md,wc,1:dgeom mg:dgeom mg,65535:dres mr',
   'dscreen 0,16384,0,32768,34816:dsprites 0,ms,0',
-  'daminit 1,255,0:dsound 1,3:dsetpos c,d:dmove 0:dview:dview 1,1',
+  'daminit 1,255,0:dsound 1,3:dsetpos c,d:dmove 0:dview:dview 1,1:damdraw 0,0',
   'damdraw 18,18,mb,mt:dsetcell c,t:dsetitem c,v,64:ditem 5,1',
   'dvcopy 0,md,45056,vl:dobjn 2:dobj 0,c,0,255,1,4:dlib 5,0,0,c',
   'a=derr(0)+drx(0)*dry(0):b=dpar(3):t=dcell(c)',

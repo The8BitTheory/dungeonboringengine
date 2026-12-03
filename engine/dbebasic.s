@@ -470,7 +470,7 @@ d_sound:  .byte 20, $12, S_X, S_Y | D_3
 d_setpos: .byte 2,  $22, S_P0, S_X
 d_move:   .byte 3,  $11, S_X
 d_view:   .byte 4,  $02, S_X, S_Y
-d_amdraw: .byte 18, $34, S_X, S_Y, S_P0, S_P1 | D_FFFF
+d_amdraw: .byte 18, $24, S_X, S_Y, S_P0 | D_KEEP, S_P1 | D_KEEP
 d_setcel: .byte 6,  $22, S_P0, S_X
 d_setitm: .byte 16, $23, S_P0, S_X, S_Y
 d_item:   .byte 10, $22, S_X, S_Y

@@ -6,7 +6,7 @@
 // `rreg za,zx,zy`, with exactly the semantics of the extension:
 //   - all parameters are evaluated before the first POKE (an argument that reads memory goes to a helper variable first),
 //   - P0-P3 a keyword does not list keep their value, X and Y are 0 when not parameters, defaults as the descriptors of
-//     dbebasic.s (DGEOM origin and DAMDRAW attr 65535, DSOUND voice 3, the rest 0; DLIB p0-p3 and DOBJ fields: keep),
+//     dbebasic.s (DGEOM origin 65535, DSOUND voice 3, the rest 0; DAMDRAW vram / attr, DLIB p0-p3 and DOBJ fields: keep),
 //   - DERR(0) / DRX(0) / DRY(0) -> za / zx / zy, DPAR(n) -> (peek(3072+2n)+256*peek(3073+2n)) (constant n folded),
 //   - DCELL(c) is called in front of its statement (as blitzprep.py hoists VMD / RGD); the last DCELL of a statement
 //     leaves its value in zx, earlier ones in helper variables z0 ... z9,
@@ -63,7 +63,7 @@ export const STATEMENTS = [
   ['DSETPOS', 2, 2, [['P0'], ['X']]],
   ['DMOVE', 3, 1, [['X']]],
   ['DVIEW', 4, 0, [['X', 0], ['Y', 0]]],
-  ['DAMDRAW', 18, 3, [['X'], ['Y'], ['P0'], ['P1', 65535]]],
+  ['DAMDRAW', 18, 2, [['X'], ['Y'], ['P0', KEEP], ['P1', KEEP]]],
   ['DSETCELL', 6, 2, [['P0'], ['X']]],
   ['DSETITEM', 16, 2, [['P0'], ['X'], ['Y', 0]]],
   ['DITEM', 10, 2, [['X'], ['Y']]],

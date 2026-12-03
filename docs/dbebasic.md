@@ -1,6 +1,6 @@
 # dbebasic: BASIC keywords for the DBE / dbew lib
 
-As of 2026-12-03 (phases B1a and B1b of `docs/specs/B1-basic-extension.md`). Source `engine/dbebasic.s`, token file
+As of 2026-12-03 (phases B1a, B1b and decision B1-11 of `docs/specs/B1-basic-extension.md`). Source `engine/dbebasic.s`, token file
 `engine/dbebasic.txt`, converter for Blitz! `tools/js/core/dbebasic.js`, tests `test/vice_dbebasic.js`,
 `test/vice_dbebasic_blitz.js`.
 
@@ -47,7 +47,7 @@ evaluated before anything is written, so an argument may use `DPAR` or `DCELL`.
 | `DSETPOS cell, dir` | 2 SETPOS | cell → P0, dir → X | |
 | `DMOVE action` | 3 MOVE | action → X (0 forward … 6 turn around) | DRX 0 moved / 1 blocked / 2 object, DRY tile or object, DPAR(0) position, DPAR(1) content byte, DPAR(2) first event (65535 none), DPAR(3) intermediate frames |
 | `DVIEW [frame=0 [,noflip=0]]` | 4 VIEW | frame → X, noflip → Y | |
-| `DAMDRAW w, h, vram [,attr=65535]` | 18 AMDRAW | w → X, h → Y, vram → P0, attr → P1 | |
+| `DAMDRAW w, h [,vram [,attr]]` | 18 AMDRAW | w → X, h → Y, vram → P0, attr → P1 (not given: keep their value; attr 65535 = attributes untouched) | |
 | `DSETCELL cell, tile` | 6 SETCELL | cell → P0, tile → X | |
 | `DSETITEM cell, content [,clear=0]` | 16 SETITEM | cell → P0, content → X, clear → Y | |
 | `DITEM item, set` | 10 ITEMSET | item (0 … 63) → X, set → Y (sprite set + 1, 0 = none) | |
@@ -80,7 +80,7 @@ registers.
 2110 dmove ac:if drx(0)=1 then poke 208,0
 2111 e1=dpar(2):pc=dpar(0)
 2130 for k=1 to dpar(3):dview k:next
-2140 dview:damdraw 0,0,mb,mt
+2140 dview:damdraw 0,0
 ```
 
 ## Tokens
@@ -116,6 +116,7 @@ evaluated before the first POKE):
 | `dsetcell c,t` | `poke3073,c/256:poke3072,c-256*peek(3073):sys3331,6,t,0:rregza,zx,zy` |
 | `dsetcell c+1,t` | `z0=c+1:poke3073,z0/256:poke3072,z0-256*peek(3073):sys3331,6,t,0:rregza,zx,zy` |
 | `dmap md` | `…P0 = md…:poke3074,0:poke3075,0:sys3331,1,0,0:rregza,zx,zy` (constants folded) |
+| `damdraw 0,0` | `sys3331,18,0,0:rregza,zx,zy` (P0 / P1 kept) |
 | `derr(0)`, `drx(0)`, `dry(0)` | `za`, `zx`, `zy` |
 | `dpar(2)` | `(peek(3076)+256*peek(3077))` |
 | `t=dcell(c)` | `poke3073,c/256:poke3072,c-256*peek(3073):sys3331,5,0,0:rregza,zx,zy:t=zx` (in front of the statement) |
@@ -131,5 +132,5 @@ Rules for listings that are compiled:
 - Converted lines are long (about 30 bytes per 16-bit parameter); a line over 250 bytes after conversion is refused: split it.
 - With a variable, `DOBJN n` > 16, `DOBJ i` > 15 and `DPAR(n)` > 3 are not checked in the compiled program (constants are
   checked when converting).
-- A keyword rewrites all its parameters on every call; where a loop calls the same function with unchanged P slots,
-  `DLIB f,x,y` (P0–P3 kept) is the cheaper form (`dlib 18` = `sys3331,18,0,0`).
+- A keyword rewrites all the parameters given on every call; where a loop calls the same function with unchanged P slots,
+  leave the optional P parameters out (`damdraw 0,0` = `sys3331,18,0,0`, B1-11) or use `DLIB f,x,y` (P0–P3 kept).
