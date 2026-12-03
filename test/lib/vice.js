@@ -50,9 +50,10 @@ export function sh(cmd, args, opts = {}) {
   return r;
 }
 
-/** Tokenizes a BASIC listing with VDC-BASIC's bastok.py (start address e.g. '0x4001'). */
+/** Tokenizes a BASIC listing with VDC-BASIC's bastok.py (start address e.g. '0x4001'), always with the DBE keywords
+ *  (engine/dbebasic.txt, B1b); a listing without them tokenizes byte-identically. */
 export function tok(bas, prg, start = null) {
-  sh('python3', ['-B', join(VDC, 'test', 'bastok.py'), ...(start ? ['--start', start] : []), bas, prg]);
+  sh('python3', ['-B', join(VDC, 'test', 'bastok.py'), ...(start ? ['--start', start] : []), '--tokens', join(ROOT, 'engine', 'dbebasic.txt'), bas, prg]);
 }
 
 /** boot.bas of VDC-BASIC with line 50 = RUN"T" (starts the test program 't'), tokenized into outDir/boot.prg. */

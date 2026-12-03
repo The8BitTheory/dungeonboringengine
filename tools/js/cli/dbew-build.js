@@ -14,7 +14,7 @@
 // Build index (user request 2026-11-29): every build from the command line gets the next index (counter in .build-index next
 // to GAME.toml, not in git, survives a deleted build/); it is in the disk file name and the disk name ("TITLE NNN").
 // build() (tests: vice_demo.js through demo-vector/build.js) takes no index unless one is given.
-// Disk: boot (VDC-BASIC v3 boot loader with RUN"DEMO"), vdcbasic3, dbe0.2.stub, dbe0.2.keys (keyboard helper), dbew.lib,
+// Disk: boot (VDC-BASIC v3 boot loader with RUN"DEMO"), vdcbasic3, [dbebasic (interpreted, when the program uses DBE keywords)], dbe0.2.stub, dbe0.2.keys (keyboard helper), dbew.lib,
 // dbew.lo, dbew.ini (set-up loader), dbew.x (bank 1 $2000), dbew.am (automap module, bank 1 right behind dbew.x), demo
 // ([game] program tokenized from $4001), the levels ([maps.*] file, one common DMP slot), wire.dwg, the sprite sets (ID.sw),
 // game.res (texts, flags, events, map files: tools/js/core/dbewres.js; E2, RESFILL fills the arrays of the template).
@@ -29,6 +29,8 @@ import * as L from '../core/dbewlayout.js';
 import * as P from '../core/project.js';
 import { loadProject, viewTomlOf } from './dbew-project.js';
 import { tok, bootPrg, VDC, VERSION, findNode, findBlitzc } from '../../../demo/build.js';
+import { convert, uses, ConvertError } from '../core/dbebasic.js';
+import { loadTokens } from './dbebasic.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 export const LIBDIR = process.env.DBEW_BUILD || join(ROOT, 'build', 'wire');   // dbew.lib / dbew.lo / dbew.ini / wlib.lbl (env DBEW_BUILD: another build)
@@ -50,7 +52,7 @@ function sh(cmd, args) {
 
 /** Builds all files of project (path of GAME.toml); returns {disk, files, cfg, dwg, map, maps, sw, sprites, index, mem,
  *  project, res: {compiled (dbewres.compile), prg (game.res)}}. */
-export function build({ project, view = null, out = null, nostyles = false, nocolor = false, keys = null, disk: diskName = null, libs = true, sprites = true, trapexit = false, blitz = false, index = null } = {}) {
+export function build({ project, view = null, out = null, nostyles = false, nocolor = false, keys = null, disk: diskName = null, libs = true, sprites = true, trapexit = false, blitz = false, index = null, dbebasic = 'auto' } = {}) {
   const pr = loadProject(project);
   const game = pr.data.game;
   out = out || outDirOf(pr.path);
@@ -92,8 +94,19 @@ export function build({ project, view = null, out = null, nostyles = false, noco
   }
   const bas = join(out, 'demo-prep.bas');
   writeFileSync(bas, text);
-  if (blitz) compileBlitz(out, bas, prog);
-  else tok(bas, prog, '0x4001');
+  // DBE keywords (B1): Blitz! gets them converted to POKE / SYS / RREG (tools/js/core/dbebasic.js, before blitzprep);
+  // the interpreted program needs the extension: dbebasic = 'auto' puts build/dbebasic on the disk when the program
+  // uses a keyword (the template loads it from B1c on: BLOAD"DBEBASIC",B0 and SYS 14336 after VDC-BASIC), true always
+  const dbeLines = uses(text, { tokens: loadTokens() });
+  if (blitz) {
+    const conv = join(out, 'demo-dbe.bas');
+    try { writeFileSync(conv, convert(text, { tokens: loadTokens() }).text); } catch (e) {
+      if (e instanceof ConvertError) throw new Error(`program ${game.program || 'demo.bas'}: ${e.message}`);
+      throw e;
+    }
+    compileBlitz(out, conv, prog);
+  } else tok(bas, prog, '0x4001');
+  const withDbe = !blitz && (dbebasic === true || (dbebasic === 'auto' && dbeLines.length > 0));
   const boot = bootPrg(out);
   const nnn = index === null ? '' : String(index).padStart(3, '0');
   const stem = game.disk || basename(pr.dir);
@@ -103,7 +116,7 @@ export function build({ project, view = null, out = null, nostyles = false, noco
   sh('c1541', ['-format', `${title}${nnn ? ` ${nnn}` : ''},01`, 'd81', disk, '-write', boot, 'boot', '-write', join(VDC, 'vdcbasic3.bin'), 'vdcbasic3',
     '-write', join(ROOT, 'build', `dbe${VERSION}.stub`), `dbe${VERSION}.stub`,
     '-write', join(ROOT, 'build', `dbe${VERSION}.keys`), `dbe${VERSION}.keys`,
-    '-write', join(LIBDIR, 'dbew.lib'), 'dbew.lib', '-write', join(LIBDIR, 'dbew.lo'), 'dbew.lo', '-write', join(LIBDIR, 'dbew.ini'), 'dbew.ini', '-write', join(LIBDIR, 'dbew.x'), 'dbew.x', '-write', join(LIBDIR, 'dbew.am'), 'dbew.am', '-write', prog, 'demo',
+    '-write', join(LIBDIR, 'dbew.lib'), 'dbew.lib', '-write', join(LIBDIR, 'dbew.lo'), 'dbew.lo', '-write', join(LIBDIR, 'dbew.ini'), 'dbew.ini', '-write', join(LIBDIR, 'dbew.x'), 'dbew.x', '-write', join(LIBDIR, 'dbew.am'), 'dbew.am', ...(withDbe ? ['-write', join(ROOT, 'build', 'dbebasic'), 'dbebasic'] : []), '-write', prog, 'demo',
     ...Object.entries(files).flatMap(([n, p]) => ['-write', p, n])]);
   return { disk, files, cfg, dwg, map: m, maps, sw, sprites, index, mem, project: pr, res: lay.res };
 }

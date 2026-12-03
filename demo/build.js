@@ -366,8 +366,12 @@ export function budget(out, step, log) {
 
 // ------------------------------------------------------------------ Program and disk
 
+/** DBE keyword token file (engine/dbebasic.s, docs/dbebasic.md): every DBE listing is tokenised with it, so the DBE
+ *  keywords work in interpreted programs (B1b). A listing without DBE keywords tokenises byte-identically. */
+export const DBE_TOKENS = join(ROOT, 'engine', 'dbebasic.txt');
+
 export function tok(bas, prg, start = null) {
-  sh(['python3', '-B', join(VDC, 'test', 'bastok.py'), ...(start ? ['--start', start] : []), bas, prg]);
+  sh(['python3', '-B', join(VDC, 'test', 'bastok.py'), ...(start ? ['--start', start] : []), '--tokens', DBE_TOKENS, bas, prg]);
 }
 
 /** vicemon.find_node / find_blitzc of VDC-BASIC (environment NODE, PATH; BLITZC or the default path). */
