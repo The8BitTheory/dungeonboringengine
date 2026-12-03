@@ -25,7 +25,7 @@ pixels, ≤ 64 colours; engine preparation only before the jam, no generative AI
 
 | Path | Content |
 |---|---|
-| `engine/` | DBE lib 0.2: `stub.s` (bank 0 stub `$0D00`, parameter block `$0C00`), `lib.s`, `view.s`, `map.s` (map functions, **shared with `wire/`**), `keys.s` (keyboard helper `dbe0.2.keys` for all games: RUN/STOP off / as ESC), `build.sh` |
+| `engine/` | DBE lib 0.2: `stub.s` (bank 0 stub `$0D00`, parameter block `$0C00`), `lib.s`, `view.s`, `map.s` (map functions, **shared with `wire/`**), `keys.s` (keyboard helper `dbe0.2.keys` for all games: RUN/STOP off / as ESC), `dbebasic.s` (BASIC keywords for the lib calls, bank 0 `$3800`, `docs/dbebasic.md`; token file `dbebasic.txt`), `build.sh` |
 | `wire/` | `dbew`: `wlib.s` (API), `render.s`, `w4.s`, `color.s`, `xfer.s`, `pit.s`, `amap.s` (automap module), `mode_d.*` / `mode_h.*`, `wlib.cfg`, `build.sh`; `wire/test/` tests, `wire/proto/` prototypes |
 | `tools/js/core/` | normative JS models (asm output must be byte-identical): `view.js`, `move.js`, `map.js`, `wire.js`, `wspr.js`, `amap.js`, `project.js` (dbew game project, E0 of `docs/specs/E1-dbew-editor.md`), `dbewres.js` (events, texts, flags, `game.res`, E2), … |
 | `tools/js/cli/dbe.js`, `tools/web/` | command line and browser editors (`docs/tools-manual.md`) |

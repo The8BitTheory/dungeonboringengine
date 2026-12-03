@@ -23,6 +23,7 @@ The load address is in the PRG header of the files (`BLOAD"…",B1,U8`); the too
 |---|---|
 | `SYS 3328` | Init: copies the Kernal interrupt switch `$FF05–$FFFF` to bank 1, calls `INIT` (F 0) |
 | `SYS 3331,F,X,Y` | Call function F (X, Y = input bytes); result with `RREG A,X,Y` |
+| keywords | optional BASIC extension `dbebasic` (`DINIT`, `DMOVE`, `DVIEW`, …, `DERR(0)`, `DPAR(n)`): `docs/dbebasic.md` |
 
 Load sequence (the game's first statement limits the BASIC variables to `$0400–$3FFF`):
 

@@ -242,7 +242,8 @@ lib call**; rows marked "lib-visible" lie there, BASIC text and VDC-BASIC above 
 | `$1300–$1BFF` | lib-visible. `dbew.lo` (LOW; code exception) | 2 225 | 79 |
 | `$1C00–$1FFF` | lib-visible, never written by the lib. Start of VDC-BASIC v3 | – | – |
 | `$2000–$2EE9` | rest of VDC-BASIC v3 (`$1C00–$2EE9` = 4 842 bytes; bank 0 + VRAM) | – | – |
-| `$2EEA–$3FFF` | reserved for VDC-BASIC | 0 | 4 374 |
+| `$2EEA–$37FF` | reserved for VDC-BASIC (B1-5: its code must end below `$3800`, assertion in `vdcbasic.asm`) | 0 | 2 326 |
+| `$3800–$3FFF` | BASIC extension `dbebasic` (`$3800–$3BBB`, B1a 2026-12-03, `docs/dbebasic.md`; the demo loads it from B1c on); runs in BASIC's configuration, never seen by the lib | 956 | 1 092 |
 | `$4001–$8568` | Blitz! program `demo` (runtime about 11 KB + byte code) | 17 768 | – |
 | `$8569–$FEFF` | nothing | 0 | 31 127 |
 

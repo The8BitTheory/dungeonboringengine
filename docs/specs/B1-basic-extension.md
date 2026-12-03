@@ -1,6 +1,8 @@
 # B1: DBE BASIC extension (keywords instead of SYS)
 
-As of: 2026-12-03. Spec agreed (B1-5 to B1-10 decided 2026-12-03 on the open points of section 10); next: phase B1a.
+As of: 2026-12-03. Spec agreed (B1-5 to B1-10 decided 2026-12-03 on the open points of section 10). **B1a done** (2026-12-03,
+section "Result B1a" at the end: `engine/dbebasic.s`, 956 bytes at `$3800`, two deviations: functions take a bracket,
+`DERR(0)`; function tokens `$CE21`, `$CE23`–`$CE26`); next: phase B1b.
 
 `SYS 3331,F,X,Y` + `POKE 3072 …` + `RREG` is not usable for human programmers at the size of a game. The engine gets
 real BASIC keywords; for Blitz! a converter turns them back into direct `SYS` / `POKE` / `RREG` (as the blitzc option
@@ -71,6 +73,11 @@ it skips statements); the proposed ranges contain none of them.
 The tokens are an interface (programs on disk contain them): the table keeps every keyword at its number, new
 keywords are appended, removed ones become placeholders (as VDC-BASIC's `zzZ` at `$FE3A`).
 
+B1a finding: the second byte must not be `$20` either (CHRGET skips spaces, also when BASIC fetches the second byte of a
+`$CE` / `$FE` token), and the function range does contain `$22`. So `$CE20` and `$CE22` are placeholders; the functions
+are `DERR` `$CE21`, `DRX` `$CE23`, `DRY` `$CE24`, `DPAR` `$CE25`, `DCELL` `$CE26` (statements `$FE50`–`$FE62` as
+planned; `engine/dbebasic.txt`).
+
 ## 4. Keywords
 
 Names: `D` + the lib function. Parameters in brackets are optional (default in the table). "→" = what the call leaves
@@ -105,15 +112,15 @@ only) and stores A, X, Y and P0-P3 afterwards.
 
 | Function | Value |
 |---|---|
-| `DERR` | A of the last call (0 = ok; codes as `docs/formats.md`, plus 7, 8, 12, 13 of dbew) |
-| `DRX`, `DRY` | X, Y of the last call |
+| `DERR(0)` | A of the last call (0 = ok; codes as `docs/formats.md`, plus 7, 8, 12, 13 of dbew); B1a: dummy bracket, section 5 |
+| `DRX(0)`, `DRY(0)` | X, Y of the last call |
 | `DPAR(n)` | P0 … P3 after the last call (n = 0 … 3, 16 bit) |
 | `DCELL(cell)` | calls CELL (F5): the tile index; → DRY = content byte, DPAR(1) = tile flags (DERR = 6 outside) |
 
 Example (the template's main step, demo.bas 2110-2140 today):
 
 ```
-2110 dmove ac:if drx=1 then poke 208,0
+2110 dmove ac:if drx(0)=1 then poke 208,0
 2111 e1=dpar(2):pc=dpar(0)
 2130 for k=1 to dpar(3):dview k:next
 2140 dview:damdraw 0,0,mb,mt
@@ -123,7 +130,12 @@ Example (the template's main step, demo.bas 2110-2140 today):
 
 The extension keeps A, X, Y of the last lib call and reads P0-P3 from the parameter block when `DPAR(n)` is evaluated.
 `DERR`, `DRX`, `DRY` are functions without parameters: BASIC 7 has none of that kind (`POS(0)` takes a dummy), but the
-function handler parses the rest of the expression itself, so it simply reads no bracket (checked in B1a; fallback: `DERR(0)`). Statements never raise a BASIC error for a lib error code: the program checks `DERR` (VIEW returns 2 and 3 as
+function handler parses the rest of the expression itself, so it simply reads no bracket (checked in B1a; fallback: `DERR(0)`).
+**B1a result: not possible through `$02FC`.** BASIC reads `(` and evaluates the argument before it calls the function
+vector (`$4C5D`–`$4C67`: CHRGET, check `(`, FRMEVL), so a function token without a bracket is `?SYNTAX ERROR` before the
+extension sees it. The fallback applies: `DERR(0)`, `DRX(0)`, `DRY(0)` (dummy argument, as `POS(0)`). The form without
+brackets would need a fifth hook, `IEVAL` (`$030A`, every operand of every expression), at the cost of a few dozen cycles
+per operand in all of BASIC; not built (user decision if wanted). Statements never raise a BASIC error for a lib error code: the program checks `DERR` (VIEW returns 2 and 3 as
 warnings; the template's set-up checks stay as they are, `if derr then 9100`). Syntax and range errors of the
 parameters (`?ILLEGAL QUANTITY`) are BASIC errors as usual.
 
@@ -157,7 +169,7 @@ existing pipeline (blitzprep, bastok, blitzc, optionally `vdcSys`).
 |---|---|
 | `dmove ac` | `sys 3331,3,ac,0:rreg za,zx,zy` |
 | `dmap md,0` | `poke 3072,(md)and255:poke 3073,(md)/256:poke 3074,0:poke 3075,0:sys 3331,1,0,0:rreg za,zx,zy` (constant parts folded: `poke 3074,0` …) |
-| `derr`, `drx`, `dry` | `za`, `zx`, `zy` |
+| `derr(0)`, `drx(0)`, `dry(0)` | `za`, `zx`, `zy` |
 | `dpar(2)` | `(peek(3076)+256*peek(3077))` |
 | `t=dcell(c)` | `poke 3072,…:sys 3331,5,0,0:rreg za,zx,zy:t=zx` (the call goes in front of the statement, as blitzprep does for `VMD`) |
 | `dobj i,c` | `poke 3153+6*(i),(c)and255:poke 3154+6*(i),(c)/256` |
@@ -200,3 +212,55 @@ gets an option `--tokens FILE` that adds it (one small change in VDC-BASIC, no D
 5. **Errors**: never a BASIC error for lib codes, the program checks `DERR` (section 5)?
 6. **Token file and tokeniser**: own DBE token file + option `--tokens` in VDC-BASIC's `bastok.py` (section 7), or a
    tokeniser in DBE's JS library?
+
+## Result B1a (2026-12-03, on top of d438605)
+
+Built: `engine/dbebasic.s` + `dbebasic.cfg` (ca65 / ld65, in `engine/build.sh`) → `build/dbebasic`, PRG at `$3800`;
+token file `engine/dbebasic.txt`; reference `docs/dbebasic.md`. VDC-BASIC (branch `fixed`): `test/bastok.py --tokens FILE`
+(repeatable; a keyword redefined with other bytes is an error; without the option all 77 listings of `test/` and
+`docs/listings/` tokenise as before) and the assertion "code ends below `$3800`" in `src/vdcbasic.asm` (`vdcbasic3.bin`
+byte-identical).
+
+**Size:** `$3800–$3BBB` = 956 bytes (code 681, keyword tables 135, descriptors 110, variables 30); 1 092 bytes free to
+`$4000` (ld65 memory area `$3800–$3FFF` and an assertion in the source). The estimate of section 6 was about 800.
+
+**How it works.** Header `$3800` `JMP` install, `$3803` version `$10`, `$3804`–`$3806` A / X / Y of the last call. The
+installer saves `$030C`/`$030E`/`$0310`/`$02FC` and sets its own handlers unless `$0310` already points to its execute
+handler (then RREG A = 1, else 0). Tokenise: ROM keyword search `$43E2` over the statement table, then the function table,
+token written with `$43B2`; not found → saved vector (A and C as on entry). List: token in the DBE range → `$516A`, else
+saved vector. Execute: token in the range → table-driven parser: per statement a descriptor (function number, required /
+total parameters, one slot byte per parameter: P0–P3 / X / Y / F plus the default 0, 65535, 3 or "keep"); all parameters
+are evaluated into a 7-word buffer first (ROM `$8812`, so an argument may call `DCELL` or read `DPAR` without seeing a
+half-written block), then the given / defaulted P slots go to `$0C00`, X / Y (0 if not a parameter) and F to the stub
+`$0D03`; A, X, Y stored. Function: the ROM has evaluated the argument; `$7956` reads `)`, `$8815` converts it, the result
+goes back through `$84C9` (unsigned 16 bit); `$16`/`$17` are saved around it (`POKE A,DPAR(0)`). Tokens of the DBE ranges
+beyond the tables go to the saved vectors.
+
+**Choices within the spec** (not fixed by section 4): P0–P3 that a keyword does not list keep their value (as with a
+`SYS` that pokes only what it needs); X and Y not listed are 0; `DSCREEN` a0, a1 default to 0 and a1 may be left out
+alone; `DSPRITES` vram defaults to 0; `DLIB` p0 … p3 not given keep their value (raw call, the program may POKE them);
+`DOBJN` n > 16 and `DOBJ` i > 15 are `?ILLEGAL QUANTITY`; the statements do not set BASIC's `RREG` registers.
+
+**Deviations from the spec:** (1) functions with a dummy bracket `DERR(0)`, `DRX(0)`, `DRY(0)` (section 5 fallback; the
+`IEVAL` alternative is described there); (2) function tokens `$CE21`, `$CE23`–`$CE26` with placeholders at `$CE20`
+(space) and `$CE22` (quote) (section 3); (3) the installer returns 0 / 1 in A instead of printing.
+
+**Tests** (2026-12-03):
+- `cd tools/js && node --test test/dbebasic.test.js`: 5 tests pass (token file = source tables, ranges and second bytes,
+  names, table order, no DBE keyword is the beginning of one of the 198 BASIC 7 / VDC-BASIC keywords of `BASIC V7.0 VDC.txt`).
+- `node test/vice_dbebasic.js`: PASS in about 9 s (x128, VDC-BASIC v3 + dbebasic + dbew double build + demo-vector
+  data). 58 steps per pass, SYS / POKE / RREG form against the keyword form from the same state: parameter block, A / X /
+  Y (keyword pass: `DERR(0)`, `DRX(0)`, `DRY(0)`, `DPAR(0 … 3)` checked against the block), object list `$0C50`–`$0C5C`
+  all equal; whole VRAM after both passes identical (13 876 bytes written). Covered: every statement incl. defaults,
+  `DOBJ` partial fields, `DCELL` and `DPAR` inside parameters, lib error codes 6 and 255 without BASIC error, `DLIB`
+  keeping P1–P3. Error cases: `a=derr` → `?SYNTAX ERROR`; out-of-range parameters → `?ILLEGAL QUANTITY`; missing /
+  extra parameters → `?SYNTAX ERROR`. Double install answers 1 and keeps everything working. Round trip: `LIST` of 15
+  lines with every keyword, VDC-BASIC and BASIC 7 keywords (`DO`, `DRAW`, `DSAVE`, `DLOAD`, `DOPEN`, `DEF FN`, …) to a SEQ
+  file equals the source; the same lines typed again on the C128 (VICE `keybuf`) give a program text byte-identical to
+  `bastok.py --tokens`. A mutated default (DGEOM origin 0) is found. Not in the permanent test, checked once by hand:
+  without VDC-BASIC (ROM vectors) the keywords tokenise, list and run, and a VDC-BASIC token gives `?SYNTAX ERROR`.
+- Not run: sim65 / demo tours (no lib or template change; `dbe0.2.lib` md5 `57dad504…` and `dbew.lib` unchanged).
+
+**Open:** speed per keyword against the `SYS` form is not measured yet (B1c compares the template with build 042);
+`demo.bas` contains no DBE keyword by accident today (`bastok.py` output identical with and without `--tokens`), B1c converts it.
+

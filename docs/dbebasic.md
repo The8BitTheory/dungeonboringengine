@@ -1,0 +1,96 @@
+# dbebasic: BASIC keywords for the DBE / dbew lib
+
+As of 2026-12-03 (phase B1a of `docs/specs/B1-basic-extension.md`). Source `engine/dbebasic.s`, token file
+`engine/dbebasic.txt`, test `test/vice_dbebasic.js`.
+
+`dbebasic` is a BASIC 7 extension that replaces `SYS 3331,F,X,Y` + `POKE 3072 …` + `RREG` with keywords. It only parses
+the parameters, fills the parameter block `$0C00`, calls the stub (`$0D03`) and keeps A, X, Y of the call; all game rules
+stay in the BASIC program. Lib error codes never raise a BASIC error: the program checks `DERR(0)`. Syntax and range
+errors of the parameters are BASIC errors as usual (`?SYNTAX ERROR`, `?ILLEGAL QUANTITY`).
+
+## Loading
+
+```
+BLOAD"DBEBASIC",B0,U8        : REM bank 0 $3800-$3BBB (load address in the file)
+SYS 14336                    : REM install; RREG A: 0 = installed, 1 = was installed already (nothing changed)
+```
+
+Install it **after** VDC-BASIC v3 (`BOOT`, `SYS 7168`): it saves the four BASIC vectors it finds (`$030C` tokenise,
+`$030E` list, `$0310` execute, `$02FC` function) and passes every token that is not its own to them. It works without
+VDC-BASIC as well (the saved vectors are then the ROM's). A second `SYS 14336` does not chain the extension to itself.
+It prints nothing. Load the stub and the lib as before; `DINIT` replaces `SYS 3328`.
+
+Header (fixed addresses): `$3800` `JMP` install, `$3803` version (BCD, `$10` = v1.0), `$3804` / `$3805` / `$3806` A / X /
+Y of the last lib call (what `DERR(0)`, `DRX(0)`, `DRY(0)` return). Memory: code, tables and variables `$3800–$3BBB`
+(956 bytes); `$3BBC–$3FFF` (1 092 bytes) are free for it to grow. No zero page of its own.
+
+As with every BASIC keyword, a variable name must not contain a keyword: `DMAP`, `DRX`, `DOBJ` … are reserved also
+inside longer names (`ADRX` is `A` + `DRX`). The template's `dx()`, `dy()`, `dr` are fine.
+
+## Statements
+
+Parameters in brackets are optional (default after `=`). The lib input each parameter goes to is given as P0–P3 (words
+of the parameter block), X, Y. Inputs a keyword does not list: X and Y are 0, P0–P3 keep their value. All parameters are
+evaluated before anything is written, so an argument may use `DPAR` or `DCELL`.
+
+| Keyword | F | Parameters → lib input | Results (section "Functions") |
+|---|---|---|---|
+| `DINIT` | 0 | – (`SYS 3328`) | DRX = version (dbew 1) |
+| `DMAP dmp [,copy=0 [,automap=0]]` | 1 MAPINIT | dmp → P0, copy → P1, automap → X | DRX = W, DRY = H, DPAR(0) start cell, DPAR(1) start direction |
+| `DGEOM dwg [,origin=65535]` | 12 GEOMSET | dwg → P0, origin → P1 | set-up loader only |
+| `DSCREEN p0, p1, shown [,a0=0 [,a1=0]]` | 15 SCREENSET | P0, P1, X, P2, P3 | |
+| `DSPRITES set, s2 [,vram=0]` | 9 SPRITESET | set → X, s2 → P0, vram → P1 | set-up loader only |
+| `DRES res` | 21 RESFILL | res → P0 | DRX = number of arrays; set-up loader only |
+| `DAMINIT mode [,r=0 [,glyphs=0]]` | 17 AMINIT | mode → X, r → Y, glyphs → P0 | |
+| `DSOUND on [,voice=3]` | 20 SNDSET | on → X, voice → Y | |
+| `DSETPOS cell, dir` | 2 SETPOS | cell → P0, dir → X | |
+| `DMOVE action` | 3 MOVE | action → X (0 forward … 6 turn around) | DRX 0 moved / 1 blocked / 2 object, DRY tile or object, DPAR(0) position, DPAR(1) content byte, DPAR(2) first event (65535 none), DPAR(3) intermediate frames |
+| `DVIEW [frame=0 [,noflip=0]]` | 4 VIEW | frame → X, noflip → Y | |
+| `DAMDRAW w, h, vram [,attr=65535]` | 18 AMDRAW | w → X, h → Y, vram → P0, attr → P1 | |
+| `DSETCELL cell, tile` | 6 SETCELL | cell → P0, tile → X | |
+| `DSETITEM cell, content [,clear=0]` | 16 SETITEM | cell → P0, content → X, clear → Y | |
+| `DITEM item, set` | 10 ITEMSET | item (0 … 63) → X, set → Y (sprite set + 1, 0 = none) | |
+| `DVCOPY mode, ram, vram, len` | 19 VCOPY | mode → X, ram → P0, vram → P1, len → P2 | |
+| `DOBJN n` | – | n (0 … 16) → `$0C50` | no lib call |
+| `DOBJ i, cell [,set [,dir [,phase [,flags]]]]` | – | object i (0 … 15) at `$0C51 + 6 i`: cell (word), set, direction, phase, flags | no lib call; fields not given keep their value |
+| `DLIB f [,x=0 [,y=0 [,p0 [,p1 [,p2 [,p3]]]]]]` | f | x → X, y → Y, p0 … p3 → P0 … P3 (not given: keep their value) | raw call of any function (BUFSET, POOLSET, …) |
+
+Byte parameters (X, Y, the DOBJ fields set … flags, f of DLIB) take 0 … 255, words 0 … 65535; anything else is
+`?ILLEGAL QUANTITY`.
+
+## Functions
+
+The BASIC 7 ROM reads `(` and an argument before it hands a function token to an extension, so every function takes an
+argument in brackets; for `DERR`, `DRX`, `DRY` it is a dummy (as `POS(0)`).
+
+| Function | Value |
+|---|---|
+| `DERR(0)` | A of the last lib call (0 = ok; codes `docs/formats.md`, plus 7, 8, 12, 13 of dbew) |
+| `DRX(0)`, `DRY(0)` | X, Y of the last lib call |
+| `DPAR(n)` | P0 … P3 (n = 0 … 3), read from the parameter block when evaluated |
+| `DCELL(cell)` | calls CELL (F 5) with P0 = cell, returns the tile index (= DRX); DRY = content byte, DPAR(1) = tile flags, DERR = 6 outside the map |
+
+`DOBJ` and `DOBJN` call no lib function and leave the results unchanged. The statements do not set BASIC's `RREG`
+registers.
+
+## Example (the template's main step)
+
+```
+2110 dmove ac:if drx(0)=1 then poke 208,0
+2111 e1=dpar(2):pc=dpar(0)
+2130 for k=1 to dpar(3):dview k:next
+2140 dview:damdraw 0,0,mb,mt
+```
+
+## Tokens
+
+Statements `$FE50`–`$FE62` in the order of the table above (`DINIT` `$FE50` … `DLIB` `$FE62`); functions `DERR` `$CE21`,
+`DRX` `$CE23`, `DRY` `$CE24`, `DPAR` `$CE25`, `DCELL` `$CE26` (`$CE20` and `$CE22` are placeholders: a second byte `$20`
+is skipped by CHRGET, `$22` is a quote for the ROM's statement skip). Tokens are an interface: new keywords are appended.
+Tokenise a listing on the PC with VDC-BASIC's tokeniser:
+
+```
+python3 ~/git/vdc-basic/test/bastok.py --start 0x4001 --tokens engine/dbebasic.txt game.bas game.prg
+```
+
+For Blitz! the keywords are converted back to `SYS` / `POKE` / `RREG` before compiling (phase B1b, spec section 7).
