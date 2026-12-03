@@ -1,7 +1,6 @@
 # B1: DBE BASIC extension (keywords instead of SYS)
 
-As of: 2026-12-02. **Draft**: sections 1-9 are the proposal, section 10 lists the points the user decides before B1a
-starts. Decisions B1-1 to B1-4 were taken on 2026-12-01.
+As of: 2026-12-03. Spec agreed (B1-5 to B1-10 decided 2026-12-03 on the open points of section 10); next: phase B1a.
 
 `SYS 3331,F,X,Y` + `POKE 3072 …` + `RREG` is not usable for human programmers at the size of a game. The engine gets
 real BASIC keywords; for Blitz! a converter turns them back into direct `SYS` / `POKE` / `RREG` (as the blitzc option
@@ -13,6 +12,12 @@ real BASIC keywords; for Blitz! a converter turns them back into direct `SYS` / 
 | B1-2 | Its tokens must **differ from VDC-BASIC's**: VDC-BASIC uses the statement tokens `$FE27–$FE42` and the function tokens `$CE0B–$CE0C` (`~/git/vdc-basic/BASIC V7.0 VDC.txt`; BASIC 7 itself `$FE02–$FE26`, `$CE02–$CE0A`). DBE takes a range above them with room left for VDC-BASIC to grow. |
 | B1-3 | Keyword prefix **`D`** (e.g. `DMOVE`, `DVIEW`, `DSETCELL`). |
 | B1-4 | Order: E2 first (still with `SYS`), then this spec, then the template is converted to the keywords. |
+| B1-5 | Memory: bank 0 `$3800–$3FFF` (top of VDC-BASIC's reserve, which keeps `$2EEA–$37FF`; assertion in both projects). |
+| B1-6 | Tokens: statements `$FE50–$FE6F`, functions `$CE20–$CE2F`. |
+| B1-7 | Results through functions: `DERR`, `DRX`, `DRY`, `DPAR(n)`, `DCELL(cell)`. |
+| B1-8 | Keyword names as section 4. |
+| B1-9 | Lib error codes never raise a BASIC error; the program checks `DERR`. |
+| B1-10 | Own DBE token file `engine/dbebasic.txt`; `bastok.py` (VDC-BASIC) gets an option `--tokens FILE`. |
 
 ## 1. Goals and non-goals
 
@@ -185,7 +190,7 @@ gets an option `--tokens FILE` that adds it (one small change in VDC-BASIC, no D
 | B1b | converter `dbebasic.js` + `dbew-build.js` step; tests 3 |
 | B1c | template `demo.bas` converted to the keywords (lines 9500-9520 go away); README / reference of the keywords; `vice_demo.js` all tours both modes; timing compared with build 042 (expected: interpreted a little faster, fewer POKE/arithmetic lines; compiled equal) |
 
-## 10. Open points (user)
+## 10. Open points (user) – decided 2026-12-03 (B1-5 to B1-10), kept for the record
 
 1. **Memory**: `$3800–$3FFF` out of VDC-BASIC's reserve (section 6), or another place?
 2. **Token ranges**: `$FE50–$FE6F` / `$CE20–$CE2F` (section 3)?
