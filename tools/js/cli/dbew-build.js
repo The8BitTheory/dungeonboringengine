@@ -18,7 +18,8 @@
 // build() (tests: vice_demo.js through demo-vector/build.js) takes no index unless one is given.
 // Disk: boot (VDC-BASIC v3 boot loader with RUN"DEMO"), vdcbasic3, [dbebasic (interpreted, when the program uses DBE keywords)], dbe0.2.stub, dbe0.2.keys (keyboard helper), dbew.lib,
 // dbew.lo, dbew.ini (set-up loader), dbew.x (bank 1 $2000), dbew.am (automap module, bank 1 right behind dbew.x), demo
-// ([game] program tokenized from $4001), the levels ([maps.*] file, one common DMP slot), wire.dwg, the sprite sets (ID.sw),
+// ([game] program tokenized from $4001), the levels ([maps.*] file, one common DMP slot), wire.dwg, the sprite sets (ID.sw; E3: all of
+// them, set s = order in [sprites], addresses and files in sa%() / sf$() of game.res),
 // game.res (texts, flags, events, map files: tools/js/core/dbewres.js; E2, RESFILL fills the arrays of the template).
 // The bank 1 data (DWG, DMP slot, sprite sets, game.res) is packed behind dbew.am; the addresses go into the program
 // (line 16 @mem: md DMP, mg DWG, ms sprite set, mr game.res, vb / vl VRAM level slots).
@@ -52,8 +53,8 @@ function sh(cmd, args) {
   if (r.status) throw new Error(`${cmd} ${args.join(' ')}: rc ${r.status}`);
 }
 
-/** Builds all files of project (path of GAME.toml); returns {disk, files, cfg, dwg, map, maps, sw, sprites, index, mem,
- *  project, res: {compiled (dbewres.compile), prg (game.res)}}. */
+/** Builds all files of project (path of GAME.toml); returns {disk, files, cfg, dwg, map, maps, sw (the first sprite set),
+ *  sws ([[id, set]] all sprite sets in set order, E3), sprites, index, mem, project, res: {compiled (dbewres.compile), prg (game.res)}}. */
 export function build({ project, view = null, out = null, nostyles = false, nocolor = false, keys = null, disk: diskName = null, libs = true, sprites = true, trapexit = false, blitz = false, index = null, dbebasic = 'auto' } = {}) {
   const pr = loadProject(project);
   const game = pr.data.game;
@@ -121,7 +122,7 @@ export function build({ project, view = null, out = null, nostyles = false, noco
     '-write', join(ROOT, 'build', `dbe${VERSION}.keys`), `dbe${VERSION}.keys`,
     '-write', join(LIBDIR, 'dbew.lib'), 'dbew.lib', '-write', join(LIBDIR, 'dbew.lo'), 'dbew.lo', '-write', join(LIBDIR, 'dbew.ini'), 'dbew.ini', '-write', join(LIBDIR, 'dbew.x'), 'dbew.x', '-write', join(LIBDIR, 'dbew.am'), 'dbew.am', ...(withDbe ? ['-write', join(ROOT, 'build', 'dbebasic'), 'dbebasic'] : []), '-write', prog, 'demo',
     ...Object.entries(files).flatMap(([n, p]) => ['-write', p, n])]);
-  return { disk, files, cfg, dwg, map: m, maps, sw, sprites, index, mem, project: pr, res: lay.res };
+  return { disk, files, cfg, dwg, map: m, maps, sw, sws: lay.sws, sprites, index, mem, project: pr, res: lay.res };
 }
 
 // E0 / E1 level links (tools/js/core/dbewlayout.js; since E2 only for dbew-convert.js --e2)

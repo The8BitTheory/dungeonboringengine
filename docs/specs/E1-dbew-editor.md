@@ -252,6 +252,68 @@ the other maps' changes when the level is entered); door lock blocks the step wh
 Extra fields: per kind a list `{ name, type = "int" | "text", default }`; they appear as columns and in the forms and are
 compiled behind the fixed fields.
 
+### 6.1 E3 design (2026-12-03)
+
+**Project file.**
+
+```toml
+[game]
+item_fields = [{ name = "damage", type = "int", default = 0 }, { name = "info", type = "text", default = "" }]
+
+[items.rusty_key]            # number = order in the file + 1 (1 ... 63; 0 = no item in the content byte)
+name   = "rusty key"         # display name (default: the id), reaches BASIC as in$(n)
+kind   = "key"               # weapon, armour, consumable, key, quest, misc
+sprite = "key"               # floor sprite: an existing [sprites.ID] (import only, U5); optional
+damage = 0                   # extra fields by name (a missing one has its default)
+```
+
+- The **map cell** names the item by id: legend `item = "rusty_key"` (E0 – E2 had the raw number; such a legend entry is
+  now an error, the demo was converted by hand). The DMP content byte gets the item number (bits 0 – 5), as before.
+- Extra field names: lower case letters, digits, `_`, not `name` / `kind` / `sprite`; `int` values −32768 … 32767,
+  `text` values as texts (the VMP font; at most 255 characters).
+- Sprite sets: any number up to the lib's 8 (one per floor picture; items may share one). Set number = order of the
+  `[sprites.*]` tables; the template's goblins use set 0 until E4.
+
+**Events.** Two kinds of section 5 fit E3 and are built: **door lock by item** (the `lock` kind takes `item` instead of
+`flag`, plus `consume = true | false`) and **give item** (kind `give`, code 10: `item`, `text`, default trigger *use*).
+`ev%` p1 … p4: lock p1 flag (−1 for an item lock), p2 text when locked, p3 item number (0 = a flag lock), p4 consume;
+give p1 item number, p2 text.
+
+**Arrays** (appended to `game.res`, which stays version 1: entries are found by name, RESFILL and `dbew.ini` unchanged;
+the fixed DIM line of the template grows by the five names):
+
+| Array | Content |
+|---|---|
+| `in$(i)` | name of item i (i = 1 … ni; `in$(0)` = "" so that `in$(content)` works for an empty cell) |
+| `it%(i, k)` | k: 0 kind code (1 weapon, 2 armour, 3 consumable, 4 key, 5 quest, 6 misc; 0 for i = 0), 1 sprite set (−1 none), 2 … the `int` extra fields in their definition order |
+| `ix$(i, j)` | the `text` extra fields in their definition order (one empty column when there is none) |
+| `sa%(s)` | bank 1 address of sprite set s (0: not on this disk, e.g. `--nosprites`) |
+| `sf$(s)` | disk file of sprite set s (`ID.sw`) |
+
+ni = the max index of `in$` (header entry 6), number of sprite sets − 1 = the max index of `sa%` (entry 9). The builder
+packs all sprite sets one after the other behind the DMP slot and writes their addresses into `sa%`; `ms` of line 16 stays
+the first one.
+
+**Template** (BASIC; how things look and which keys are used is the game's choice, this is the first simple version):
+items on the floor through ITEMSET (`DITEM i, it%(i,1)+1` at set-up, every set loaded from `sf$()` / `sa%()`); a step onto
+an item shows "YOU SEE: name. (G: TAKE)" (MOVE P1 = content byte, no extra call); **G** takes the item of the own cell
+(DCELL, then `DSETITEM cell,0`: automap bits kept; the change stays in the level's DMP and so in its VRAM copy like
+SETCELL changes); **I** opens the inventory popup over the view (8 slots `iv%()`, weapon `ew`, armour `ea`; digit = use /
+equip: weapon and armour swap with the equipped one, a consumable heals by its `heal` extra field and is gone, others "can
+not be used here"); a lock by item opens when the party carries the item (that step shows the message, the next one
+passes; consumed if `consume`); give puts the item into the first free slot (pack full: message, a `once` give stays).
+
+**Editor.** Items tab (table + form: id with rename, name, kind, floor sprite, extra field values; add / delete with
+users; extra field definitions add / rename / delete / type / default), the inspector's item field becomes a dropdown of
+the items (grid: the item's number in yellow, red if it has no floor sprite), the 3D view draws the items with their floor
+sprites (ITEMSET as the template sets it), events lock-by-item and give with item dropdowns. Problems: unknown item
+(legend, events), item on the floor without a sprite, more than 63 items, unknown sprite, more than 8 sprite sets, bad
+extra field values; budget: sprite sets one by one, `game.res` with the item arrays.
+
+Proposals for the user to confirm (simplest option taken): items by id in the legend; item number = file order;
+pick-up from the own cell (not the cell in front); the unlock step does not move; text extras in a separate string array
+`ix$`; sprite set addresses and files as arrays `sa%` / `sf$` in `game.res`.
+
 ## 7. Preview
 
 - The 3D view is the normative JS model of the lib (`tools/js/core/wire.js` render, sprites from `wspr.js`, automap from

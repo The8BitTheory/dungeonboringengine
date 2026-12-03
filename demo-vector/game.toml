@@ -8,6 +8,14 @@ title = "vector demo"
 start_map = "main"
 program = "demo.bas"
 disk = "vector-demo"
+# E3: extra fields of the items (it%(i, 2 ...) in this order for the int fields, ix$(i, j) for the text fields); the
+# rules that use them are BASIC (demo.bas: heal = hit points of a consumable, damage / armour shown in the inventory)
+item_fields = [
+  { name = "damage", type = "int", default = 0 },
+  { name = "armour", type = "int", default = 0 },
+  { name = "heal", type = "int", default = 0 },
+  { name = "info", type = "text", default = "" },
+]
 
 # Vector demo game view (copy of demo/wire/view.toml at dbew-0.1; docs/specs/W1-wireframe.md 3): double 144 x 144 logical pixels (288 x 144 native) in the left half of
 # the 640 x 200 bitmap (logical 320 x 200), 8 logical pixels / 16 lines left for the UI frame around it, 40 lines free below
@@ -209,7 +217,7 @@ tiles = '''
 ########<###F#F#F###
 #........F,,,,,,,,,#
 #.######.##,,,,,,,,F
->.######m##,,,,,h,,#
+>.######k##,,,,,h,,#
 #.######.##,,,,,,,,F
 #......####,,,,,,,,#
 ###.##.######D###G##
@@ -218,7 +226,7 @@ tiles = '''
 ###.######....::::.#
 #......###.#########
 F......###.#########
-#....m.....#########
+#....p.....#########
 F.v....#############
 #......#############
 ##F#F###############
@@ -227,12 +235,13 @@ F.v....#############
 [maps.main.legend]
 "#" = "wall"
 "." = "corridor"
-m = { tile = "corridor", item = 1 }
+k = { tile = "corridor", item = "rusty_key" }
+p = { tile = "corridor", item = "potion" }
 "," = "courtyard"
-h = { tile = "courtyard", item = 1 }
+h = { tile = "courtyard", item = "short_sword" }
 ":" = "abyss"
 F = "window"
-G = { tile = "grating", item = 1 }
+G = { tile = "grating", item = "blue_gem" }
 D = "door"
 g = "grating"
 ">" = "stairsdown"
@@ -365,9 +374,9 @@ dir = "W"
 outside = "wall"
 tiles = '''
 ##########
-#..#######
-#..>######
-#..#######
+#..####.##
+#..>###.##
+#..####D##
 ######...#
 ######.v.#
 ######...#
@@ -379,6 +388,7 @@ tiles = '''
 "." = "corridor"
 ">" = "stairsdown"
 v = "ladderdown"
+D = "door"
 
 [[maps.up.events]]
 at = [3, 2]
@@ -404,6 +414,23 @@ kind = "switch"
 sets_flag = "gate"
 changes = [{ map = "main", at = [14, 7], tiles = ["grating", "corridor"] }]
 text = "lever"
+
+# E3: the door north of the second room is locked; the rusty key (main level, west corridor 8,3) opens it and stays in the
+# lock (consume); the old chest in the closet behind it gives the leather armour once
+[[maps.up.events]]
+at = [7, 3]
+kind = "lock"
+item = "rusty_key"
+consume = true
+text = "locked"
+
+[[maps.up.events]]
+at = [7, 1]
+kind = "give"
+trigger = "enter"
+once = true
+item = "leather_armour"
+text = "chest"
 
 # Vector demo, the level below (2026-11-30): two small rooms, each leads back up to the main level (maps.main):
 # stairs up (main level stairs down at 0,3), ladder up through a ceiling hatch (main level ladder down at 2,13).
@@ -469,6 +496,56 @@ box = [80, 28, 28, 36]
 foot = [14, 35]
 phase = 1
 
+# E3: floor sprites of the items (art/items.png, made by art/make-items.mjs: 32 x 32 pictures, white with a black outline
+# on the key colour), one phase, scaled for the item distances of the cells ahead (camera 0.45 behind the cell centre)
+[sprites.key]
+png = "art/items.png"
+key = "5555FF"
+height = 0.22
+phases = 1
+scales = [1.45, 2.45, 3.45, 4.45]
+
+[[sprites.key.image]]
+box = [8, 1, 16, 30]
+foot = [8, 29]
+phase = 0
+
+[sprites.potion]
+png = "art/items.png"
+key = "5555FF"
+height = 0.22
+phases = 1
+scales = [1.45, 2.45, 3.45, 4.45]
+
+[[sprites.potion.image]]
+box = [38, 2, 20, 29]
+foot = [10, 28]
+phase = 0
+
+[sprites.sword]
+png = "art/items.png"
+key = "5555FF"
+height = 0.32
+phases = 1
+scales = [1.45, 2.45, 3.45, 4.45]
+
+[[sprites.sword.image]]
+box = [72, 0, 17, 32]
+foot = [8, 31]
+phase = 0
+
+[sprites.gem]
+png = "art/items.png"
+key = "5555FF"
+height = 0.16
+phases = 1
+scales = [1.45, 2.45, 3.45, 4.45]
+
+[[sprites.gem.image]]
+box = [100, 9, 25, 22]
+foot = [12, 21]
+phase = 0
+
 # E2 (2026-12-01): texts of the events (tx$(n), n = order here) and flags (fl%(f)); shown in capitals in the message
 # area of demo.bas (2 lines of 36 characters, broken at spaces)
 [texts.sign]
@@ -495,8 +572,45 @@ text = "you pull the lever. a distant rumble..."
 [texts.draught]
 text = "a cold draught comes from the north."
 
+[texts.locked]
+text = "a locked door. it needs a key."
+
+[texts.chest]
+text = "you find leather armour in an old chest."
+
 [flags.plate]
 start = false
 
 [flags.gate]
 start = false
+
+# E3 (2026-12-03): items (number = order here + 1 = the content byte of their cells; in$(n), it%(n, k), ix$(n, j));
+# kind and the extra fields of [game] item_fields; sprite = the floor sprite set
+[items.rusty_key]
+name = "rusty key"
+kind = "key"
+sprite = "key"
+info = "opens a door upstairs"
+
+[items.potion]
+name = "healing potion"
+kind = "consumable"
+sprite = "potion"
+heal = 8
+
+[items.short_sword]
+name = "short sword"
+kind = "weapon"
+sprite = "sword"
+damage = 4
+
+[items.leather_armour]
+name = "leather armour"
+kind = "armour"
+armour = 2
+
+[items.blue_gem]
+name = "blue gem"
+kind = "quest"
+sprite = "gem"
+info = "behind the grating"

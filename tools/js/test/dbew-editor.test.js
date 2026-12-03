@@ -60,7 +60,7 @@ describe('cells (mapcells.js)', () => {
     }
     const d = C.decode(p.maps.main);
     assert.equal(d.w, 20); assert.equal(d.h, 16);
-    assert.deepEqual(d.cells[3 * 20 + 8], { tile: 'corridor', item: 1, events: [], mark: false, seen: false });
+    assert.deepEqual(d.cells[3 * 20 + 8], { tile: 'corridor', item: 'rusty_key', events: [], mark: false, seen: false });   // E3: items by id
     assert.deepEqual(d.cells[3 * 20].events, [{ kind: 'link', map: 'down', to: [1, 2], dir: 'E', link: 'stairs_down' }]);   // E2 typed events
     assert.deepEqual(d.cells[1 * 20 + 12].events, [{ kind: 'monster', param: 3 }]);
   });
@@ -73,7 +73,7 @@ describe('cells (mapcells.js)', () => {
     setCells(pr, 'main', new Map(s.list().map((i) => [i, { ...d.cells[i], tile: 'courtyard' }])));
     const rows = pr.data.maps.main.tiles.split('\n');
     assert.equal(rows[2], '#.,,,###.##,,,,,,,,F');
-    assert.equal(rows[3], '>.,,,###m##,,,,,h,,#');
+    assert.equal(rows[3], '>.,,,###k##,,,,,h,,#');
     assert.equal(pr.validate().length, 0);
     assert.equal(pr.map('main').cells[2 * 20 + 3], 2);   // courtyard has index 2
     pr.undo();
@@ -84,14 +84,14 @@ describe('cells (mapcells.js)', () => {
     const pr = P.Project.fromToml(TEXT);
     const d = C.decode(pr.data.maps.main);
     const i = 1 * 20 + 2;                               // corridor
-    setCells(pr, 'main', new Map([[i, { ...d.cells[i], item: 7, events: [{ kind: 'text', text: 'sign' }], mark: true }]]));
+    setCells(pr, 'main', new Map([[i, { ...d.cells[i], item: 'short_sword', events: [{ kind: 'text', text: 'sign' }], mark: true }]]));
     const rec = pr.data.maps.main;
     const ch = Array.from(rec.tiles.split('\n')[1])[2];
-    assert.deepEqual(rec.legend[ch], { tile: 'corridor', item: 7 });
+    assert.deepEqual(rec.legend[ch], { tile: 'corridor', item: 'short_sword' });
     assert.deepEqual(rec.events.at(-1), { at: [2, 1], kind: 'text', text: 'sign' });
     assert.deepEqual(rec.marks, [{ at: [2, 1] }]);
     const m = pr.map('main');
-    assert.equal(m.content[i], 0x80 | 7);
+    assert.equal(m.content[i], 0x80 | 3);               // short_sword = third item: number 3
     assert.ok(m.events.some((e) => e.cell === i && e.type === 1));   // DMP record: kind code 1 (text)
     // back to a plain corridor: the new character is unused and removed, the list entries go
     setCells(pr, 'main', new Map([[i, d.cells[i]]]));
@@ -128,15 +128,17 @@ describe('cells (mapcells.js)', () => {
 });
 
 describe('layout and checks (dbewlayout.js)', () => {
-  test('bank 1 layout of the demo (E2, 2026-12-01: + game.res, DMP slot + 28 bytes of event records)', () => {
+  test('bank 1 layout of the demo (E3, 2026-12-03: four item sprite sets, game.res with the item arrays)', () => {
     const p = P.parse(TEXT);
     const am = existsSync(join(ROOT, 'build', 'wire', 'dbew.am')) ? L.amOf(readFileSync(join(ROOT, 'build', 'wire', 'dbew.am'))) : L.AM_ESTIMATE;
     const lay = L.layout(p, { am, resolve });
     assert.deepEqual(lay.errors, []);
-    // build 041 (E1): dmpSlot 788, sw 23724, end 26716, free 6052
-    assert.deepEqual(lay.mem, { am: 0x39FC, dwg: 16908, dmp: 22936, dmpSlot: 816, sw: 23752, res: 26744, resLen: 830, arrays: 533, end: 27574, free: 5194 });
+    // build 041 (E1): dmpSlot 788, sw 23724, end 26716, free 6052; E2 (build 042): res 26744, resLen 830, arrays 533, end 27574, free 5194
+    assert.deepEqual(lay.mem, { am: 0x39FC, dwg: 16908, dmp: 22936, dmpSlot: 816, sw: 23752, res: 27638, resLen: 1229, arrays: 743, end: 28867, free: 3901 });
+    assert.deepEqual(lay.sws.map(([id, s]) => [id, s.content.length]), [['goblin', 2992], ['key', 190], ['potion', 202], ['sword', 318], ['gem', 184]]);
+    assert.deepEqual(lay.res.compiled.arrays.sa, [23752, 26744, 26934, 27136, 27454]);   // sa%(s): the packed sets
     assert.deepEqual(lay.vslots, { base: 0x9000, end: 0xA000, n: 3, size: 816, used: 3 * 816 });
-    assert.equal(L.layout(p, { am, sprites: false }).mem.end, 23752 + 830);
+    assert.equal(L.layout(p, { am, sprites: false }).mem.end, 23752 + 1229);
     assert.deepEqual(L.checks(p, { resolve }), []);
     assert.equal(lay.res.compiled.events.filter((e) => e.kind === 'link').length, 8);
   });
@@ -153,8 +155,11 @@ describe('layout and checks (dbewlayout.js)', () => {
     for (let i = 0; i < 9; i++) u.maps.main.events.push({ at: [2, 12], kind: 'text', text: 'sign' });
     assert.ok(L.checks(u, { resolve }).some((c) => c.level === 'error' && /9 events on cell 2,12/.test(c.msg)));
     const s = structuredClone(p);
-    s.sprites.orc = structuredClone(s.sprites.goblin);
-    assert.ok(L.checks(s, { resolve }).some((c) => /2 sprite sets/.test(c.msg)));
+    for (const n of ['a', 'b', 'c', 'd']) s.sprites[n] = structuredClone(s.sprites.key);
+    assert.ok(L.checks(s, { resolve }).some((c) => c.level === 'error' && /9 sprite sets .* at most 8/.test(c.msg)));
+    const t = structuredClone(p);                       // E3: an item on the floor without a floor sprite
+    delete t.items.potion.sprite;
+    assert.ok(L.checks(t, { resolve }).some((c) => c.level === 'warning' && /item potion lies on the floor at 5,12 but has no floor sprite/.test(c.msg) && c.at.x === 5 && c.at.y === 12));
   });
 });
 

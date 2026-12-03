@@ -162,11 +162,13 @@ describe('demo-vector/game.toml', () => {
   });
 
   // build 040 (HEAD d888d0d, 2026-12-01, before E0): DWG at $420C, goblin.sw at $5CAC; the DMPs (slot $5998) changed with
-  // E2 (2026-12-01): event records type = kind code, param = local index, the demo events and the gate at 14,7
-  test('DWG and sprite set identical to the separate files of build 040; DMPs of E2', () => {
+  // E2 (2026-12-01): event records type = kind code, param = local index, the demo events and the gate at 14,7; E3
+  // (2026-12-03): main: the item numbers of its four item cells (key 1, potion 2, sword 3, gem 4; all 1 before), up: the
+  // locked door at 7,3, the closet 7,1-7,2 and their two events (E2: main a575edc1..., up 72f2f07c...)
+  test('DWG and sprite set identical to the separate files of build 040; DMPs of E3', () => {
     const dmp = (id) => sha(M.toDmp(P.mapOf(data, id), 22936));
-    assert.equal(dmp('main'), 'a575edc1b64bf7add09d72178a7a86f4bbe42070453c919d843e22b5e6184f9b');
-    assert.equal(dmp('up'), '72f2f07c107f5f6170aef04102c8178030a591f442ca44aaa0a31998c9452534');
+    assert.equal(dmp('main'), 'a10f9592830941601901e53d879427e45af23d3b679f42814366e17093642118');
+    assert.equal(dmp('up'), 'ea7511affe24b7950c0cbba9021972f73e5360ac3fcf5d0085640af13fde6454');
     assert.equal(dmp('down'), 'e4d28f081c91ef55e47ba8ad6ad19885acaf549fe79a6dbefe1fadf52de6c15b');
     const cfg = P.wireCfg(data);
     cfg.load = 16908;
@@ -422,10 +424,12 @@ describe('events, texts, flags, game.res (dbewres.js, E2)', () => {
   test('game.res bytes: header for the DIM line, integers hi / lo first index fastest, texts with 2 spare bytes', () => {
     const c = R.compile(P.parse(SMALL));
     const b = R.resBytes(c);
-    assert.deepEqual([...b.slice(0, 4)], [0x44, 0x52, 1, 6]);
+    assert.deepEqual([...b.slice(0, 4)], [0x44, 0x52, 1, 11]);
     // entries: tx$ (T, X+$80, 1 dim, max 0), fl% (F+$80, L+$80), ev% (2 dims: 2, 10), eo% (max 2), ch% (0, 3), ma$ (max 1)
     assert.deepEqual([...b.slice(4, 34)], [0x54, 0xD8, 1, 0, 0, 0xC6, 0xCC, 1, 0, 0, 0xC5, 0xD6, 2, 2, 10, 0xC5, 0xCF, 1, 2, 0, 0xC3, 0xC8, 2, 0, 3, 0x4D, 0xC1, 1, 1, 0]);
-    let o = 34;
+    // E3: in$ (I, N+$80, max 0), it% (I+$80, T+$80, 2 dims: 0, 1), ix$ (2 dims: 0, 0), sa% (max 0), sf$ (max 0)
+    assert.deepEqual([...b.slice(34, 59)], [0x49, 0xCE, 1, 0, 0, 0xC9, 0xD4, 2, 0, 1, 0x49, 0xD8, 2, 0, 0, 0xD3, 0xC1, 1, 0, 0, 0x53, 0xC6, 1, 0, 0]);
+    let o = 59;
     const hello = R.petText('hello world');
     assert.deepEqual([...b.slice(o, o + 14)], [11, ...hello, 0, 0]); o += 14;
     assert.deepEqual([...b.slice(o, o + 2)], [0, 1]); o += 2;                   // fl%(0) = 1
@@ -433,8 +437,10 @@ describe('events, texts, flags, game.res (dbewres.js, E2)', () => {
     o += 2 * 3 * 10;
     assert.deepEqual([...b.slice(o, o + 6)], [0, 0, 0, 2, 0, 3]); o += 6;       // eo%
     assert.deepEqual([...b.slice(o, o + 8)], [0, 0, 0, 8, 0, 1, 0, 0]); o += 8; // ch%(0, 0 ... 3)
-    assert.deepEqual([...b.slice(o)], [5, 0x41, 0x2E, 0x44, 0x4D, 0x50, 0, 0, 5, 0x42, 0x2E, 0x44, 0x4D, 0x50, 0, 0]);
-    assert.equal(R.arrayBytes(c), (7 + 3) + (7 + 2) + (9 + 2 * 33) + (7 + 6) + (9 + 8) + (7 + 6));
+    assert.deepEqual([...b.slice(o, o + 16)], [5, 0x41, 0x2E, 0x44, 0x4D, 0x50, 0, 0, 5, 0x42, 0x2E, 0x44, 0x4D, 0x50, 0, 0]); o += 16;
+    // no items, no sprite sets: in$(0) = "", it%(0, 0) = 0, it%(0, 1) = -1 (no set), ix$(0, 0) = "", sa%(0) = 0, sf$(0) = ""
+    assert.deepEqual([...b.slice(o)], [0, 0, 0, 0, 0, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert.equal(R.arrayBytes(c), (7 + 3) + (7 + 2) + (9 + 2 * 33) + (7 + 6) + (9 + 8) + (7 + 6) + (7 + 3) + (9 + 4) + (9 + 3) + (7 + 2) + (7 + 3));
     const prg = R.resPrg(c, 0x6878);
     assert.deepEqual([...prg.slice(0, 2)], [0x78, 0x68]);
   });
@@ -445,9 +451,82 @@ describe('events, texts, flags, game.res (dbewres.js, E2)', () => {
   test('layout: game.res behind the sprite set, in the budget; checks', () => {
     const p = P.parse(readFileSync(GAME, 'utf8'));
     const lay = L.layout(p, { resolve: (r) => new Uint8Array(readFileSync(join(dirname(GAME), r))) });
-    assert.equal(lay.mem.res, lay.mem.sw + lay.sws[0][1].content.length);
+    assert.equal(lay.mem.res, lay.mem.sw + lay.sws.reduce((n, [, s]) => n + s.content.length, 0));   // E3: all sets packed
     assert.equal(lay.mem.end, lay.mem.res + lay.mem.resLen);
     assert.equal(lay.res.prg.length - 2, lay.mem.resLen);
     assert.deepEqual(lay.errors, []);
+  });
+});
+
+describe('items (dbewres.js, E3)', () => {
+  /** SMALL with two items, extra fields, a sprite set, an item on the floor, a lock by item and a give event. */
+  const items = () => {
+    const p = P.parse(SMALL);
+    p.game.item_fields = [{ name: 'damage', type: 'int', default: 1 }, { name: 'info', type: 'text', default: '' }, { name: 'heal', type: 'int' }];
+    p.sprites = { s0: { png: 'x.png', phases: 1, scales: [2], height: 0.5, image: [] }, k: { png: 'x.png', phases: 1, scales: [2], height: 0.2, image: [] } };
+    p.items = { key: { name: 'old key', kind: 'key', sprite: 'k', info: 'opens' }, sword: { kind: 'weapon', damage: 5 } };
+    p.maps.a.legend.x = { tile: 'floor', item: 'key' };
+    p.maps.a.tiles = p.maps.a.tiles.replace('#...#', '#..x#');
+    p.maps.b.events.push({ at: [1, 1], kind: 'lock', item: 'key', consume: true, text: 'hello' }, { at: [1, 1], kind: 'give', item: 'sword' });
+    return p;
+  };
+  test('valid; legend item by id -> content byte = item number; arrays in$ it% ix$ sa% sf$; lock / give rows', () => {
+    const p = items();
+    assert.deepEqual(P.validate(p), []);
+    assert.equal(P.mapOf(p, 'a').content[1 * 5 + 3], 1);   // key = first item
+    const c = R.compile(p, { spriteAt: { s0: 0x5000, k: 0x5800 } });
+    assert.deepEqual(c.arrays.in, ['', 'old key', 'sword']);   // name defaults to the id
+    assert.deepEqual(c.arrays.it, [[0, -1, 0, 0], [4, 1, 1, 0], [1, -1, 5, 0]]);   // kind, set, damage (default 1), heal (default 0)
+    assert.deepEqual(c.arrays.ix, [[''], ['opens'], ['']]);
+    assert.deepEqual(c.arrays.sa, [0x5000, 0x5800]);
+    assert.deepEqual(c.arrays.sf, ['s0.sw', 'k.sw']);
+    assert.deepEqual(c.events.filter((e) => e.map === 1).map((e) => e.row.slice(7)), [[0, 1, 0, 0], [-1, 0, 1, 1], [2, -1, 0, 0]]);
+    assert.deepEqual(c.events.filter((e) => e.map === 1).map((e) => e.row[0]), [5, 7, 10]);
+    const d = R.dims(c);
+    assert.deepEqual([d.in, d.it, d.ix, d.sa, d.sf], [[2, 0], [2, 3], [2, 0], [1, 0], [1, 0]]);
+    // ix$ is the only 2-dimensional string array: two text fields -> elements in BASIC order (first index fastest)
+    const q = items();
+    q.game.item_fields.push({ name: 'note', type: 'text', default: 'n' });
+    const cq = R.compile(q), b = R.resBytes(cq);
+    const s = [...b].map((x) => String.fromCharCode(x)).join('');
+    assert.ok(s.includes('\x00\x00\x00\x05OPENS\x00\x00\x00\x00\x00\x00\x00\x00\x01N\x00\x00\x01N\x00\x00'));   // k = 0: '', OPENS, ''; k = 1: '' (item 0), N, N
+  });
+  test('validation messages', () => {
+    const bad = (f, re) => { const p = items(); f(p); const errs = P.validate(p); assert.ok(errs.some((x) => re.test(x)), `${re}: ${errs.join(' | ')}`); };
+    bad((p) => { p.items.key.kind = 'food'; }, /items\.key\.kind "food": weapon, armour/);
+    bad((p) => { p.items.key.sprite = 'nope'; }, /items\.key\.sprite: unknown sprite set "nope"/);
+    bad((p) => { p.items.key.power = 3; }, /items\.key: unknown key "power" \(no such extra field/);
+    bad((p) => { p.items.key.damage = 'x'; }, /items\.key\.damage: integer/);
+    bad((p) => { p.items.key.info = 3; }, /items\.key\.info: text/);
+    bad((p) => { p.game.item_fields.push({ name: 'kind', type: 'int' }); }, /a fixed field of the items/);
+    bad((p) => { p.game.item_fields.push({ name: 'damage', type: 'int' }); }, /"damage": duplicate/);
+    bad((p) => { p.game.item_fields[0].type = 'float'; }, /\.type: "int" or "text" expected/);
+    bad((p) => { p.maps.a.legend.x.item = 3; }, /item 3: an item id expected \(since E3/);
+    bad((p) => { p.maps.a.legend.x.item = 'gold'; }, /legend "x": unknown item "gold"/);
+    bad((p) => { p.maps.b.events[1].flag = 'f'; }, /a lock needs a flag or an item, not both/);
+    bad((p) => { p.maps.b.events[2].item = 'gold'; }, /events\[3\]\.item: unknown item "gold"/);
+    bad((p) => { for (let i = 0; i < 62; i++) p.items[`i${i}`] = { kind: 'misc' }; }, /64 items \(at most 63/);
+  });
+  test('usedBy / rename of items and sprites update the legend, the events and the floor sprites', () => {
+    const pr = new P.Project(items());
+    assert.deepEqual(pr.usedBy('item', 'key'), [['maps', 'a', 'legend', 'x', 'item'], ['maps', 'b', 'events', 1, 'item']]);
+    assert.deepEqual(pr.usedBy('sprite', 'k'), [['items', 'key', 'sprite']]);
+    pr.rename('item', 'key', 'rusty');
+    assert.deepEqual(Object.keys(pr.data.items), ['rusty', 'sword']);   // order (= item numbers) kept
+    assert.equal(pr.data.maps.a.legend.x.item, 'rusty');
+    assert.equal(pr.data.maps.b.events[1].item, 'rusty');
+    pr.rename('sprite', 'k', 'keypic');
+    assert.equal(pr.data.items.rusty.sprite, 'keypic');
+    assert.deepEqual(pr.validate(), []);
+    pr.undo(); pr.undo();
+    assert.deepEqual(pr.data, items());
+  });
+  test('the demo: items, item_fields written inline, round trip', () => {
+    const text = readFileSync(GAME, 'utf8');
+    assert.match(text, /^item_fields = \[\n  \{ name = "damage", type = "int", default = 0 \},$/m);
+    const p = P.parse(text);
+    const c = R.compile(p);
+    assert.deepEqual(c.arrays.in, ['', 'rusty key', 'healing potion', 'short sword', 'leather armour', 'blue gem']);
+    assert.deepEqual(c.arrays.it.map((r) => r.slice(0, 2)), [[0, -1], [4, 1], [3, 2], [1, 3], [2, -1], [5, 4]]);
   });
 });

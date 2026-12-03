@@ -3,8 +3,8 @@
 // (tools/dbew-editor). No DOM, no fs: dbew.am (load address + length) and the sprite pictures come from the caller.
 //
 //   bank 1: dbew.x from $2000, dbew.am directly behind it (wlib.cfg AMAP), then packed: DWG, one DMP slot (the largest
-//           level; all levels load there), the sprite set(s) (SW content has no absolute addresses: only the load
-//           address moves), game.res (texts, flags, events: tools/js/core/dbewres.js; E2, the texts stay there while
+//           level; all levels load there), the sprite sets in [sprites] order (SW content has no absolute addresses:
+//           only the load address moves; E3: their addresses go into sa%() of game.res), game.res (texts, flags, events: tools/js/core/dbewres.js; E2, the texts stay there while
 //           the game runs: the string elements of tx$ / ma$ point into it); the frame buffer starts at $8000 (DATA_END).
 //   VRAM:   one DMP slot per level from $9000 (behind the attributes of page 1, demo.bas line 100) below the
 //           position-line font at $A000 (VCOPY, demo.bas 7010-7016).
@@ -52,17 +52,19 @@ export function layout(p, { cfg = null, am = AM_ESTIMATE, sprites = true, resolv
   mem.sw = mem.dmp + mem.dmpSlot;
   const sws = [];
   let at = mem.sw;
-  const sprIds = sprites ? Object.keys(p.sprites || {}) : [];
-  if (sprites && sprIds.length !== 1) errors.push(`${sprIds.length} sprite sets: the program (@mem ms) takes exactly one`);
+  const sprIds = sprites ? Object.keys(p.sprites || {}) : [];   // E3: all sets one after the other (set s = order; sa%(s) in game.res)
+  if (sprIds.length > LIMITS.spriteSets) errors.push(`${sprIds.length} sprite sets (floor sprites of the items and monsters together): the lib takes at most ${LIMITS.spriteSets}`);
+  const spriteAt = {};
   for (const id of sprIds) {
     let s;
     try { s = SW.buildSw(P.spriteInput(p, id), resolve); } catch (e) { errors.push(`sprites.${id}: ${e.message}`); continue; }
     s.bytes[0] = at & 255; s.bytes[1] = at >> 8;
     sws.push([id, s]);
+    spriteAt[id] = at;
     at += s.content.length;
   }
   mem.res = at;                                         // game.res (E2)
-  const compiled = R.compile(p);
+  const compiled = R.compile(p, { spriteAt });
   for (const pr of compiled.problems) if (pr.level === 'error') errors.push(pr.msg);
   const prg = R.resPrg(compiled, mem.res);
   mem.resLen = prg.length - 2;
@@ -127,7 +129,7 @@ export function links(maps) {
 
 /**
  * Builder-level problems of project data p that the project validate() does not see (spec 8): start map first,
- * sprite sets, level links, map warnings, lib limits, layout errors. Returns [{level: 'error' | 'warning', msg,
+ * sprite sets, items on the floor without a sprite, level links, map warnings, lib limits, layout errors. Returns [{level: 'error' | 'warning', msg,
  * at: {map, x, y} | {tileset, tile} | null}]. Assumes validate(p) found no errors in the maps (else they are skipped).
  * opts: as layout(); lay: a layout() result to reuse.
  */
@@ -138,8 +140,7 @@ export function checks(p, opts = {}, lay = null) {
   if (ids.length && p.game?.start_map !== undefined && ids[0] !== p.game.start_map) {
     add('error', `game.start_map ${p.game.start_map}: must be the first map (the program starts on level 0)`, { map: p.game.start_map });
   }
-  const nspr = Object.keys(p.sprites || {}).length;
-  if (nspr > LIMITS.spriteSets) add('error', `${nspr} sprite sets: the lib takes at most ${LIMITS.spriteSets}`);
+  const itemIds = Object.keys(p.items || {});
   let maps;
   try { maps = P.levels(p).map(([f, id]) => [f, P.mapOf(p, id)]); } catch { return out; }
   maps.forEach(([, mm], mi) => {
@@ -147,6 +148,12 @@ export function checks(p, opts = {}, lay = null) {
     for (const w of M.warningsFor(mm)) add('warning', `maps.${id}: ${w}`, { map: id });
     const items = mm.content.filter((c) => c & 0x3F).length;
     if (items > LIMITS.itemsPerMap) add('warning', `maps.${id}: ${items} cells with an item (lib limit ${LIMITS.itemsPerMap} items per map)`, { map: id });
+    const noSpr = new Map();                            // E3: an item on the floor without a floor sprite is invisible
+    mm.content.forEach((c, cell) => {
+      const it = itemIds[(c & 0x3F) - 1];
+      if (it && !p.items[it].sprite && !noSpr.has(it)) noSpr.set(it, cell);
+    });
+    for (const [it, cell] of noSpr) add('warning', `maps.${id}: item ${it} lies on the floor at ${cell % mm.width},${Math.floor(cell / mm.width)} but has no floor sprite (invisible)`, { map: id, x: cell % mm.width, y: Math.floor(cell / mm.width), item: it });
   });
   try {
     const l = lay || layout(p, opts);
