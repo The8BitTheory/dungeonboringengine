@@ -29,6 +29,9 @@
 //            VMP with the VDC character ROM font, which the program copies to VRAM 40960; compared too). The damage of a
 //            trap is random (RND): the model reads the new HP from the screen and checks the range. --tour events: a tour
 //            that triggers every event kind. --dry: the model alone (no VICE): prints the tour path and the messages.
+//   demo-vector (E3, 2026-12-03): items on the floor (content byte, ITEMSET of it%(i,1), every sprite set of the build),
+//            "you see" on a step onto an item, G take (SETITEM, the view again), I inventory popup (VRAM compared) and
+//            use / equip by digit, door lock by item, give; --tour items plays them.
 // Time per key: monitor stopwatch from the key to the next prompt (clocks = us at 1 MHz; the demo runs the moves with FAST).
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -91,6 +94,16 @@ const LEVEL_TOUR = 'QWWY' + 'WTWY' + 'WWWEWQWWWWWQWWEWWQW' + 'NWY' + 'TWY' + 'QW
 // (use) and a look into the yard, back down to the teleport at 1,14 (into the closed east corridor), the BASIC hook at
 // 18,8, the teleport back at 18,9, the ladder up (question Y), the lever on the level above (use: the gate at 14,7 of the
 // main level opens when the player comes back), the ladder down, through the open gate
+// --tour items (demo-vector, E3, 2026-12-03): G on an empty cell, onto the potion in the start room (5,12: "you see"),
+// take it, the inventory (I, closed by X), over the pressure plate (5,11: the barrier at 8,2 opens) to the dart trap
+// (4,10), the potion used (I 1), up past the once text (3,9) and through the barrier to the rusty key at 8,3 (take), back
+// and east to the ladder up at 9,8 (Y); on the level above north into the locked door at 7,3 (the key opens it and is used
+// up; this step is blocked), through it to the chest at 7,1 (give: leather armour), equip it (I 1), the inventory again
+// (I X), back down the ladder (Y), east and through the door at 13,6 into the yard to the short sword at 16,3 (take,
+// equip: I 1), the inventory with both (I X)
+const IT_TOUR = 'G' + 'QWQWWW' + 'G' + 'IX' + 'QWWQW' + 'I1' + 'WEWWWWWQWWEWWWWEWWWWWWWEWW' + 'G'
+  + 'QQWWQWWWWWWWQWWWWQWWWWWEWWWQWWW' + 'Y' + 'QW' + 'WWWW' + 'I1' + 'IX' + 'QQWWWW' + 'Y'
+  + 'QWWWWQWWWWWEWWW' + 'G' + 'I1' + 'IX';
 const EV_TOUR = 'WEWQ ' + 'TWWQWWWWWQWWEWWWWEWWWWWWWEW'
   + 'EWWWWWWWQWWWWQWWEWWWWW' + 'QWWQ ' + 'TW'
   + 'EWWEWWWWWWQWWEWWWWEWWWWWWWEWWWQ '
@@ -126,7 +139,7 @@ function spriteTour(map) {
   throw new Error('no path to the goblin area');
 }
 
-const TOURS = { levels: LEVEL_TOUR, automap: AM_TOUR, levelmap: LM_TOUR, events: EV_TOUR };
+const TOURS = { levels: LEVEL_TOUR, automap: AM_TOUR, levelmap: LM_TOUR, events: EV_TOUR, items: IT_TOUR };
 let KEYS = (opt('keys', TOURS[opt('tour')] || TOUR)).toUpperCase();
 const STYLES = flag('styles');
 const STOPKEY = flag('stop');                           // --stop: RUN/STOP held down all the time (Kernal UDTIM: $91 = $7F after every scan, $F65D); the game must ignore it
@@ -153,7 +166,7 @@ function frame(vram, base) {
   rect(12, 12, 296, 152);
 }
 
-let SWSET = null;                                      // parsed goblin set (W3)
+let SWSETS = [];                                       // parsed sprite sets of the build (W3; E3: set s = order of [sprites])
 const DEMO_BAS = join(ROOT, GAME, 'demo.bas');
 const toObjs = (bytes) => bytes.map((b) => ({ cell: b[0] | (b[1] << 8), set: b[2], dir: b[3], phase: b[4], flags: b[5], hidden: false, noblock: false }));
 
@@ -183,7 +196,7 @@ class Model {
     this.maps = maps; this.links = links; this.mi = 0;  // levels (demo-vector): maps of the build, link ends (build.js links)
     this.gs = SPRITES ? new GoblinSim(DEMO_BAS, map.width) : null;   // routes of demo.bas, one step per key
     this.objs = this.gs ? toObjs(this.gs.objects()) : [];
-    this.scene = SPRITES && !flag('nodraw') ? { objs: this.objs, sets: [SWSET, null, null, null, null, null, null, null], mapW: map.width, mapH: map.height } : null;
+    this.scene = SPRITES && !flag('nodraw') ? { objs: this.objs, sets: [...SWSETS, ...new Array(8).fill(null)].slice(0, 8), mapW: map.width, mapH: map.height } : null;
     this.levels = 0;
     this.tile = W.mapAccess(map);
     this.am = null;                                     // automap (demo-vector): seen bits per cell, popup save area
@@ -212,6 +225,62 @@ class Model {
     this.font = romFont();
     this.vram.set(this.font, FONT_AT);                  // line 100
     this.vmp2(14082, 'x'); this.vmp2(14088, 'y'); this.vmp2(14112, 'hp');   // line 125
+    // E3: items (in$, it%), the inventory of demo.bas (iv%() 8 slots, ew / ea equipped weapon / armour); items on the floor
+    // are drawn from the content layer of the level (amc: seen bits and items, SETITEM) with ITEMSET = it%(i,1) + 1 (line 224)
+    this.inn = a.in; this.it = a.it; this.iv = new Array(8).fill(0); this.ew = 0; this.ea = 0; this.ip = null;
+    if (this.scene) {
+      this.scene.itemSet = new Array(64).fill(0);
+      a.it.forEach((r, i) => { if (i > 0 && i < 64) this.scene.itemSet[i] = r[1] + 1; });
+      this.scene.content = (x, y) => this.amc[y * this.map.width + x];
+      this.scene.itemPhase = 0;
+    }
+  }
+
+  /** First free inventory slot (demo.bas 7640) or -1; slot of item i (7650) or -1. */
+  freeSlot() { return this.iv.indexOf(0); }
+
+  /** G (demo.bas 7600): the item of the own cell into the first free slot, SETITEM clears it (seen bits kept), the view again (7590). */
+  take() {
+    const ci = this.amc[this.pos] & 63;
+    if (!ci) { this.message('there is nothing to take here.'); return { moved: false, frames: 0, used: true }; }
+    const j = this.freeSlot();
+    if (j < 0) { this.message('your pack is full.'); return { moved: false, frames: 0, used: true }; }
+    this.iv[j] = ci; this.amc[this.pos] &= 0xC0;
+    this.log.push(`take ${this.inn[ci]}`);
+    const q = this.xy(this.pos); this.view(...this.render(q.x, q.y, this.dir, 0, true)); this.mark(); this.posLine();
+    this.message(`you take the ${this.inn[ci]}.`);
+    return { moved: false, frames: 1, used: true };
+  }
+
+  /** I (demo.bas 6700-6720): the inventory popup over the view on both pages (the covered area is restored by the next key). */
+  inventory() {
+    this.ip = this.vram.slice();
+    for (const pg of [0, 1]) {
+      for (let r = 0; r < 144; r++) this.vram.fill(0, PAGES[pg] + 1282 + r * 80, PAGES[pg] + 1282 + r * 80 + 36);
+      for (let r = 0; r < 18; r++) this.vram.fill(15, ATTRS[pg] + 162 + r * 80, ATTRS[pg] + 162 + r * 80 + 36);
+    }
+    const row = (r, t) => this.vmp2(1282 + r * 640 + 1, petLit(String(t).slice(0, 34)));
+    row(0, 'inventory');
+    this.iv.forEach((i, s) => row(2 + s, `${s + 1} ${i ? this.inn[i] : '-'}`));
+    row(11, `weapon: ${this.ew ? `${this.inn[this.ew]} (dmg ${this.it[this.ew][2]})` : '-'}`);
+    row(12, `armour: ${this.ea ? `${this.inn[this.ea]} (arm ${this.it[this.ea][3]})` : '-'}`);
+    row(14, '1-8: use / equip'); row(15, 'other key: close');
+    return { moved: false, frames: 0, amap: true };
+  }
+
+  /** The key after I (demo.bas 6730-6790): close the popup, then a digit uses / equips its slot. */
+  invKey(k) {
+    this.vram = this.ip; this.ip = null;
+    const s = k.charCodeAt(0) - 49, i = s >= 0 && s <= 7 ? this.iv[s] : 0;
+    if (!i) return { moved: false, frames: 0, answer: true };
+    const n = this.inn[i];
+    switch (this.it[i][0]) {
+      case 1: this.iv[s] = this.ew; this.ew = i; this.message(`weapon: ${n}`); break;
+      case 2: this.iv[s] = this.ea; this.ea = i; this.message(`armour: ${n}`); break;
+      case 3: this.iv[s] = 0; this.hp = Math.min(this.hm, this.hp + this.it[i][4]); this.vmp2(14115, two(this.hp)); this.message(`you use the ${n}.`); break;
+      default: this.message(`you cannot use the ${n} here.`);
+    }
+    return { moved: false, frames: 0, answer: true };
   }
 
   /** VMP on both pages (page 1 = page 0 address + 16384), codes of a listing string or an array of codes. */
@@ -262,7 +331,7 @@ class Model {
       const k = r[0];
       if (k === 0) continue;
       if (r[3] >= 0 && !this.fl[r[3]]) continue;
-      let stop = false;
+      let stop = false, kp = false;
       this.log.push(`${R.KIND_NAMES.find((n) => R.KINDS[n].code === k)}#${e}`);
       switch (k) {
         case 1: this.message(r[7]); break;
@@ -280,10 +349,15 @@ class Model {
         case 7: break;
         case 8: this.hp = Math.min(this.hm, this.hp + r[7]); this.vmp2(14115, two(this.hp)); this.message(r[8]); break;
         case 9: if (r[7] === 1) this.message('a cold draught. (basic hook 1)'); break;   // demo.bas 8500
+        case 10: {                                      // give (7395): first free slot; a full pack keeps the event
+          const j = this.freeSlot();
+          if (j < 0) { kp = true; this.message('your pack is full.'); } else { this.iv[j] = r[7]; this.message(r[8]); }
+          break;
+        }
         default:
       }
       if (r[4] >= 0 && k !== 5) this.fl[r[4]] = 1;
-      if (r[2]) r[0] = 0;
+      if (r[2] && !kp) r[0] = 0;
       if (stop) break;
     }
     if (o.rd) { const q = this.xy(this.pos); this.view(...this.render(q.x, q.y, this.dir, 0, true)); this.mark(); this.posLine(); }   // 7590
@@ -423,7 +497,10 @@ class Model {
    *  Returns {moved, frames}. */
   key(k, fast = 0) {
     if (this.am) { this.vram = this.am; this.am = null; return { moved: false, frames: 0, answer: true }; }   // 6820: closed
+    if (this.ip) return this.invKey(k);                 // 6730: the inventory popup closes
     if (this.pend) return this.answer(k);
+    if (k === 'G' && this.res) return this.take();
+    if (k === 'I' && this.res) return this.inventory();
     if (k === 'M' && VECTOR) { this.amap(); return { moved: false, frames: 0, amap: true }; }
     if (k === ' ' && this.res) return this.use();
     if (!(k in ACTION)) return { moved: false, frames: 0, ignored: true };
@@ -435,7 +512,14 @@ class Model {
     if (this.res && act <= 3) {                         // 2105 / 7150: a door lock with its flag off blocks the step before MOVE
       for (let e = this.eo[this.mi]; e < this.eo[this.mi + 1]; e++) {
         const r = this.ev[e];
-        if (r[0] === 7 && r[6] === front && !this.fl[r[7]]) { locked = true; this.log.push(`lock#${e}`); this.message(r[8]); }
+        if (r[0] !== 7 || r[6] !== front) continue;
+        if (!r[9]) { if (!this.fl[r[7]]) { locked = true; this.log.push(`lock#${e}`); this.message(r[8]); } continue; }
+        locked = true;                                  // 7170-7178: a lock by item blocks this step; with the item it opens
+        const j = this.iv.indexOf(r[9]);
+        this.log.push(`lock#${e}${j >= 0 ? ' open' : ''}`);
+        if (j < 0) { this.message(r[8]); continue; }
+        r[0] = 0; if (r[10]) this.iv[j] = 0;
+        this.message(`you unlock it with the ${this.inn[r[9]]}.`);
       }
     }
     const mv = locked ? { x: 1, pos: this.pos, dir: this.dir } : move(this.map, this.pos, this.dir, this.mobjs(), act);   // MOVE sees the object list of the previous step
@@ -468,6 +552,8 @@ class Model {
     this.posLine();                                     // 2140: 9600
     if (this.res) {                                     // 2140: the enter events of the new cell (7200), then 2144 / 2145
       if (act > 3) return { moved: true, frames: n + 1 };
+      const ci = this.amc[this.pos] & 63;               // 2140 -> 7620: an item on the new cell (MOVE P1)
+      if (ci) this.message(`you see: ${this.inn[ci]}. (g: take)`);
       const o = this.dispatch(this.cellEvents(this.pos, 1), 1);
       if (o.lj) { this.level(o.lj); return { moved: true, frames: n + 2, level: true }; }
       if (o.lk) { this.pend = { L: o.lk, blocked: false }; return { moved: true, frames: n + 1, popup: true }; }
@@ -574,6 +660,7 @@ async function runVice(disk, boot, port, outdir) {
       await m.cmd(`bsave "${vramf}" 0 0000 ${(DUMP_END - 1).toString(16)}`);
       await m.cmd('bank ram00');
       res.prompts.push({ i, cyc, show, vram: new Uint8Array(readFileSync(vramf)), snd: snd.join('') });
+      res.zp = await m.mem(0x2F, 12);                             // VARTAB ARYTAB STREND FRETOP FRESPC MEMSIZ (BASIC 7 variables, bank 1)
       snd = [];
       if (SOUND && i < 0) await m.cmd('watch store d40f');   // from the first prompt on (SNDSET ran before)
       if (STOPKEY && i < 0) { const v = await m.mem(0x328, 2); res.stopvec = v[0] | (v[1] << 8); await m.bp(STOPSCAN); }   // held from the first prompt on (it would stop the boot)
@@ -677,7 +764,7 @@ function z64kShot(keys, png, outdir, name) {
 // ------------------------------------------------------------------ main
 async function main() {
   const build = setup();
-  if (SPRITES) SWSET = W.parseSw(build.sw.content);
+  if (SPRITES) SWSETS = build.sws.map(([, s]) => W.parseSw(s.content));
   if (SPRITES && !opt('keys') && !opt('tour')) KEYS = spriteTour(build.map);
   const d = W.parseDwg(build.dwg.content);
   for (let a = 0; a < KEYS.length; a += BURST) GROUPS.push(KEYS.slice(a, a + BURST));
@@ -738,6 +825,7 @@ async function main() {
   const exp = GROUPS.length + 1;
   if (res.prompts.length !== exp) console.log(`ERROR: ${res.prompts.length} prompts, expected ${exp}`);
   const lk = build.maps && db.links ? db.links(build.maps) : null;   // levels (demo-vector; E2: link events of game.res instead)
+  const r0 = res;
   const { rows, bad, moved, blocked, seen, reduced, nsteps } = compare(res, d, build.map, build.maps, lk, VECTOR && build.res ? build.res.compiled : null);
   console.log(' #  key pos   dir frames  ms/key');
   for (const r of rows) {
@@ -747,6 +835,10 @@ async function main() {
   const tm = rows.filter((r) => r.frames > 0 && !r.lv && !r.pop && 'WSAD'.includes(r.key)).map((r) => r.ms);
   const tt = rows.filter((r) => r.frames > 0 && !r.lv && !r.pop && 'QET'.includes(r.key)).map((r) => r.ms);
   const tl = rows.filter((r) => r.lv).map((r) => r.ms);
+  if (r0.zp) {                                          // BASIC variable memory at the last prompt (bank 1 $0400 ... $1FFF, line 1)
+    const w = (o) => r0.zp[o] | (r0.zp[o + 1] << 8), x = (v) => '$' + v.toString(16).toUpperCase().padStart(4, '0');
+    console.log(`BASIC variables at the last prompt: scalars ${x(w(0))}-${x(w(2))} (${w(2) - w(0)} bytes), arrays -${x(w(4))} (${w(4) - w(2)} bytes), strings ${x(w(6))}-${x(w(10))} (${w(10) - w(6)} bytes), free ${w(6) - w(4)} bytes`);
+  }
   if (tl.length) console.log(`level changes: ${tl.length}, ${tl.map((x) => x.toFixed(0)).join(' / ')} ms`);
   const mean = (a) => (a.reduce((x, y) => x + y, 0) / (a.length || 1)).toFixed(0);
   console.log(`adaptive step frames (adapt_sprites = ${d.adapt}): ${reduced} of ${nsteps} moved step keys reduced`);

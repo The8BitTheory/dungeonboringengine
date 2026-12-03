@@ -44,7 +44,8 @@ function program(c, mr, bad) {
   add('20 sys 3328:rreg a,x,y:if a<>0 then e=91:goto 990');
   add(`30 mr=${mr}:bload"game.res",b1,u8:bload"bad.res",b1,u8:if ds<>0 then e=92:goto 990`);
   add('35 aa=1:bb$="b"+"c"');
-  // the fixed DIM line of the template (demo-vector/demo.bas line 45)
+  // the fixed DIM lines of the template (demo-vector/demo.bas lines 44 (E2) and 45 (E3: items, sprite sets))
+  add('39 bank 1:dim in$(peek(mr+37)),it%(peek(mr+42),peek(mr+43)),ix$(peek(mr+47),peek(mr+48)),sa%(peek(mr+52)),sf$(peek(mr+57)):bank 15');
   add('40 bank 1:dim tx$(peek(mr+7)),fl%(peek(mr+12)),ev%(peek(mr+17),10),eo%(peek(mr+22)),ch%(peek(mr+27),3),ma$(peek(mr+32)):bank 15');
   add(`50 ${fill(bad.magic, 1)}:if a<>1 then 990`);
   add(`52 ${fill(mr, 2)}:if a<>0 or x<>${R.ARRAYS.length} or y<>0 then e=e+a:goto 990`);
@@ -62,10 +63,23 @@ function program(c, mr, bad) {
   add('500 restore 1000:for i=0 to ' + d.tx[0] + ':read t$:if i=' + d.tx[0] + ' and c1 then t$="changed!"');
   add('505 if tx$(i)<>t$ then e=eb+1');
   add('506 next:for i=0 to ' + d.fl[0] + ':read v:if fl%(i)<>v then e=eb+2');
-  add('510 next:for k=0 to 10:for i=0 to ' + d.ev[0] + ':read v:if ev%(i,k)<>v then e=eb+3');
-  add('515 next:next:for i=0 to ' + d.eo[0] + ':read v:if eo%(i)<>v then e=eb+4');
+  // Blitz!: ev% by a positional checksum instead of DATA (E3, 2026-12-03: with the item arrays the DATA of every element
+  // made the Blitz! compiler stop with ?ILLEGAL QUANTITY (int 328xx), a limit of its DATA area; interpreted: every element)
+  const n1 = d.ev[0] + 1, evSum = Array.from({ length: 11 }, (_, k) => Array.from({ length: n1 }, (_, i) => ((a.ev[i] ? a.ev[i][k] : 0) + 2) * (k * n1 + i + 1))).flat().reduce((x, y) => x + y, 0);
+  if (BLITZ) {
+    add(`510 next:s=0:for k=0 to 10:for i=0 to ${d.ev[0]}:s=s+(ev%(i,k)+2)*(k*${n1}+i+1)`);
+    add(`512 next:next:if s<>${evSum} then e=eb+3`);
+    add('515 for i=0 to ' + d.eo[0] + ':read v:if eo%(i)<>v then e=eb+4');
+  } else {
+    add('510 next:for k=0 to 10:for i=0 to ' + d.ev[0] + ':read v:if ev%(i,k)<>v then e=eb+3');
+    add('515 next:next:for i=0 to ' + d.eo[0] + ':read v:if eo%(i)<>v then e=eb+4');
+  }
   add('520 next:for k=0 to 3:for i=0 to ' + d.ch[0] + ':read v:if ch%(i,k)<>v then e=eb+5');
   add('525 next:next:for i=0 to ' + d.ma[0] + ':read t$:if ma$(i)<>t$ then e=eb+6');
+  add('526 next:for i=0 to ' + d.in[0] + ':read t$:if in$(i)<>t$ then e=eb+8');
+  add('527 next:for k=0 to ' + d.it[1] + ':for i=0 to ' + d.it[0] + ':read v:if it%(i,k)<>v then e=eb+9');
+  add('528 next:next:for k=0 to ' + d.ix[1] + ':for i=0 to ' + d.ix[0] + ':read t$:if ix$(i,k)<>t$ then e=eb+10');
+  add('529 next:next:for i=0 to ' + d.sa[0] + ':read v,t$:if sa%(i)<>v or sf$(i)<>t$ then e=eb+11');
   add('530 next:if aa<>1 or bb$<>"bc" then e=eb+7');
   add('535 return');
   add('990 bank 15:poke dec("d7ff"),e:end');
@@ -73,10 +87,14 @@ function program(c, mr, bad) {
   const pad = (arr, n, z) => Array.from({ length: n + 1 }, (_, i) => (arr[i] === undefined ? z : arr[i]));
   for (const t of pad(a.tx, d.tx[0], '')) data.push(`"${lit(t)}"`);
   for (const v of pad(a.fl, d.fl[0], 0)) data.push(String(v));
-  for (let k = 0; k <= 10; k++) for (const r of pad(a.ev, d.ev[0], null)) data.push(String(r ? r[k] : 0));
+  if (!BLITZ) for (let k = 0; k <= 10; k++) for (const r of pad(a.ev, d.ev[0], null)) data.push(String(r ? r[k] : 0));
   for (const v of a.eo) data.push(String(v));
   for (let k = 0; k <= 3; k++) for (const r of pad(a.ch, d.ch[0], null)) data.push(String(r ? r[k] : 0));
   for (const t of pad(a.ma, d.ma[0], '')) data.push(`"${lit(t)}"`);
+  for (const t of a.in) data.push(`"${lit(t)}"`);                                   // E3
+  for (let k = 0; k <= d.it[1]; k++) for (const r of a.it) data.push(String(r[k]));
+  for (let k = 0; k <= d.ix[1]; k++) for (const r of a.ix) data.push(`"${lit(r[k] ?? '')}"`);
+  for (let i = 0; i <= d.sa[0]; i++) data.push(String(a.sa[i] ?? 0), `"${lit(a.sf[i] ?? '')}"`);
   for (let i = 0, n = 1000; i < data.length; n++) {
     let line = `${n} data `, first = true;
     while (i < data.length && line.length + data[i].length < 70) { line += (first ? '' : ',') + data[i++]; first = false; }
@@ -126,7 +144,7 @@ async function main() {
   run('c1541', ['-format', 'resfill,01', 'd81', disk, '-write', boot, 'boot', '-write', join(vs.VDC, 'vdcbasic3.bin'), 'vdcbasic3', '-write', prg, 't',
     '-write', join(ROOT, 'build', 'dbe0.2.stub'), 'dbe0.2.stub', '-write', join(LIBDIR, 'dbew.lo'), 'dbew.lo', '-write', join(LIBDIR, 'dbew.lib'), 'dbew.lib',
     '-write', join(LIBDIR, 'dbew.ini'), 'dbew.ini', '-write', join(LIBDIR, 'dbew.x'), 'dbew.x', '-write', join(OUT, 'game.res'), 'game.res', '-write', join(OUT, 'bad.res'), 'bad.res']);
-  console.log(`${BLITZ ? 'Blitz!' : 'interpreted'}: game.res ${res.length - 2} bytes at bank 1 $${mr.toString(16)} (${c.events.length} events, ${c.texts.length} texts, ${c.flags.length} flags, ${c.changes.length} changes, ${c.maps.length} maps; arrays ${R.arrayBytes(c)} bytes)`);
+  console.log(`${BLITZ ? 'Blitz!' : 'interpreted'}: game.res ${res.length - 2} bytes at bank 1 $${mr.toString(16)} (${c.events.length} events, ${c.texts.length} texts, ${c.flags.length} flags, ${c.changes.length} changes, ${c.maps.length} maps, ${c.items.length} items, ${c.sprites.length} sprite sets; arrays ${R.arrayBytes(c)} bytes)`);
   const port = parseInt(opt('port', process.env.DBE_VICE_PORT || '6640'), 10);
   if (!(port >= 6640 && port <= 6644) || !(await vs.portFree(port))) { console.error(`port ${port}: not free or outside 6640-6644`); process.exit(2); }
   let dump = null;

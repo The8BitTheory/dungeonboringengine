@@ -19,10 +19,13 @@
 # use them for anything else, never DIM them elsewhere): tx$(n) texts, fl%(f) flags (0 off, 1 on), ev%(e,k) events
 # (k: 0 kind (0 disabled), 1 trigger (1 enter, 2 use), 2 once, 3 needs flag, 4 sets flag (-1 none), 5 map, 6 cell,
 # 7 ... 10 p1 ... p4), eo%(m) first event of map m (eo%(nm) = all), ch%(c,k) tile changes (0 map, 1 cell, 2 tile A, 3 tile B),
-# ma$(m) disk file of map m. Engine init order: line 1 CLR, bload game.res (42), the fixed DIM line (45, never edit, runs
-# once), RESFILL (DRES, 46, in dbew.ini: before the first VIEW). After that NO CLR and NO RUN (they delete the arrays).
-# Assigning to tx$() elements is allowed. Keys: W forward, S back, A/D sideways, Q/E turn, T turn around, SPACE use (the
-# cell in front), M automap, X quit. VRAM: page 0 at 0, page 1 at 16384 (640 x 200 bitmap each), attributes
+# ma$(m) disk file of map m. Items (E3, spec 6.1): in$(i) item names (i = 1 ... ni, in$(0) = ""), it%(i,k) (k: 0 kind
+# 1 weapon 2 armour 3 consumable 4 key 5 quest 6 misc, 1 floor sprite set (-1 none), 2 ... the int extra fields of game.toml
+# [game] item_fields in their order: here 2 damage, 3 armour, 4 heal), ix$(i,j) the text extra fields (here 0 info),
+# sa%(s) / sf$(s) bank 1 address / disk file of sprite set s. Engine init order: line 1 CLR, bload game.res (42), the fixed
+# DIM lines (44 E2, 45 E3; never edit, run once), RESFILL (DRES, 46, in dbew.ini: before the first VIEW). After that NO CLR and NO
+# RUN (they delete the arrays). Assigning to tx$() elements is allowed. Keys: W forward, S back, A/D sideways, Q/E turn,
+# T turn around, SPACE use (the cell in front), G take the item of the own cell, I inventory, M automap, X quit. VRAM: page 0 at 0, page 1 at 16384 (640 x 200 bitmap each), attributes
 # (W5 depth colours, cell = 8 x 8 native pixels) of page 0 at 32768, of page 1 at 34816 (80 x 25 bytes each).
 1 poke 57,0:poke 58,32:clr:trap 9000
 2 if peek(dec("1c03"))<>dec("30") then print"needs vdc-basic v3 (run boot)":end
@@ -38,15 +41,21 @@
 # DINIT: DRX(0) = lib version (dbew 1)
 30 dinit:if derr(0) or drx(0)<>1 then 9100
 40 bload"wire.dwg",b1,u8:if ds<>0 then 9100
-@S:41 bload"goblin.sw",b1,u8:if ds<>0 then 9100
 42 bload"game.res",b1,u8:if ds<>0 then 9100
-# The fixed DIM line of the template (E1 U16, variant C): max indices from the header of game.res (entry i at mr + 4 + 5 i,
+# The fixed DIM lines of the template (E1 U16, variant C; 44 E2, 45 E3 items and sprite sets): max indices from the header of game.res (entry i at mr + 4 + 5 i,
 # max index 1 at + 3, max index 2 at + 4); then RESFILL (DRES mr, F 21) fills the arrays by name (DERR(0) = 12 / 13: an
 # array is missing / has another shape). nm maps, nc tile changes; sv() levels in VRAM, cq%() tile changes waiting for their level,
-# eq() events of one cell, kc() / ke() door locks of the level (cell / event); hp / hm party hit points (example rule)
-45 bank 1:dim tx$(peek(mr+7)),fl%(peek(mr+12)),ev%(peek(mr+17),10),eo%(peek(mr+22)),ch%(peek(mr+27),3),ma$(peek(mr+32)):bank 0
+# eq() events of one cell, kc() / ke() door locks of the level (cell / event); hp / hm party hit points (example rule);
+# E3 (items, sprite sets): line 45 after line 44 and the inventory iv%() last (line 240), the scalars of E3 are created
+# when first used: interpreted BASIC finds variables and arrays in the order they were made (the main loop's stay in front)
+44 bank 1:dim tx$(peek(mr+7)),fl%(peek(mr+12)),ev%(peek(mr+17),10),eo%(peek(mr+22)),ch%(peek(mr+27),3),ma$(peek(mr+32)):bank 0
+45 bank 1:dim in$(peek(mr+37)),it%(peek(mr+42),peek(mr+43)),ix$(peek(mr+47),peek(mr+48)),sa%(peek(mr+52)),sf$(peek(mr+57)):bank 0
 46 dres mr:if derr(0) then 9100
 47 bank 1:nm=peek(mr+22):nc=peek(mr+27)+1:bank 0:dim sv(nm-1),cq%(nc-1),eq(7),kc(7),ke(7):hm=20:hp=hm:oh=-1:mf=0
+# the sprite sets (set s = order of [sprites] in game.toml, max index of sa% at mr + 52) from their files sf$() to their
+# addresses sa%() (game.res)
+@S:49 bank 1:for i=0 to peek(mr+52):bank 0:bload(sf$(i)),b1,u8:if ds<>0 then 9100
+@S:50 next
 # 640 x 200 bitmap with attributes (R25 bits 7, 6), 64 KB VRAM, both pages cleared, attributes white on black (the lib writes
 # those of the view), frame around the view (native x 16-303, y 16-159)
 # RST 2 reloads the VDC character set ($2000-$3FFF) after the 64 KB switch; its 96 characters from code 32 ($3200, 16 bytes
@@ -76,12 +85,15 @@
 208 dsound 1,3:if derr(0) then 9100
 210 dgeom mg:if derr(0) then 9100
 220 dscreen 0,16384,0,32768,34816:if derr(0) then 9100
-# DSPRITES (SPRITESET: set 0 = goblin at ms; 255 = not in the lib yet: go on), 2 goblins (design: at most 2 monsters) with fixed
-# routes (data 620-640) and the object list (DOBJN count; DOBJ g, cell, set 0, direction 255, phase (fc + g) and 3, flags 4 =
-# sub-position centre) as in demo/demo.bas
-@S:221 dsprites 0,ms:if derr(0)<>0 and derr(0)<>255 then 9100
-@S:222 ng=2:dim rl(1),rt(1,15),gi(1)
+# DSPRITES (SPRITESET: every set s at sa%(s); set 0 = goblin; 255 = not in the lib yet: go on), 2 goblins (design: at most 2
+# monsters) with fixed routes (data 620-640) and the object list (DOBJN count; DOBJ g, cell, set 0, direction 255, phase
+# (fc + g) and 3, flags 4 = sub-position centre) as in demo/demo.bas
+@S:221 bank 1:for i=0 to peek(mr+52):bank 0:dsprites i,sa%(i):if derr(0)<>0 and derr(0)<>255 then 9100
+@S:222 next:ng=2:dim rl(1),rt(1,15),gi(1)
 @S:223 for g=0 to ng-1:read rl(g):for i=0 to rl(g)-1:read x,y:rt(g,i)=y*w+x:next:next
+# items on the floor (E3): DITEM (ITEMSET) item i (1 ... max index of in$ at mr + 37) -> its floor sprite set + 1 (0 =
+# none: not drawn)
+@S:224 bank 1:for i=1 to peek(mr+37):bank 0:ditem i,it%(i,1)+1:next
 # all fields of the objects once (flags 4 = sub-position centre; DOBJ leaves the fields it is not given or left empty as
 # they are); per step line 3100 sets only cell and phase
 @S:225 for g=0 to ng-1:dobj g,rt(g,0),0,255,0,4:next:dobjn ng:fc=0:gosub 3100
@@ -94,6 +106,8 @@
 # level question per link kind
 238 dim dx(3),dy(3):dx(1)=1:dx(3)=-1:dy(0)=-1:dy(2)=1
 239 restore 640:dim pa$(3),pb$(3):for i=0 to 3:read pa$(i),pb$(i):next
+# E3: the inventory: 8 slots iv%() (item numbers, 0 = empty); ew / ea = equipped weapon / armour (0 = none)
+240 dim iv%(7)
 # Routes (closed paths of the goblins, one step per key)
 620 data 10, 13,2, 13,3, 13,4, 13,5, 13,6, 13,7, 13,6, 13,5, 13,4, 13,3
 630 data 6, 15,5, 16,5, 17,5, 18,5, 17,5, 16,5
@@ -107,15 +121,16 @@
 # SPACE: use the cell in front (events with trigger use, line 7400)
 2017 if k$=" " then lk=-1:lj=0:gosub 7400:goto 2144
 2020 ac=instr("WSADQET",k$)-1
-2100 if ac<0 then 2000
+2100 if ac<0 then 2160
 # A step into a locked cell (door lock, kind 7: its flag is off) is blocked before MOVE like a wall (lb = 1, line 7150)
 2105 lb=0:if ac<4 and nk>0 then gosub 7150
 # DMOVE: mx = DRX(0) = 0 moved / 1 blocked / 2 object (the later calls change DRX, so the program keeps it); DPAR(0) = new
-# position, DPAR(2) = first DMP event record of the new position, DPAR(3) = number of intermediate frames
+# position, DPAR(1) = content byte of the new position (ci = its item, bits 0-5), DPAR(2) = first DMP event record of the
+# new position, DPAR(3) = number of intermediate frames
 # A step into stairs (blocked, mx = 1: the cell in front) with a link event: lk = event, the level changes at once (after
 # the question); e1 = DPAR(2): the enter events of the new position run after the step's frames
 2110 if lb then mx=1:poke 208,0:else dmove ac:mx=drx(0):if mx<>0 then poke 208,0
-2111 lk=-1:e1=dpar(2):if ac<4 and mx=1 and lb=0 then gosub 7100:if lk>=0 then gosub 6900:if py then 7000
+2111 lk=-1:e1=dpar(2):ci=dpar(1)and63:if ac<4 and mx=1 and lb=0 then gosub 7100:if lk>=0 then gosub 6900:if py then 7000
 2112 lk=-1
 @N:2113 if mx<>0 then 2000
 @S:2114 if mx=0 then pc=dpar(0)
@@ -126,12 +141,19 @@
 # keys typed ahead (Kernal buffer, NDX 208 <> 0): no intermediate frames, only the final view of this move (2026-12-01)
 2120 n=dpar(3):if peek(208) or mx then n=0
 2130 if n>0 then for k=1 to n:dview k:next
-# after the final view and the automap marks (DAMDRAW 0 x 0: VRAM addresses kept, not needed for 0 x 0): the enter events of
-# the new cell (line 7200); a link asks first (6900), a teleport to another level (lj) changes the level without a question
-2140 dview:damdraw 0,0:gosub 9600:lj=0:if mx=0 and ac<4 and e1<65535 then gosub 7200
+# after the final view and the automap marks (DAMDRAW 0 x 0: VRAM addresses kept, not needed for 0 x 0): an item on the new
+# cell is named (9820), then the enter events of the new cell (line 7200); a link asks first (6900), a teleport to another
+# level (lj) changes the level without a question
+2140 dview:damdraw 0,0:gosub 9600:lj=0:if mx or ac>3 then 2144
+2142 if ci then gosub 9820
+2143 if e1<65535 then gosub 7200
 2144 if lj then 7000
 2145 if lk>=0 then gosub 6900:if py then 7000
 2150 goto 2000
+# other keys (E3): G takes the item of the own cell (9800), I opens the inventory (9700); the movement keys never get here
+2160 if k$="G" then gosub 9800:goto 2000
+2165 if k$="I" then gosub 9700
+2170 goto 2000
 # Goblin step: next cell of the route; if the player is standing there, the goblin waits. Object list and phase (also before the
 # intermediate frames: the goblins stay on their cell while the player animates)
 @S:3000 fc=fc+1
@@ -182,10 +204,17 @@
 7120 g=ev%(lk,3):if g>=0 then if fl%(g)=0 then lk=-1
 7125 return
 # Door locks of this level (kc / ke, line 7500): the cell the step goes to is locked while the lock's flag (p1) is off;
-# then lb = 1 (blocked like a wall) and its text (p2) shows
+# then lb = 1 (blocked like a wall) and its text (p2) shows. A lock by item (E3: p3 item, p4 consume) blocks while the
+# party does not carry the item (text p2); with the item this step unlocks it (the event is disabled, the item is used
+# up if p4) and shows a message, the next step passes
 7150 s=(dr+asc(mid$("0231",ac+1,1))-48)and3:c=pc+dx(s)+dy(s)*w
-7155 for i=0 to nk-1:if kc(i)=c then e=ke(i):if ev%(e,0) then if fl%(ev%(e,7))=0 then lb=1:t=ev%(e,8):gosub 7450
+7155 for i=0 to nk-1:if kc(i)=c then e=ke(i):if ev%(e,0) then gosub 7170
 7160 next:return
+7170 if ev%(e,9)=0 then if fl%(ev%(e,7))=0 then lb=1:t=ev%(e,8):goto 7450
+7172 if ev%(e,9)=0 then return
+7174 lb=1:ii=ev%(e,9):gosub 9850:if j<0 then t=ev%(e,8):goto 7450
+7176 ev%(e,0)=0:if ev%(e,10) then iv%(j)=0
+7178 t$="you unlock it with the "+in$(ii)+".":goto 7455
 # Enter events of the new position: the DMP event records from e1 (DPAR(2) of DMOVE: cell lo / hi, kind, local index) while the
 # cell is this one (records sorted by cell); global event = eo%(mi) + local index
 7200 nq=0:bank 1
@@ -199,11 +228,12 @@
 7216 return
 # One event e: disabled (kind 0) or its needs flag off: nothing; else its kind; then sets flag (not a switch: it toggles)
 # and once (disable)
-7300 k=ev%(e,0):if k=0 then return
+7300 k=ev%(e,0):kp=0:if k=0 then return
 7302 if ev%(e,3)>=0 then if fl%(ev%(e,3))=0 then return
-7304 on k gosub 7310,7320,7330,7340,7350,7360,7370,7380,7390
+7304 on k gosub 7310,7320,7330,7340,7350,7360,7370,7380,7390,7395
 7306 if ev%(e,4)>=0 and k<>5 then fl%(ev%(e,4))=1
-7308 if ev%(e,2) then ev%(e,0)=0
+# kp = 1: the event keeps itself although once (give with a full pack)
+7308 if ev%(e,2) and kp=0 then ev%(e,0)=0
 7309 return
 # 1 text: p1 text
 7310 t=ev%(e,7):goto 7450
@@ -233,6 +263,9 @@
 7382 gosub 9650:t=ev%(e,8):goto 7450
 # 9 BASIC: the game's hook (line 8500) with bn = p1
 7390 bn=ev%(e,7):goto 8500
+# 10 give (E3): item p1 into the first free slot, text p2; a full pack keeps the event
+7395 gosub 9840:if j<0 then kp=1:t$="your pack is full.":goto 7455
+7397 iv%(j)=ev%(e,7):t=ev%(e,8):goto 7450
 # Use (SPACE): the events with trigger use of the cell in front
 7400 x1=pc-int(pc/w)*w+dx(dr):y1=int(pc/w)+dy(dr):if x1<0 or y1<0 or x1>=w or y1>=mh then return
 7405 c=y1*w+x1:nq=0:if eo%(mi+1)=eo%(mi) then return
@@ -281,3 +314,36 @@
 # Hit points on the position line ("hp nn", only when they changed)
 9650 if hp=oh then return
 9655 t$=right$(str$(hp),2):vmp 14115,t$:vmp 30499,t$:oh=hp:return
+# Inventory (E3, key I): popup over the view on both pages (the covered area is saved to free VRAM first and copied back,
+# as the automap does in 6800): slots 1-8 (iv%()), weapon ew and armour ea with their damage / armour (it%(i,2), it%(i,3));
+# a digit 1-8 uses / equips that slot after the popup is closed (9750), any other key only closes it
+9700 poke 208,0:for pg=0 to 1:mb=pg*16384+1282:mt=32768+pg*2048+162:vmc mb,49152+pg*5184,36,144,36,80:vmc mt,59520+pg*648,36,18,36,80
+9705 vmf mb,0,36,144,80:vmf mt,15,36,18,80:vmp mb+1,"inventory":for s=0 to 7:t$=chr$(49+s)+" -":if iv%(s) then t$=chr$(49+s)+" "+in$(iv%(s))
+9710 vmp mb+1281+s*640,left$(t$,34):next:t$="-":if ew then t$=in$(ew)+" (dmg"+str$(it%(ew,2))+")"
+9715 vmp mb+7041,left$("weapon: "+t$,34):t$="-":if ea then t$=in$(ea)+" (arm"+str$(it%(ea,3))+")"
+9720 vmp mb+7681,left$("armour: "+t$,34):vmp mb+8961,"1-8: use / equip":vmp mb+9601,"other key: close":next
+9730 gosub 6950:k=asc(k$)-49
+9735 for pg=0 to 1:mb=pg*16384+1282:mt=32768+pg*2048+162:vmc 49152+pg*5184,mb,36,144,80:vmc 59520+pg*648,mt,36,18,80:next
+9740 if k<0 or k>7 then return
+9745 i=iv%(k):if i=0 then return
+# use / equip slot k (item i) by its kind: weapon / armour swap with the equipped one, a consumable heals by its heal field
+# (it%(i,4)) and is used up, the other kinds cannot be used here (keys open their locks when the party carries them)
+9750 on it%(i,0) gosub 9760,9770,9780,9790,9790,9790:return
+9760 iv%(k)=ew:ew=i:t$="weapon: "+in$(i):goto 7455
+9770 iv%(k)=ea:ea=i:t$="armour: "+in$(i):goto 7455
+9780 iv%(k)=0:hp=hp+it%(i,4):if hp>hm then hp=hm
+9782 gosub 9650:t$="you use the "+in$(i)+".":goto 7455
+9790 t$="you cannot use the "+in$(i)+" here.":goto 7455
+# Take (key G, E3): the item of the own cell (DCELL: DRY = content byte, bits 0-5 the item) into the first free slot;
+# DSETITEM clears it (automap bits kept); it stays taken in the level's DMP (and its VRAM copy, 7010); the view is drawn
+# again (an item on the own cell is in view)
+9800 u=dcell(pc):ci=dry(0)and63:if ci=0 then t$="there is nothing to take here.":goto 7455
+9805 gosub 9840:if j<0 then t$="your pack is full.":goto 7455
+9810 iv%(j)=ci:dsetitem pc,0:gosub 7590:t$="you take the "+in$(ci)+".":goto 7455
+# a step onto an item names it (2140)
+9820 t$="you see: "+in$(ci)+". (g: take)":goto 7455
+# j = first free inventory slot (-1: pack full); 9850: j = slot that holds item ii (-1: not carried)
+9840 j=-1:for s=7 to 0 step -1:if iv%(s)=0 then j=s
+9845 next:return
+9850 j=-1:for s=7 to 0 step -1:if iv%(s)=ii then j=s
+9855 next:return
