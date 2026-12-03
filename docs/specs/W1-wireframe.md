@@ -2409,3 +2409,12 @@ scalars after the fill (interpreted: the array area moves), assignment to an ele
 spare bytes of `game.res` changed): PASS both modes (2026-12-01). The game uses it in every `vice_demo.js` tour of
 `demo-vector` (`--tour events` plays every event kind). `sim_view.js --full --no-cycles --only demo-styled-col-spr` all
 ok, `vice_wire.js --mode full --plain` all equal.
+
+**E3 (2026-12-03): items and sprite sets.** `game.res` keeps version 1 and gets five more entries (11 arrays): `in$`
+item names, `it%(i, k)` item fields, `ix$(i, j)` (the first 2-dimensional string array: elements in BASIC order, first
+index fastest; RESFILL fills it like any other array, no lib change), `sa%(s)` / `sf$(s)` bank 1 address and disk file of
+sprite set s (E1 spec 6.1). The builder packs every sprite set of the project behind the DMP slot (set s = order of
+`[sprites]`, at most 8); the template loads and sets them from these arrays and sets ITEMSET per item. RESFILL, `dbew.ini`
+and all lib files unchanged; `dbe0.2.lib` byte-identical (md5 `57dad504…`). `vice_resfill.js` checks the new arrays (both
+modes PASS; under Blitz! `ev%` is checked by a positional checksum: DATA for every element made the Blitz! compiler stop
+with `?ILLEGAL QUANTITY (int 328xx)`, a limit of its DATA area).

@@ -557,6 +557,89 @@ Tests (2026-12-01, 7a6a470 / c552400):
   on the main level ≈ 5 ms, the grating now visible on the tour ≈ 25 ms (more faces). Levels tour 514 ms (508), events
   tour 508 ms (interpreted 887 ms).
 
+### 10.4 E3 status (2026-12-03)
+
+Built (commits 5beff53 core / builder / demo data, 9b4f33a template / test model, 7c12e27 editor on `vector-demo`;
+design 6.1):
+
+- **Project file**: `[items.ID]` (name, kind, sprite, extra fields), `[game] item_fields` (written inline), legend
+  `item = "ID"`; `lock` with `item` + `consume`, kind `give` (code 10). Schema, validation, compile in
+  `tools/js/core/dbewres.js` (`validateItems`, `itemFields`, `itemNumber`, `itemSets`, `ITEM_KINDS`); `project.js`
+  turns the legend's item ids into the content byte (`mapData`), knows `item` in `usedBy` / `rename` (legend entries,
+  lock / give events) and the floor sprites of the items as users of a sprite set (renaming a set updates them).
+- **game.res** (still version 1, RESFILL unchanged): 11 arrays, the five new ones appended: `in$`, `it%(i, 0 kind, 1
+  sprite set, 2 … int extras)`, `ix$(i, j)` (text extras), `sa%` / `sf$` (sprite set addresses / files). Demo: 1 229
+  bytes (E2 830), BASIC array bytes 743 (533).
+- **Builder / layout** (`dbewlayout.js`): any number of sprite sets up to 8 (the rule "exactly one" is gone), packed in
+  `[sprites]` order behind the DMP slot, their addresses into `sa%`; `build()` returns `sws`. Demo layout: sprite sets
+  `$5CC8` (goblin 2 992, key 190, potion 202, sword 318, gem 184 bytes), game.res `$6BF6`, data end `$70C3`, **3 901
+  bytes free** to `$8000` (E2 5 194). DMPs: main changed only in the item numbers of its four item cells, up by the locked
+  door, the closet and two events (hashes in `project.test.js`); DWG and goblin set unchanged.
+- **Template** (`demo-vector/demo.bas`): fixed DIM lines 44 (E2) and 45 (E3); sprite sets loaded / set from `sf$` /
+  `sa%` (49-50, 221-222); ITEMSET per item (224); inventory `iv%(7)` (240); "you see" on a step onto an item (2111 reads
+  MOVE P1, 2140 → 9820); G / I handled behind the movement keys (2160-2170); take 9800-9855 (DCELL, DSETITEM, view
+  again); inventory popup and use / equip 9700-9790; lock by item 7170-7178; give 7395-7397 (`kp`: a once give stays
+  with a full pack). The E3 code lies behind line 9600 and the E3 variables are made late, because interpreted BASIC
+  searches lines and variables in order (first version cost ≈ 50 ms per key interpreted, now ≈ 16).
+- **Test model** (`wire/test/vice_demo.js`): items drawn from the level's content layer (seen bits and SETITEM) with all
+  sprite sets of the build, "you see", G, I popup (compared), use / equip, lock by item, give; `--tour items` (114
+  prompts: empty take, potion, popup, plate, trap and potion, once text, barrier, key, ladder, unlock, chest, equip
+  armour, ladder, yard, sword, equip); the BASIC variable memory at the last prompt.
+- **Editor**: Items tab (`js/items.js`: table with extra field columns, form, floor sprite preview, add / delete with
+  users, extra field definitions with rename / retype / delete over all items), inspector item dropdown, grid item marker
+  (red without a floor sprite), the 3D view draws the items as the game does (`itemSets`), lock by flag / item and give
+  in the event forms, problems (unknown item, item on the floor without a sprite, > 63 items, > 8 sprite sets, bad
+  fields) with jumps to the Items tab, budget per sprite set with its users and the item count; URL `cam=X,Y,DIR`.
+- **Art**: `demo-vector/art/items.png` from `art/make-items.mjs` (key, potion, sword, gem).
+
+Checks (problems panel and builder): validate: item kind, sprite, extra field names / types / defaults / values, unknown
+items in legend and events, a lock with flag and item, ≤ 63 items, ≤ 32 extra fields; checks: ≤ 8 sprite sets (layout
+error), an item on the floor without a floor sprite (warning, with the cell).
+
+Deviations from 6.1 and decisions for review (proposals, user to confirm):
+
+- Items by id in the legend (not numbers); item number = file order (deleting an item renumbers the ones behind it, the
+  cells keep their item by id).
+- Pick-up from the own cell (key G), not the cell in front; the unlock step does not move (the message must stay; a
+  successful move clears the message area).
+- Text extras in a separate string array `ix$`; sprite set addresses / files in `game.res` (`sa%` / `sf$`) instead of
+  more `@mem` variables; `ms` of line 16 stays (first set).
+- Template presentation (user decision open, BASIC only): popup layout and texts, keys G / I, 8 slots, no drop, no
+  unequip (equipping swaps), what weapon / armour do (combat is E4); the goblins still use set 0 by convention until E4.
+- Blitz! limit found: DATA for every element of all arrays in the RESFILL test program stopped the Blitz! compiler
+  (`?ILLEGAL QUANTITY (int 328xx)`, its DATA area); the Blitz! variant checks `ev%` by a positional checksum.
+
+Tests (2026-12-03):
+
+- `cd tools/js && node --test test/project.test.js test/dbew-editor.test.js`: 34/34 (new: items arrays, lock / give
+  rows, `ix$` byte order, validation messages, usedBy / rename of items and sprites, demo items, `itemSets`, layout of
+  E3, item without a floor sprite, 9 sprite sets).
+- `node wire/test/vice_resfill.js` and `--blitz`: PASS (game.res changed only in spare bytes: 25 / 2 bytes).
+- `vice_demo.js --game demo-vector --sprites --styles`, all prompts equal to the model: default 72/72 (Blitz! and
+  interpreted), `--tour levels` 83/83 (both), `--tour events` 178/178 (both; Blitz! also `--sound`), **`--tour items`
+  114/114 (both)**, `--tour automap` 35/35, `--tour levelmap` 21/21, `--burst 3` 25/25, `--sound` 72/72 (Blitz!).
+- Z64K (`--z64k --tour items --at 6,9,110`): the potion on the floor ahead, the inventory popup with the potion, the popup
+  with sword and armour (VDC frames as expected).
+- `tools/dbew-editor/smoke.sh`: ok (≈ 5 min on this machine: every headless Chrome start waits ≈ 25 s before its first HTTP request, the editor loads in < 1 s; view CRC of the start pose and of a pose with the potion ahead equal to the node model with the items scene; `?test=edit` incl. the new item steps; Items tab).
+- B1 tests not run (extension and converter unchanged; the template's new keyword uses `DCELL`, `DSETITEM`, `DITEM` are
+  converted and run in every Blitz! tour).
+
+Measurements (2026-12-03, VICE, sprites + styles, time per animated key; baseline build 044 at 13bd7eb):
+
+| Tour | Blitz! E3 | Blitz! 044 | interpreted E3 | interpreted 044 |
+|---|---|---|---|---|
+| default | 426 ms | 422 | 731 | 715 |
+| levels | 518 | 515 | 798 | 781 |
+| events | 509 | 509 | 803 | 789 |
+| items | 508 | – | 811 | – |
+
+Blitz!: +4 ms on the default tour (the potion in view on two keys, the "you see" message), +3 levels, ±0 events.
+Inventory popup ≈ 780 ms (14 VMP lines on both pages), take ≈ 250 ms (view again). Memory: bank 1 data 3 901 bytes free;
+BASIC variables at the end of the items tour (Blitz!): scalars 539 bytes, arrays 1 292, string heap 733, 4 604 bytes free
+(interpreted 469 / 1 237 / 905, 4 557 free); program 8 739 bytes interpreted, ≈ 21 190 bytes compiled (Blitz! output varies by a few bytes between runs) (044: 6 790 /
+19 810); `dbew.ini` and all lib files unchanged, `dbe0.2.lib` md5 `57dad504…`. Build 045:
+`build/demo-vector/vector-demo-blitz-045.d81`.
+
 ## 11. Open questions
 
 none at the moment.
