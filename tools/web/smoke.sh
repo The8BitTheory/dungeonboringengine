@@ -3,6 +3,7 @@
 # opens the demo scene in Chrome (headless; needs the demo assets: node demo/build.js --no-disk) and checks that the map and the live view were rendered.
 # usage: tools/web/smoke.sh [MAP.png [GEOM.png]]   (SHOTDIR=dir: screenshots of the texture/sprite editors)     needs: python3, chrome (Chrome for Testing in ~/.local/bin is fine)
 set -eu
+export DBUS_SESSION_BUS_ADDRESS=disabled:   # else every headless Chrome start waits ~25 s (D-Bus timeout) before its first request
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 CHROME=${CHROME:-$(command -v chrome || command -v google-chrome || command -v chromium)}
 TMP=$(mktemp -d)
