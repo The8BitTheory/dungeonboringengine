@@ -3,7 +3,8 @@
 As of: 2026-12-03. Spec agreed (B1-5 to B1-10 decided 2026-12-03 on the open points of section 10). **B1a done** (2026-12-03,
 section "Result B1a": `engine/dbebasic.s`, 956 bytes at `$3800`, two deviations: functions take a bracket,
 `DERR(0)`; function tokens `$CE21`, `$CE23`–`$CE26`). **B1b done** (2026-12-03, section "Result B1b" at the end: converter
-`tools/js/core/dbebasic.js`, step in `dbew-build.js --blitz`, all DBE listings tokenised with `--tokens`); next: phase B1c.
+`tools/js/core/dbebasic.js`, step in `dbew-build.js --blitz`, all DBE listings tokenised with `--tokens`). **B1c done**
+(2026-12-03, section "Result B1c": `demo-vector/demo.bas` on the keywords, B1-11 `DAMDRAW` vram / attr optional).
 
 `SYS 3331,F,X,Y` + `POKE 3072 …` + `RREG` is not usable for human programmers at the size of a game. The engine gets
 real BASIC keywords; for Blitz! a converter turns them back into direct `SYS` / `POKE` / `RREG` (as the blitzc option
@@ -380,3 +381,80 @@ old `sys3331,18,0,0`; decision for B1c). Decided 2026-12-03 as B1-11: `DAMDRAW` 
 **Open:** B1c (template, `dlib 18` vs `damdraw` in the main step, loading `dbebasic` in the interpreted template, timing
 against build 042). The DBE textured demo (`demo/build.js`) and `demo/wire/build.js` compile without the converter (no DBE
 keywords in their listings); they need the same step when they get keywords.
+
+
+## Result B1c (2026-12-03, commits 2327e42 B1-11, 5d0dc55 template)
+
+**B1-11 first** (user decision "A"): `DAMDRAW w, h [,vram [,attr]]`, vram and attr not given keep P0 / P1 (descriptor
+`S_P0 | D_KEEP, S_P1 | D_KEEP`, converter table, node test; `vice_dbebasic.js` gets `damdraw 0,0`, `damdraw 18,18,1282`,
+`damdraw 18,18` and `damdraw 0,0,0,65535`: 61 steps, PASS; `vice_dbebasic_blitz.js` 61/61 PASS). `damdraw 0,0` converts to
+`sys3331,18,0,0:rregza,zx,zy`. `dbebasic` stays 956 bytes.
+
+**Template** (`demo-vector/demo.bas`): every lib call is a keyword, every result read a function, the object list goes
+through `DOBJ` / `DOBJN`; lines 9500-9520 (and `f`, `p0`-`p2`, the route byte arrays `rv()` / `rh()`) are gone. The
+interpreted program loads and installs the extension after VDC-BASIC (line 12 `bload"dbebasic",b0,u8` + version byte
+check, line 13 `sys 14336`; both marked **`@I:`**, a new line marker of `dbew-build.js`: interpreted build only, `--blitz`
+drops them, so the compiled program neither loads nor installs the extension and keeps VDC-BASIC's vectors as before).
+`dbew-build.js` 'auto' puts `dbebasic` on the interpreted disk (it is not on the Blitz! disk). The key hook (lines 1 and
+2000), line 16 `@mem`, the `@S:` / `@N:` lines and the fixed DIM line 45 are unchanged. Samples (before → after):
+
+| Line | Before (build 042) | After |
+|---|---|---|
+| 30 | `sys 3328:rreg a,x,y:if a<>0 or x<>1 then 9100` | `dinit:if derr(0) or drx(0)<>1 then 9100` |
+| 46 | `f=21:x=0:y=0:p0=mr:p1=0:gosub 9500:if a<>0 then 9100` | `dres mr:if derr(0) then 9100` |
+| 196 | `if i>0 then f=19:x=0:y=0:p0=md:p1=vb+i*vl:p2=vl:gosub 9520:if a<>0 then 9100:else sv(i)=1` | `if i>0 then dvcopy 0,md,vb+i*vl,vl:if derr(0) then 9100:else sv(i)=1` |
+| 205 | `w=x:mh=y:pc=peek(3072)+256*peek(3073):gosub 7500` | `w=drx(0):mh=dry(0):pc=dpar(0):gosub 7500` |
+| 220 | `poke 3076,0:poke 3077,128:poke 3078,0:poke 3079,136:f=15:x=0:y=0:p0=0:p1=16384:gosub 9500:if a<>0 then 9100` | `dscreen 0,16384,0,32768,34816:if derr(0) then 9100` |
+| 2110 | `if lb then x=1:poke 208,0:else sys 3331,3,ac,0:rreg a,x,y:if x<>0 then poke 208,0` | `if lb then mx=1:poke 208,0:else dmove ac:mx=drx(0):if mx<>0 then poke 208,0` |
+| 2120 / 2130 | `n=peek(3078):…` / `…sys 3331,4,k,0:next` | `n=dpar(3):…` / `…dview k:next` |
+| 2140 | `sys 3331,4,0,0:sys 3331,18,0,0:gosub 9600:…` | `dview:damdraw 0,0:gosub 9600:…` |
+| 3100 | `b=3153:for g=0 to ng-1:i=gi(g):poke b,rv(g,i):poke b+1,rh(g,i):poke b+4,(fc+g) and 3:b=b+6:next:return` | `for g=0 to ng-1:dobj g,rt(g,gi(g)),0,255,(fc+g)and3:next:return` |
+| 7520 | `…then f=6:x=cq%(cc)-1:y=0:p0=ch%(cc,1):p1=0:gosub 9500:cq%(cc)=0` | `…then dsetcell ch%(cc,1),cq%(cc)-1:cq%(cc)=0` |
+
+Choices: MOVE's X is kept in `mx` (the later `DVIEW` / `DAMDRAW` replace `DRX(0)`; the old code used the variable `x` of
+`RREG`); P slots a keyword does not list keep their value where the old `gosub 9500` wrote 0 into P1 (RESFILL, SETPOS,
+SETCELL, AMINIT, SNDSET read only their own inputs, W1 table); `DOBJ` writes set and direction with every step (its fields
+are positional; same values); line 225 writes all six fields once, phase 0 being overwritten by `gosub 3100` before the
+first view; line 12 reports a missing extension itself (9100 reads `DERR(0)`, which needs it). The longest converted
+lines are 196 / 7010 / 7014 (DVCOPY with a helper), all below 250 bytes.
+
+**Tests** (2026-12-03, 5d0dc55): `node wire/test/vice_demo.js --game demo-vector --styles` with `--sprites`, interpreted
+and `--blitz` each: default 72/72, `--tour levels` 83/83, `--tour automap` 35/35, `--tour levelmap` 21/21, `--tour events`
+178/178 (also with `--sound`), `--burst 3` 25/25, `--sound` 72/72, `--stop` 72/72, `--esc` ok; without `--sprites` (the `@N:`
+lines) 63/63: **all prompts equal to the model** in all 22 runs. Builder: the old template built with the new
+`dbew-build.js` gives byte-identical `demo-prep.bas`, `demo.prg`, d81 (interpreted) and `demo-prep.bas`, `demo-dbe.bas`,
+`demo-blitz-src.prg` (Blitz!) as before; a `--keys` build applies the key hook. `node --test test/dbebasic.test.js
+test/dbebasic-convert.test.js` 12/12. Not run: sim65 (no lib change; `dbe0.2.lib` md5 `57dad504…`), editor smoke test
+(editor untouched), Z64K (no VDC visual change; VRAM compared in VICE). Not tested: the error message of line 12 with
+`dbebasic` missing.
+
+**Time per animated key** (VICE, `--sprites --styles`; "before": recorded at build 042 / E2 (E1 spec 10.3) where a value
+exists, else measured on 2327e42 = the template before B1c, 2026-12-03):
+
+| Tour | Blitz! before | Blitz! after | interpreted before | interpreted after |
+|---|---|---|---|---|
+| default (sprite tour) | 421 (E2) | 427 | 806 (2327e42) | **720** (−11 %) |
+| `--tour levels` | 514 (E2) | 520 | 878 (2327e42) | **786** (−10 %) |
+| `--tour events` | 508 (E2) | 514 | 887 (E2) | **794** (−10 %) |
+| `--tour automap` / `levelmap` | – | 362 / 569 | – | 680 / 865 |
+| `--burst 3` / without sprites | – | 682 / 429 | – | 1 283 / 599 |
+
+Interpreted: as expected faster (one keyword parse instead of BASIC assignments + `gosub 9500` + `INT` arithmetic).
+**Compiled: +6 ms per animated key (+1.4 %), not equal** as section 9 expected: with line 3100 put back to the old
+byte-array POKEs (and all other keywords kept) the default tour is 423 ms, so `DOBJ` in the goblin step costs ≈ 4 ms per
+key (16-bit split and helper per object, set / direction rewritten) and the rest ≈ 2 ms (`rreg za,zx,zy` after every
+`DVIEW` frame and `DAMDRAW`, `DPAR(3)` reading two bytes). Kept as is (readability is the point of B1; the converter could
+drop an `rreg` whose results are never read, or a `DOBJ` variant without the constant fields, if the 6 ms matter).
+
+**Sizes:** program `demo.prg` interpreted 7 514 → **6 764 bytes** (−750; program text `$4001`–`$5A6A`), compiled
+(Blitz! `c.prg`) 19 314 → **19 908 bytes** (+594; the converted 16-bit splits are longer than `gosub 9500`; `Z/` 1 920 →
+1 873 bytes). BASIC variables (interpreted): the arrays `rv()` / `rh()` (338 bytes) and the scalars `f`, `p0`-`p2` are
+gone, `mx` is new. Bank 0: `dbebasic` `$3800`–`$3BBB` in the interpreted build only. Bank 1 unchanged: dbew.am `$39FC`,
+DWG `$420C`, DMP slot `$5998` (816 bytes), sprite set `$5CC8`, game.res `$6878` (830 bytes, arrays 533 bytes of BASIC
+variables), end `$6BB6`, 5 194 bytes free to `$8000`. Demo disk: build 043, `build/demo-vector/vector-demo-blitz-043.d81`.
+
+**Deviations:** (1) compiled +6 ms per animated key instead of "equal" (above); (2) new line marker `@I:` in
+`dbew-build.js` (the spec said only "the template loads it"; without the marker the compiled program would need the
+file on its disk and would chain the hooks in front of the VDC-BASIC statements it hands to the interpreter);
+(3) line 12 checks the version byte `$3803` instead of the installer's RREG A (A = 0 / 1 are both fine).
+

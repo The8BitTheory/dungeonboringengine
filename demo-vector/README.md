@@ -9,7 +9,7 @@ the model `tools/js/core/wire.js` (sim65 parity, see [AGENTS.md](../AGENTS.md)),
 |---|---|
 | `game.toml` | **all game data in one file** (since 2026-12-01, phase E0 of [docs/specs/E1-dbew-editor.md](../docs/specs/E1-dbew-editor.md), schema 2.1): `[game]` (title, start map, program, disk name), `[view]` (viewport, depth 4, camera_back 0.45, wall height 1.0, animation, wall styles, grey depth colours, thick edges, floor dots, ladders, abyss, `tile_seams` off), tile set `[tilesets.dungeon]` (shared by all maps), the levels `[maps.main]` (copy of `demo/demo.toml` with the abyss as walkable floor; stairs and ladders since 2026-11-30), `[maps.up]` and `[maps.down]` (the small levels above and below: two rooms each, each leads back to the main level), the goblin sprite set `[sprites.goblin]`, since E2 the texts `[texts.*]`, flags `[flags.*]` and typed events `[[maps.ID.events]]` (section "Events" below). Read and written by `tools/js/core/project.js` (comments are kept); converted on 2026-12-01 from the former `map.toml`, `map-up.toml`, `map-down.toml`, `view.toml`, `goblin.toml` (`tools/js/cli/dbew-convert.js`, command in its header) |
 | `art/goblin.png` | goblin picture (made by `demo/build.js` `makeGoblinPng`), referenced by `[sprites.goblin]` |
-| `demo.bas` | the game program and template (BASIC 7 + VDC-BASIC v3, calls the lib with `sys 3331,f,x,y`; `@S:` lines only with sprites; since E2 the event dispatcher, section "Events") |
+| `demo.bas` | the game program and template (BASIC 7 + VDC-BASIC v3; since B1c it calls the lib with the DBE keywords `DMOVE`, `DVIEW`, `DERR(0)` … of [docs/dbebasic.md](../docs/dbebasic.md); `@S:` lines only with sprites, `@N:` only without, `@I:` only in the interpreted build (loading the extension `dbebasic`); since E2 the event dispatcher, section "Events") |
 | `build.js` | thin wrapper around the generic builder `tools/js/cli/dbew-build.js` with `game.toml`: builds `build/demo-vector/vector-demo[-blitz]-NNN.d81` (`--blitz`, `--nosprites`, `--nostyles`, `--nocolor`, `--keys S`, `--out DIR`, `--no-index`); NNN = build index, counter in `.build-index` (not in git), also in the disk name; `--no-index` builds without consuming an index (comparison builds) |
 
 Build: `node demo-vector/build.js --blitz` (same as `node tools/js/cli/dbew-build.js demo-vector/game.toml --blitz`; every build from the command line gets the next index; always hand over a
@@ -60,9 +60,18 @@ sprite set, `mr` in line 16) and into the DMPs (one record per event: type = kin
   2 use), 2 once, 3 needs flag, 4 sets flag (-1 none), 5 map, 6 cell, 7 ... 10 p1 ... p4), `eo%(m)` first event of map m
   (`eo%(nm)` = number of events), `ch%(c,k)` tile changes (0 map, 1 cell, 2 tile A, 3 tile B), `ma$(m)` map files.
   Assigning to a `tx$()` element is allowed.
+- **DBE keywords** (B1c, 2026-12-03): the lib is called with keywords (`DINIT`, `DMAP`, `DMOVE`, `DVIEW`, `DAMDRAW`,
+  `DSETPOS`, `DSETCELL`, `DVCOPY`, `DOBJ`, …; results `DERR(0)`, `DRX(0)`, `DRY(0)`, `DPAR(n)`; reference
+  [docs/dbebasic.md](../docs/dbebasic.md)). Interpreted, lines 12-13 (`@I:`) load and install the extension `dbebasic`
+  after VDC-BASIC (the builder puts it on the disk); `--blitz` drops those lines and converts the keywords to POKE / SYS /
+  RREG (`tools/js/core/dbebasic.js`). Rules: no variable name may start with a keyword (`drx…`, `dpar…`, `dobj…`, `dmap…`,
+  …; `dr`, `dx()`, `dy()`, `ds` are fine); `za`, `zx`, `zy`, `z0`–`z9` belong to the converter; keep the result of a call
+  in a variable when other calls follow before it is used (`mx=drx(0)` after `DMOVE`); `DCELL` not in a THEN / ELSE
+  part; a converted line must stay below 250 bytes (split long keyword lines).
 - Template variables: `hp` / `hm` hit points (example rule: traps and fountains, never below 1), `mf` message shown,
   `cq%()` tile changes waiting for their level, `kc()` / `ke()` door locks of the level, `eq()` events of one cell,
-  `nm` maps, `nc` changes, `mh` map height, `eb` / `ne` DMP event records of the level, `bn` number of a BASIC event.
+  `nm` maps, `nc` changes, `mh` map height, `eb` / `ne` DMP event records of the level, `bn` number of a BASIC event,
+  `mx` the result of the last `DMOVE` (0 moved, 1 blocked, 2 object; 1 also for a door lock).
 - Dispatcher: after a successful step's final view the **enter** events of the new cell (MOVE P2 -> DMP records,
   7200); **SPACE** runs the **use** events of the cell in front (7400); a step into a cell with a **door lock** whose flag
   is off is blocked before MOVE (7150, shows the lock's text); disabled (`once` ran) and needs-flag-off events are
@@ -79,6 +88,16 @@ sprite set, `mr` in line 16) and into the DMPs (one record per event: type = kin
   --styles --tour events` (every kind, 178 prompts; `--dry` prints the model's path and messages).
 - Open (user decisions): look of the message area and the HP display, what happens at HP 0, the E0 enemy events kept as
   `monster` placeholders until E4.
+
+## State (2026-12-03, build 043: DBE keywords, B1c)
+
+- The template uses the DBE keywords (section "Events", template rules; spec
+  [docs/specs/B1-basic-extension.md](../docs/specs/B1-basic-extension.md) "Result B1c"). Behaviour unchanged (all
+  `vice_demo.js` tours, interpreted and Blitz!, all prompts equal). Time per animated key (VICE, sprites + styles):
+  Blitz! default 427 ms (421 at build 042), events 514 (508), levels 520 (514); interpreted default 720 (806 before),
+  events 794 (887), levels 786 (878). Program 6 764 bytes interpreted (was 7 514), 19 908 bytes compiled (was 19 314);
+  bank 1 layout unchanged (data end `$6BB6`, 5 194 bytes free to `$8000`); bank 0 `$3800`–`$3BBB` holds `dbebasic` in the
+  interpreted build.
 
 ## State (2026-11-30, build 022)
 

@@ -1,6 +1,6 @@
 # dbebasic: BASIC keywords for the DBE / dbew lib
 
-As of 2026-12-03 (phases B1a, B1b and decision B1-11 of `docs/specs/B1-basic-extension.md`). Source `engine/dbebasic.s`, token file
+As of 2026-12-03 (phases B1a, B1b, B1c and decision B1-11 of `docs/specs/B1-basic-extension.md`). Source `engine/dbebasic.s`, token file
 `engine/dbebasic.txt`, converter for Blitz! `tools/js/core/dbebasic.js`, tests `test/vice_dbebasic.js`,
 `test/vice_dbebasic_blitz.js`.
 
@@ -74,14 +74,20 @@ argument in brackets; for `DERR`, `DRX`, `DRY` it is a dummy (as `POS(0)`).
 `DOBJ` and `DOBJN` call no lib function and leave the results unchanged. The statements do not set BASIC's `RREG`
 registers.
 
-## Example (the template's main step)
+## Example (the template's main step, `demo-vector/demo.bas` since B1c, shortened)
 
 ```
-2110 dmove ac:if drx(0)=1 then poke 208,0
-2111 e1=dpar(2):pc=dpar(0)
-2130 for k=1 to dpar(3):dview k:next
-2140 dview:damdraw 0,0
+2110 if lb then mx=1:poke 208,0:else dmove ac:mx=drx(0):if mx<>0 then poke 208,0
+2111 lk=-1:e1=dpar(2):if ac<4 and mx=1 and lb=0 then gosub 7100:...
+2116 if mx=0 then pc=dpar(0):...
+2120 n=dpar(3):if peek(208) or mx then n=0
+2130 if n>0 then for k=1 to n:dview k:next
+2140 dview:damdraw 0,0:gosub 9600:...
 ```
+
+The result of `DMOVE` is kept in a variable (`mx`): the following `DVIEW` / `DAMDRAW` calls replace what `DRX(0)` returns.
+The template loads the extension only in its interpreted build (lines 12-13, marked `@I:`; `dbew-build.js --blitz` drops
+them and converts the keywords).
 
 ## Tokens
 
