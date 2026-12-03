@@ -12,6 +12,7 @@
 #        tiles.png, map-events.png, map-switch.png, texts.png, flags.png, items.png, map-item.png)   needs: python3, node, chrome
 set -eu
 unset DISPLAY      # a forwarded X display (ssh -X) makes Chrome wait seconds for its GPU process on every start
+export DBUS_SESSION_BUS_ADDRESS=disabled:   # else every headless Chrome start waits ~25 s (D-Bus timeout) before its first request
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 CHROME=${CHROME:-$(command -v chrome || command -v google-chrome || command -v chromium)}
 TMP=$(mktemp -d)
