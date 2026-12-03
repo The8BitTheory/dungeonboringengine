@@ -15,7 +15,7 @@
 //      C128 tokenises them with the hooks) and the program text must stay byte-identical to bastok.py's.
 // Usage: node test/vice_dbebasic.js [--port N] [--no-build] [--keep] [--verbose]   (--verbose: A / X / Y / P0-P3 of every step)
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import * as vs from './lib/vice.js';
@@ -44,7 +44,7 @@ const P = (slots) => Object.entries(slots).map(([s, v]) => `s=${s}:v=${v}:gosub 
 const SYS = (f, x = 0, y = 0) => `sys 3331,${f},${x},${y}:rreg a,x,y`;
 
 // [keyword form, SYS form]; a single string = glue code, the same in both passes (not logged)
-const CASES = [
+export const CASES = [
   ['dinit', 'sys 3328:rreg a,x,y'],
   ['dres mr', `${P({ 0: 'mr' })}:${SYS(21)}`],
   ['dmap md', `${P({ 0: 'md', 1: 0 })}:${SYS(1)}`],
@@ -315,4 +315,5 @@ async function main() {
   process.exit(bad ? 1 : 0);
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+// CASES is shared with test/vice_dbebasic_blitz.js (B1b: the keyword pass converted and compiled with Blitz!)
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) main().catch((e) => { console.error(e); process.exit(1); });
