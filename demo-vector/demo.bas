@@ -28,9 +28,9 @@
 2 if peek(dec("1c03"))<>dec("30") then print"needs vdc-basic v3 (run boot)":end
 10 print"wireframe demo ...":bank 0:fast:poke 2592,10
 # The DBE keywords (interpreted build only): load dbebasic after VDC-BASIC (it chains its hooks in front of VDC-BASIC's),
-# check its version byte ($3803 = v1.0; not through 9100, which reads DERR(0)) and install it (SYS 14336; RREG A 1 = it was
+# check its version byte ($3803: at least v1.1, which knows empty parameters; not through 9100, which reads DERR(0)) and install it (SYS 14336; RREG A 1 = it was
 # installed already, also fine)
-@I:12 bload"dbebasic",b0,u8:if ds<>0 or peek(dec("3803"))<>dec("10") then slow:print"needs dbebasic v1.0, ds=";ds:end
+@I:12 bload"dbebasic",b0,u8:if ds<>0 or peek(dec("3803"))<dec("11") then slow:print"needs dbebasic v1.1, ds=";ds:end
 @I:13 sys 14336
 16 @mem
 20 bload"dbe0.2.stub",b0,u8:bload"dbew.lo",b0,u8:bload"dbew.lib",b1,u8:bload"dbew.ini",b1,u8:bload"dbew.x",b1,u8:bload"dbew.am",b1,u8:bload"dbe0.2.keys",b0,u8:if ds<>0 then 9100
@@ -82,8 +82,8 @@
 @S:221 dsprites 0,ms:if derr(0)<>0 and derr(0)<>255 then 9100
 @S:222 ng=2:dim rl(1),rt(1,15),gi(1)
 @S:223 for g=0 to ng-1:read rl(g):for i=0 to rl(g)-1:read x,y:rt(g,i)=y*w+x:next:next
-# all fields of the objects once (flags 4 = sub-position centre; DOBJ leaves the fields it is not given as they are); per
-# step line 3100 sets cell, set, direction and phase
+# all fields of the objects once (flags 4 = sub-position centre; DOBJ leaves the fields it is not given or left empty as
+# they are); per step line 3100 sets only cell and phase
 @S:225 for g=0 to ng-1:dobj g,rt(g,0),0,255,0,4:next:dobjn ng:fc=0:gosub 3100
 # first view, automap marks (DAMDRAW 0 x 0)
 230 dview:if derr(0) then 9100
@@ -138,7 +138,7 @@
 @S:3010 for g=0 to ng-1:n=gi(g)+1:if n>=rl(g) then n=0
 @S:3020 if rt(g,n)<>pc then gi(g)=n
 @S:3030 next:return
-@S:3100 for g=0 to ng-1:dobj g,rt(g,gi(g)),0,255,(fc+g)and3:next:return
+@S:3100 for g=0 to ng-1:dobj g,rt(g,gi(g)),,,(fc+g)and3:next:return
 # Automap (2026-11-30): key M shows the map over the view on both pages (DAMDRAW 18 x 18 cells = the view area 144 x 144,
 # bitmap 1282, attributes 162 of the page); the covered area is saved to free VRAM (49152 ... / 59520 ...) first and copied
 # back after any key; keys typed ahead are dropped

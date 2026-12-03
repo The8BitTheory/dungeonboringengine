@@ -14,8 +14,8 @@ import { loadTokens } from '../cli/dbebasic.js';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const tokens = loadTokens();
 const R = 'rregza,zx,zy';
-/** Converted body of one line. */
-const cv = (body) => convert(`10 ${body}`, { tokens }).text.replace(/^10 /, '');
+/** Converted body of one line (every RREG kept: prune false). */
+const cv = (body) => convert(`10 ${body}`, { tokens, prune: false }).text.replace(/^10 /, '');
 const refused = (body, re) => assert.throws(() => cv(body), (e) => e instanceof ConvertError && e.line === '10' && re.test(e.message), body);
 
 test('keyword table = descriptors of engine/dbebasic.s', () => {
@@ -39,7 +39,7 @@ test('keyword table = descriptors of engine/dbebasic.s', () => {
 });
 
 test('every statement: P slots, X / Y, defaults, kept slots', () => {
-  const P = (a, v) => [`poke${a + 1},${v}/256`, `poke${a},${v}-256*peek(${a + 1})`];
+  const P = (a, v) => [`poke${a + 1},${v}*.00390625`, `poke${a},${v}-256*peek(${a + 1})`];
   const K = (a, v) => [`poke${a},${v & 255}`, `poke${a + 1},${v >> 8}`];
   const cases = [
     ['dinit', ['sys3328', R]],
@@ -71,7 +71,7 @@ test('every statement: P slots, X / Y, defaults, kept slots', () => {
     ['dobj 1,c', [...P(3159, 'c')]],
     ['dobj 0,c,0,255,1,4', [...P(3153, 'c'), 'poke3155,0', 'poke3156,255', 'poke3157,1', 'poke3158,4']],
     ['dobj 15,c,s', [...P(3243, 'c'), 'poke3245,s']],
-    ['dobj i,c', ['z0=3153+6*i', 'pokez0+1,c/256', 'pokez0,c-256*peek(z0+1)']],
+    ['dobj i,c', ['z0%=3153+6*i', 'pokez0%+1,c*.00390625', 'pokez0%,c-256*peek(z0%+1)']],
     ['dlib 7', ['sys3331,7,0,0', R]],
     ['dlib 5,0,0,c', [...P(3072, 'c'), 'sys3331,5,0,0', R]],
     ['dlib f,x,y,a,b,0,65535', [...P(3072, 'a'), ...P(3074, 'b'), ...K(3076, 0), ...K(3078, 65535), 'sys3331,f,x,y', R]],
@@ -84,15 +84,15 @@ test('every statement: P slots, X / Y, defaults, kept slots', () => {
 test('arguments: constants folded, expressions through helpers, memory readers before the first POKE', () => {
   assert.equal(cv('dsetcell 1000,3'), `poke3072,232:poke3073,3:sys3331,6,3,0:${R}`);
   assert.equal(cv('dsetcell 300.7,3'), `poke3072,44:poke3073,1:sys3331,6,3,0:${R}`);
-  assert.equal(cv('dsetcell c0+1,t+1'), `z0=c0+1:poke3073,z0/256:poke3072,z0-256*peek(3073):sys3331,6,t+1,0:${R}`);
-  assert.equal(cv('dsetcell a%,t'), `poke3073,a%/256:poke3072,a%-256*peek(3073):sys3331,6,t,0:${R}`);
+  assert.equal(cv('dsetcell c0+1,t+1'), `z0=c0+1:poke3073,z0*.00390625:poke3072,z0-256*peek(3073):sys3331,6,t+1,0:${R}`);
+  assert.equal(cv('dsetcell a%,t'), `poke3073,a%*.00390625:poke3072,a%-256*peek(3073):sys3331,6,t,0:${R}`);
   // X reads the block: evaluated before the POKE of P0 (the extension evaluates all parameters first)
   assert.equal(cv('dsetpos 5,dpar(0)'), `z0=(peek(3072)+256*peek(3073)):poke3072,5:poke3073,0:sys3331,2,z0,0:${R}`);
   assert.equal(cv('dsetpos dpar(0),dpar(1)'), 'z0=(peek(3072)+256*peek(3073)):z1=(peek(3074)+256*peek(3075)):'
-    + `poke3073,z0/256:poke3072,z0-256*peek(3073):sys3331,2,z1,0:${R}`);
+    + `poke3073,z0*.00390625:poke3072,z0-256*peek(3073):sys3331,2,z1,0:${R}`);
   assert.equal(cv('dmove peek(5)'), `sys3331,3,peek(5),0:${R}`);   // no POKE in front: no helper
-  assert.equal(cv('dobj 1,c,peek(5)'), 'z0=peek(5):poke3160,c/256:poke3159,c-256*peek(3160):poke3161,z0');
-  assert.equal(cv('dobj i+1,c'), 'z0=3153+6*(i+1):pokez0+1,c/256:pokez0,c-256*peek(z0+1)');
+  assert.equal(cv('dobj 1,c,peek(5)'), 'z0=peek(5):poke3160,c*.00390625:poke3159,c-256*peek(3160):poke3161,z0');
+  assert.equal(cv('dobj i+1,c'), 'z0%=3153+6*(i+1):pokez0%+1,c*.00390625:pokez0%,c-256*peek(z0%+1)');
 });
 
 test('result functions', () => {
@@ -106,9 +106,9 @@ test('result functions', () => {
 });
 
 test('DCELL: called in front of its statement', () => {
-  const D = (v) => `poke3073,${v}/256:poke3072,${v}-256*peek(3073):sys3331,5,0,0:${R}`;
+  const D = (v) => `poke3073,${v}*.00390625:poke3072,${v}-256*peek(3073):sys3331,5,0,0:${R}`;
   assert.equal(cv('t=dcell(c)'), `${D('c')}:t=zx`);
-  assert.equal(cv('t=dcell(c+w*h)'), `z0=c+w*h:poke3073,z0/256:poke3072,z0-256*peek(3073):sys3331,5,0,0:${R}:t=zx`);
+  assert.equal(cv('t=dcell(c+w*h)'), `z0=c+w*h:poke3073,z0*.00390625:poke3072,z0-256*peek(3073):sys3331,5,0,0:${R}:t=zx`);
   assert.equal(cv('u=dcell(a)+dcell(b)'), `${D('a')}:z0=zx:${D('b')}:u=z0+zx`);
   assert.equal(cv('u=dcell(dcell(a))'), `${D('a')}:z0=zx:${D('z0')}:u=zx`);
   assert.equal(cv('if dcell(c)=1 then dmove 1:else dview'), `${D('c')}:if zx=1 then sys3331,3,1,0:${R}:else sys3331,4,0,0:${R}`);
@@ -121,7 +121,7 @@ test('DCELL: called in front of its statement', () => {
 test('strings, REM, DATA and lines without keywords stay as they are', () => {
   const src = ['# comment dmove 1', '', '10 print "dmove 3 in a string":data dview,1,derr', '20 rem dmap inside rem',
     '30 dx(0)=1:dy(1)=2:dr=3:d=dr+dx(1)', '40   poke 3072,1 : sys 3331,4,0,0'].join('\n');
-  const r = convert(src, { tokens });
+  const r = convert(src, { tokens, prune: false });
   assert.equal(r.text, src);
   assert.deepEqual(r.lines, []);
   assert.equal(cv('print "dmove":dview:rem dview'), `print "dmove":sys3331,4,0,0:${R}:rem dview`);
@@ -143,7 +143,10 @@ test('refusals with the line number', () => {
   refused('dmove 1 dview', /two DBE statements/);
   refused('dmove', /1 parameter/);
   refused('dmove 1,2', /1 parameter/);
-  refused('dmap md,,1', /empty parameter/);
+  refused('dsetcell ,1', /empty parameter 1/);
+  refused('dobj 1,,3', /empty parameter 2/);
+  refused('dobj 1,c,', /comma at the end/);
+  refused('dmove ,', /comma at the end/);
   refused('dmap "x"', /string/);
   refused('a=derr', /bracket/);
   refused('a=dpar(4)', /0 \.\.\. 3/);
@@ -155,4 +158,69 @@ test('refusals with the line number', () => {
   refused('if a then dmove 1 else dview', /ELSE/);
   refused('t=dcell(a)+dcell(b)+dcell(c)+dcell(d):dmap md:dmap wc', /bytes/);
   assert.throws(() => convert('dmove 1', { tokens }), /no line number/);
+});
+
+test('empty optional parameters (B1-12): default, kept slots and DOBJ fields not written', () => {
+  const P = (a, v) => [`poke${a + 1},${v}*.00390625`, `poke${a},${v}-256*peek(${a + 1})`];
+  const K = (a, v) => [`poke${a},${v & 255}`, `poke${a + 1},${v >> 8}`];
+  const cases = [
+    ['dobj g,c,,,ph', ['z0%=3153+6*g', 'pokez0%+1,c*.00390625', 'pokez0%,c-256*peek(z0%+1)', 'pokez0%+4,ph']],
+    ['dobj 1,c,,7', [...P(3159, 'c'), 'poke3162,7']],
+    ['dobj 0,c,,,,4', [...P(3153, 'c'), 'poke3158,4']],
+    ['dobj 0,c,1,,,', null],
+    ['dmap md,,1', [...P(3072, 'md'), ...K(3074, 0), 'sys3331,1,1,0', R]],
+    ['dgeom mg,', null],
+    ['dview ,1', ['sys3331,4,0,1', R]],
+    ['dsound 1,', null],
+    ['dsetitem c,v,', null],
+    ['damdraw 0,0,,65535', [...K(3074, 65535), 'sys3331,18,0,0', R]],
+    ['dlib 5,,,c', [...P(3072, 'c'), 'sys3331,5,0,0', R]],
+    ['dlib 4,1,,,,,7', [...K(3078, 7), 'sys3331,4,1,0', R]],
+    ['dscreen 0,16384,1,,34816', [...K(3072, 0), ...K(3074, 16384), ...K(3076, 0), ...K(3078, 34816), 'sys3331,15,1,0', R]],
+  ];
+  for (const [src, want] of cases) {
+    if (want) assert.equal(cv(src), want.join(':'), src);
+    else refused(src, /comma at the end/);
+  }
+  // the extension takes the same forms: an empty optional parameter is the default, as if it were not given
+  assert.equal(cv('dmap md,,0'), cv('dmap md'));
+  assert.equal(cv('daminit 1,,0'), cv('daminit 1'));
+});
+
+test('RREG only for the results that may be read (prune, B1c follow-up)', () => {
+  const run = (src) => convert(src, { tokens }).text.split('\n');
+  /** RREG behind the first DVIEW of a program ('' = none, else e.g. 'za,zx,zy', ',zx'). */
+  const first = (prog) => { const m = /sys3331,4,0,0(?::rreg([^:\n]*))?/.exec(run(prog.join('\n')).join('\n')); return m[1] || ''; };
+  // the template's main step: DMOVE keeps X only (mx = DRX), DVIEW frames, DVIEW and DAMDRAW 0,0 none
+  const o = run(['10 trap 900', '20 getkey k$:if k$="x" then end', '30 dmove 1:mx=drx(0):if mx then 20', '40 n=dpar(3):if n>0 then for k=1 to n:dview k:next',
+    '50 dview:damdraw 0,0:gosub 500:goto 20', '500 print dpar(0):return', '900 print "error";er:end'].join('\n'));
+  assert.equal(o[2], '30 sys3331,3,1,0:rreg,zx:mx=zx:if mx then 20');
+  assert.equal(o[3], '40 n=(peek(3078)+256*peek(3079)):if n>0 then for k=1 to n:sys3331,4,k,0:next');
+  assert.equal(o[4], '50 sys3331,4,0,0:sys3331,18,0,0:gosub 500:goto 20');
+  const cases = [
+    [['10 trap 900', '20 dview:dview', '900 print derr(0):end'], 'za'],          // the TRAP target reads DERR: an error may happen anywhere
+    [['10 dview', '20 if derr(0) then end'], 'za'],                            // the next line
+    [['10 dview:gosub 100', '20 print drx(0):end', '100 return'], ',zx'],       // behind a GOSUB that returns
+    [['10 dview:goto 30', '20 dview', '30 print dry(0)'], ',,zy'],             // behind GOTO
+    [['10 gosub 100:end', '100 print derr(0)+dry(0):return', '200 dview:goto 100'], 'za,,zy'],
+    [['10 dview:gosub 100:end', '100 print derr(0):return'], 'za'],            // inside the subroutine
+    [['10 for i=1 to 2:print drx(0)+dry(0):dview:next'], ',zx,zy'],            // NEXT loops back
+    [['10 for i=1 to 2', '20 if a then print derr(0)', '30 for j=1 to 2:dview:next:next'], 'za'],   // NEXT of the outer loop
+    [['10 dview:if a then dview', '20 print derr(0)'], 'za'],                  // the false branch of an IF
+    [['10 dview:if a then dview:else print derr(0)'], 'za'],                   // an ELSE part
+    [['10 gosub 100:print derr(0)+drx(0)+dry(0)', '20 gosub 200:end', '100 dview:return', '200 return'], 'za,zx,zy'],   // RETURN reaches every return point
+    [['10 dview:dview:if derr(0) then end'], ''],                              // the next call comes first
+    [['10 if a then mx=1:else dmove 1:mx=drx(0)', '20 dview:goto 10'], ''],    // the THEN part does not reach the ELSE part
+    [['10 dview:on a goto 20,30', '20 end', '30 print derr(0)'], 'za'],
+    [['10 dview:run 30', '20 end', '30 print derr(0)'], 'za'],
+    [['10 dview:do:print derr(0):dview:loop'], 'za'],
+    [['10 dview:dview:resume next'], 'za,zx,zy'],                              // give up: RESUME, COLLISION, BEGIN / BEND
+    [['10 dview:dview:collision 1,500'], 'za,zx,zy'],
+    [['10 dview:dview:if a then begin:bend'], 'za,zx,zy'],
+  ];
+  for (const [prog, want] of cases) assert.equal(first(prog), want, prog.join(' / '));
+  // DCELL always keeps everything (its value is zx)
+  assert.ok(run('10 t=dcell(c):dview:dview')[0].includes(`sys3331,5,0,0:${R}:t=zx`));
+  assert.deepEqual([convert('10 dview:dview', { tokens }).dropped, convert('10 dview:print drx(0)', { tokens }).partial], [2, 1]);
+  assert.equal(convert('10 dview:dview', { tokens, prune: false }).dropped, 0);
 });

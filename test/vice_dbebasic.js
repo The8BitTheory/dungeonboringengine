@@ -30,7 +30,7 @@ const TOKENS = join(ROOT, 'engine', 'dbebasic.txt');
 const args = process.argv.slice(2);
 const opt = (n, d) => { const i = args.indexOf(`--${n}`); return i < 0 ? d : args[i + 1]; };
 const TMO = 180;
-const LOG0 = 0x7000, LOGLEN = 0x800, REC = 32;
+const LOG0 = 0x7000, LOGLEN = 0xC00, REC = 32;
 
 const run = (cmd, a, o = {}) => {
   const r = spawnSync(cmd, a, { encoding: 'utf8', ...o });
@@ -48,6 +48,7 @@ export const CASES = [
   ['dinit', 'sys 3328:rreg a,x,y'],
   ['dres mr', `${P({ 0: 'mr' })}:${SYS(21)}`],
   ['dmap md', `${P({ 0: 'md', 1: 0 })}:${SYS(1)}`],
+  ['dmap md,,0', `${P({ 0: 'md', 1: 0 })}:${SYS(1, 0)}`],
   ['dmap md,wc,1', `${P({ 0: 'md', 1: 'wc' })}:${SYS(1, 1)}`],
   'c0=peek(3072)+256*peek(3073):d0=peek(3074):w=x:h=y',
   ['dsetpos dpar(0),dpar(1)', `${P({ 0: 'peek(3072)+256*peek(3073)' })}:${SYS(2, 'peek(3074)')}`],
@@ -66,11 +67,17 @@ export const CASES = [
   ['dobj 1,c0+w,0,3,2,132', 'poke 3159,(c0+w)-256*int((c0+w)/256):poke 3160,int((c0+w)/256):poke 3161,0:poke 3162,3:poke 3163,2:poke 3164,132'],
   ['dobj 1,c0+w+1', 'poke 3159,(c0+w+1)-256*int((c0+w+1)/256):poke 3160,int((c0+w+1)/256)'],
   ['dobj 1,c0+w+1,0,255', 'poke 3159,(c0+w+1)-256*int((c0+w+1)/256):poke 3160,int((c0+w+1)/256):poke 3161,0:poke 3162,255'],
+  ['dobj 1,c0+5,,,3', 'poke 3159,(c0+5)-256*int((c0+5)/256):poke 3160,int((c0+5)/256):poke 3163,3'],
+  ['dobj 0,c0+1,,7,,132', 'poke 3153,(c0+1)-256*int((c0+1)/256):poke 3154,int((c0+1)/256):poke 3156,7:poke 3158,132'],
+  ['dobj 0,c0+1,0,255,,4', 'poke 3153,(c0+1)-256*int((c0+1)/256):poke 3154,int((c0+1)/256):poke 3155,0:poke 3156,255:poke 3158,4'],
   ['dsetpos c0+0*dcell(c0+1),d0', `${P({ 0: 'c0+1' })}:${SYS(5)}:${P({ 0: 'c0' })}:${SYS(2, 'd0')}`],
   ['dview', SYS(4, 0, 0)],
   ['damdraw 0,0,0,65535', `${P({ 0: 0, 1: 65535 })}:${SYS(18, 0, 0)}`],
   ['damdraw 0,0', SYS(18, 0, 0)],
+  ['damdraw 0,0,,65535', `${P({ 1: 65535 })}:${SYS(18, 0, 0)}`],
   ['dview 0,1', SYS(4, 0, 1)],
+  ['dview ,1', SYS(4, 0, 1)],
+  ['dview:damdraw 0,0', `${SYS(4, 0, 0)}:${SYS(18, 0, 0)}`],
   ['dmove 0', SYS(3, 0)],
   'n=peek(3078)',
   ['for k=1 to dpar(3):dview k:next:dview', 'for k=1 to n:sys 3331,4,k,0:next:sys 3331,4,0,0:rreg a,x,y'],
@@ -84,6 +91,13 @@ export const CASES = [
   ['dmove 6', SYS(3, 6)],
   'n=peek(3078)',
   ['for k=1 to dpar(3):dview k:next:dview', 'for k=1 to n:sys 3331,4,k,0:next:sys 3331,4,0,0:rreg a,x,y'],
+  // the converter keeps only the results read before the next call (B1c follow-up): rreg,zx / rregza / rreg,,zy (the
+  // DCELL outside the map in front leaves A = 6, X = 7: a missing RREG would read those)
+  't=dcell(c0+w*h)',
+  ['dmove 1:dobj 1,drx(0)+1:dview', `${SYS(3, 1)}:poke 3159,x+1:poke 3160,0:${SYS(4)}`],
+  't=dcell(c0+w*h)',
+  ['dview:dobj 1,c0,derr(0)+1:dview 0,1', `${SYS(4)}:poke 3159,c0-256*int(c0/256):poke 3160,int(c0/256):poke 3161,a+1:${SYS(4, 0, 1)}`],
+  ['dmove 3:dobj 1,c0,,dry(0):dview', `${SYS(3, 3)}:poke 3159,c0-256*int(c0/256):poke 3160,int(c0/256):poke 3162,y:${SYS(4)}`],
   ['damdraw 18,18,1282,32930', `${P({ 0: 1282, 1: 32930 })}:${SYS(18, 18, 18)}`],
   ['damdraw 18,18,17666,0', `${P({ 0: 17666, 1: 0 })}:${SYS(18, 18, 18)}`],
   ['damdraw 18,18,1282', `${P({ 0: 1282 })}:${SYS(18, 18, 18)}`],
@@ -104,6 +118,7 @@ export const CASES = [
   ['dvcopy 0,sc,46080,vl', `${P({ 0: 'sc', 1: 46080, 2: 'vl' })}:${SYS(19, 0)}`],
   ['dvcopy 2,sc,46080,vl', `${P({ 0: 'sc', 1: 46080, 2: 'vl' })}:${SYS(19, 2)}`],
   ['dlib 5,0,0,c0', `${P({ 0: 'c0' })}:${SYS(5)}`],
+  ['dlib 5,,,c0+1', `${P({ 0: 'c0+1' })}:${SYS(5)}`],
   'poke 3074,7:poke 3075,0:poke 3076,9:poke 3077,1:poke 3078,11:poke 3079,2',
   ['dlib 7', SYS(7)],
   ['dlib 3,5', SYS(3, 5)],
@@ -120,6 +135,7 @@ const ROUND = [
   'daminit 1,255,0:dsound 1,3:dsetpos c,d:dmove 0:dview:dview 1,1:damdraw 0,0',
   'damdraw 18,18,mb,mt:dsetcell c,t:dsetitem c,v,64:ditem 5,1',
   'dvcopy 0,md,45056,vl:dobjn 2:dobj 0,c,0,255,1,4:dlib 5,0,0,c',
+  'dobj 0,c,,,1:dview ,1:dmap md,,1:dlib 5,,,c:damdraw 0,0,,65535',
   'a=derr(0)+drx(0)*dry(0):b=dpar(3):t=dcell(c)',
   'if derr(0) then print dpar(0):else print"ok"',
   'rgw 26,240:vmw 1,2:a=rgd(26)+vmd(5):disp 0:attr 32768:vmf 0,0,100',
@@ -147,12 +163,12 @@ function listing(c) {
   add('20 open 8,8,8,"list,s,w":cmd 8:list 1000-1999:print#8:close 8');
   // the two passes
   add('100 for ps=0 to 1:for k=3072 to 3247:poke k,0:next:vmf 0,90,65535:vmw 65535,90:bload"dbew.ini",b1,u8:bload(dm$),b1,u8:if ds<>0 then e=95:goto 990');
-  add('110 lg=28672+2048*ps:if ps=0 then gosub 2000:else gosub 4000');
+  add(`110 lg=${LOG0}+${LOGLEN}*ps:if ps=0 then gosub 2000:else gosub 4000`);
   add('120 poke 2816,96:sys 2816:next');
   // errors (TRAP: te = expected ER, tq = number of expected errors seen)
   const errs = [['a=derr', 11], ['a=dpar(4)', 14], ['dmove 256', 14], ['dmove -1', 14], ['dobj 16,0', 14], ['dobjn 17', 14],
     ['dmove', 11], ['dmove 1,2', 11], ['dview 0,0,0', 11], ['dsetpos 65536,0', 14], ['a=dcell(70000)', 14], ['dlib 256', 14],
-    ['dsetpos 1', 11], ['dsound 1;2', 11]];
+    ['dsetpos 1', 11], ['dsound 1;2', 11], ['dobj 1,0,', 11], ['dobj 1,,3', 11], ['dsetcell ,1', 11], ['dview ,', 11], ['dmap md,,', 11]];
   errs.forEach(([s, er], i) => add(`${600 + i} te=${er}:tq=0:tp=1:${s}:tp=0:if tq<>1 then e=${100 + i}:goto 990`));
   add('690 dsetpos 60000,0:if derr(0)<>6 then e=130:goto 990');
   add('700 print chr$(147);:poke 2816,96:sys 2816:bank 15:end');

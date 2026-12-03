@@ -5,7 +5,7 @@
 ;   sys 14336                   install: RREG A = 0 installed, 1 was already installed (nothing changed)
 ;
 ; Header (fixed addresses, part of the interface):
-;   $3800 JMP install, $3803 version (BCD, $10 = v1.0), $3804 / $3805 / $3806 = A / X / Y of the last lib call
+;   $3800 JMP install, $3803 version (BCD, $11 = v1.1: empty optional parameters, B1-12; $10 = v1.0), $3804 / $3805 / $3806 = A / X / Y of the last lib call
 ;   (DERR(0), DRX(0), DRY(0) read them).
 ;
 ; Hooks (spec section 2): BASIC 7 calls $030C (tokenise), $030E (list), $0310 (execute a $FE token) and $02FC
@@ -82,7 +82,7 @@ F_INIT  = $FF                   ; DINIT: SYS 3328
 
         .segment "CODE"
 hdr:    jmp     install         ; $3800: SYS 14336
-        .byte   $10             ; $3803: version (BCD, v1.0)
+        .byte   $11             ; $3803: version (BCD, v1.1)
 res_a:  .byte   0               ; $3804: A of the last lib call (DERR)
 res_x:  .byte   0               ; $3805: X (DRX)
 res_y:  .byte   0               ; $3806: Y (DRY)
@@ -201,7 +201,9 @@ exec:   cmp     #TOK_S
         sta     req
         jsr     CHRGET          ; behind the token
 ; parse the parameters into buf (7 words: P0-P3, X, Y, F); nothing reaches the parameter block before all are read
-; (an argument may call DCELL or read DPAR)
+; (an argument may call DCELL or read DPAR). An optional parameter may be left empty (B1-12: "DOBJ G,C,,,PH"): it gets
+; its default as if it were not given (D_KEEP: the target keeps its value); a required one may not (?SYNTAX ERROR from
+; $8812), nor may the statement end with a comma.
 next:   lda     i
         cmp     tot
         beq     fin
@@ -210,13 +212,18 @@ next:   lda     i
         jsr     CHRGOT          ; optional: end of statement -> defaults for the rest
         beq     defs
         ldx     i
-        beq     @val            ; first parameter: no comma before it
+        beq     @emp            ; first parameter: no comma before it
         cmp     #','
         bne     defs            ; something else: fin reports ?SYNTAX ERROR
-        beq     @com
+        jsr     CHRGET          ; behind the comma
+@emp:   cmp     #','
+        bne     @val            ; (end of statement: $8812 reports ?SYNTAX ERROR)
+        jsr     dflt            ; empty: default
+        inc     i
+        bne     next
 @rq:    tax
         beq     @val
-@com:   jsr     B_CHKCOM
+        jsr     B_CHKCOM
 @val:   jsr     B_FRMADR        ; A = high, Y = low
         pha
         tya
@@ -231,23 +238,8 @@ next:   lda     i
 defs:   lda     i
         cmp     tot
         beq     fin
-        jsr     slot            ; X = 2 * slot, Y = slot, A = slot byte
-        asl
-        bcc     @d01
-        bmi     @keep
-        lda     #3              ; D_3
-        sta     buf,x
-        bne     @dn
-@d01:   bpl     @dn             ; D_0: buf is 0 already
-        lda     #$FF            ; D_FFFF
-        sta     buf,x
-        sta     buf+1,x
-        bne     @dn
-@keep:  lda     bits,y
-        eor     #$FF
-        and     mask
-        sta     mask
-@dn:    inc     i
+        jsr     dflt
+        inc     i
         bne     defs
 fin:    jsr     CHRGOT
         beq     @end
@@ -335,6 +327,25 @@ obj:    lda     buf+1
         inx
         cpx     #6
         bne     @f
+        rts
+
+; default of parameter i (not given or empty): D_0 leaves buf 0, D_FFFF / D_3 write it, D_KEEP clears the slot's bit
+dflt:   jsr     slot            ; X = 2 * slot, Y = slot, A = slot byte
+        asl
+        bcc     @d01
+        bmi     @keep
+        lda     #3              ; D_3
+        sta     buf,x
+        rts
+@d01:   bpl     @dn             ; D_0: buf is 0 already
+        lda     #$FF            ; D_FFFF
+        sta     buf,x
+        sta     buf+1,x
+@dn:    rts
+@keep:  lda     bits,y
+        eor     #$FF
+        and     mask
+        sta     mask
         rts
 
 ; slot of parameter i: X = 2 * slot, Y = slot, A = slot byte (with the default bits); marks the slot as given
