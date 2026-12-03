@@ -1,6 +1,6 @@
 # dbebasic: BASIC keywords for the DBE / dbew lib
 
-As of 2026-12-03 (phases B1a, B1b, B1c and decision B1-11 of `docs/specs/B1-basic-extension.md`). Source `engine/dbebasic.s`, token file
+As of 2026-12-03 (phases B1a, B1b, B1c, decisions B1-11 and B1-12 and the B1c follow-up of `docs/specs/B1-basic-extension.md`). Source `engine/dbebasic.s`, token file
 `engine/dbebasic.txt`, converter for Blitz! `tools/js/core/dbebasic.js`, tests `test/vice_dbebasic.js`,
 `test/vice_dbebasic_blitz.js`.
 
@@ -12,7 +12,7 @@ errors of the parameters are BASIC errors as usual (`?SYNTAX ERROR`, `?ILLEGAL Q
 ## Loading
 
 ```
-BLOAD"DBEBASIC",B0,U8        : REM bank 0 $3800-$3BBB (load address in the file)
+BLOAD"DBEBASIC",B0,U8        : REM bank 0 $3800-$3BCA (load address in the file)
 SYS 14336                    : REM install; RREG A: 0 = installed, 1 = was installed already (nothing changed)
 ```
 
@@ -21,9 +21,9 @@ Install it **after** VDC-BASIC v3 (`BOOT`, `SYS 7168`): it saves the four BASIC 
 VDC-BASIC as well (the saved vectors are then the ROM's). A second `SYS 14336` does not chain the extension to itself.
 It prints nothing. Load the stub and the lib as before; `DINIT` replaces `SYS 3328`.
 
-Header (fixed addresses): `$3800` `JMP` install, `$3803` version (BCD, `$10` = v1.0), `$3804` / `$3805` / `$3806` A / X /
-Y of the last lib call (what `DERR(0)`, `DRX(0)`, `DRY(0)` return). Memory: code, tables and variables `$3800–$3BBB`
-(956 bytes); `$3BBC–$3FFF` (1 092 bytes) are free for it to grow. No zero page of its own.
+Header (fixed addresses): `$3800` `JMP` install, `$3803` version (BCD, `$11` = v1.1: empty optional parameters; `$10` =
+v1.0), `$3804` / `$3805` / `$3806` A / X / Y of the last lib call (what `DERR(0)`, `DRX(0)`, `DRY(0)` return). Memory: code,
+tables and variables `$3800–$3BCA` (971 bytes); `$3BCB–$3FFF` (1 077 bytes) are free for it to grow. No zero page of its own.
 
 As with every BASIC keyword, a variable name must not contain a keyword: `DMAP`, `DRX`, `DOBJ` … are reserved also
 inside longer names (`ADRX` is `A` + `DRX`). The template's `dx()`, `dy()`, `dr` are fine.
@@ -33,6 +33,12 @@ inside longer names (`ADRX` is `A` + `DRX`). The template's `dx()`, `dy()`, `dr`
 Parameters in brackets are optional (default after `=`). The lib input each parameter goes to is given as P0–P3 (words
 of the parameter block), X, Y. Inputs a keyword does not list: X and Y are 0, P0–P3 keep their value. All parameters are
 evaluated before anything is written, so an argument may use `DPAR` or `DCELL`.
+
+**Empty parameters** (v1.1, B1-12): an optional parameter may be left empty between commas; it then counts as not given
+(its default, or, where the table says "keep", the slot or field keeps its value). So later parameters can be given without
+repeating earlier ones: `dobj g,c,,,ph` writes only cell and phase of object g, `dmap md,,1` = `dmap md,0,1`, `dview ,1` =
+`dview 0,1`, `dlib 5,,,c` = `dlib 5,0,0,c`. A required parameter must not be empty, and a statement must not end with a comma
+(`?SYNTAX ERROR`).
 
 | Keyword | F | Parameters → lib input | Results (section "Functions") |
 |---|---|---|---|
@@ -53,7 +59,7 @@ evaluated before anything is written, so an argument may use `DPAR` or `DCELL`.
 | `DITEM item, set` | 10 ITEMSET | item (0 … 63) → X, set → Y (sprite set + 1, 0 = none) | |
 | `DVCOPY mode, ram, vram, len` | 19 VCOPY | mode → X, ram → P0, vram → P1, len → P2 | |
 | `DOBJN n` | – | n (0 … 16) → `$0C50` | no lib call |
-| `DOBJ i, cell [,set [,dir [,phase [,flags]]]]` | – | object i (0 … 15) at `$0C51 + 6 i`: cell (word), set, direction, phase, flags | no lib call; fields not given keep their value |
+| `DOBJ i, cell [,set [,dir [,phase [,flags]]]]` | – | object i (0 … 15) at `$0C51 + 6 i`: cell (word), set, direction, phase, flags | no lib call; fields not given or left empty keep their value (`dobj g,c,,,ph`) |
 | `DLIB f [,x=0 [,y=0 [,p0 [,p1 [,p2 [,p3]]]]]]` | f | x → X, y → Y, p0 … p3 → P0 … P3 (not given: keep their value) | raw call of any function (BUFSET, POOLSET, …) |
 
 Byte parameters (X, Y, the DOBJ fields set … flags, f of DLIB) take 0 … 255, words 0 … 65535; anything else is
@@ -83,9 +89,11 @@ registers.
 2120 n=dpar(3):if peek(208) or mx then n=0
 2130 if n>0 then for k=1 to n:dview k:next
 2140 dview:damdraw 0,0:gosub 9600:...
+3100 for g=0 to ng-1:dobj g,rt(g,gi(g)),,,(fc+g)and3:next:return
 ```
 
 The result of `DMOVE` is kept in a variable (`mx`): the following `DVIEW` / `DAMDRAW` calls replace what `DRX(0)` returns.
+The goblin step (3100) writes only cell and phase; set, direction and flags were written once at the set-up (line 225).
 The template loads the extension only in its interpreted build (lines 12-13, marked `@I:`; `dbew-build.js --blitz` drops
 them and converts the keywords).
 
@@ -113,20 +121,34 @@ need the extension. `node tools/js/cli/dbew-build.js GAME.toml --blitz` does it 
 node tools/js/cli/dbebasic.js game.bas game-conv.bas      # exit code 2 + line number if a line cannot be converted
 ```
 
-What the converter writes (same semantics as the extension: defaults, slots that keep their value, all parameters
-evaluated before the first POKE):
+What the converter writes (same semantics as the extension: defaults, slots that keep their value, empty parameters, all
+parameters evaluated before the first POKE; the forms with a complete `rregza,zx,zy` are those of a call whose results may
+all be read, see "RREG" below):
 
 | Source | Converted |
 |---|---|
 | `dmove ac` | `sys3331,3,ac,0:rregza,zx,zy` |
-| `dsetcell c,t` | `poke3073,c/256:poke3072,c-256*peek(3073):sys3331,6,t,0:rregza,zx,zy` |
-| `dsetcell c+1,t` | `z0=c+1:poke3073,z0/256:poke3072,z0-256*peek(3073):sys3331,6,t,0:rregza,zx,zy` |
+| `dsetcell c,t` | `poke3073,c*.00390625:poke3072,c-256*peek(3073):sys3331,6,t,0:rregza,zx,zy` |
+| `dsetcell c+1,t` | `z0=c+1:poke3073,z0*.00390625:poke3072,z0-256*peek(3073):sys3331,6,t,0:rregza,zx,zy` |
 | `dmap md` | `…P0 = md…:poke3074,0:poke3075,0:sys3331,1,0,0:rregza,zx,zy` (constants folded) |
 | `damdraw 0,0` | `sys3331,18,0,0:rregza,zx,zy` (P0 / P1 kept) |
 | `derr(0)`, `drx(0)`, `dry(0)` | `za`, `zx`, `zy` |
 | `dpar(2)` | `(peek(3076)+256*peek(3077))` |
-| `t=dcell(c)` | `poke3073,c/256:poke3072,c-256*peek(3073):sys3331,5,0,0:rregza,zx,zy:t=zx` (in front of the statement) |
-| `dobj 1,c,s` | `poke3160,c/256:poke3159,c-256*peek(3160):poke3161,s` |
+| `t=dcell(c)` | `poke3073,c*.00390625:poke3072,c-256*peek(3073):sys3331,5,0,0:rregza,zx,zy:t=zx` (in front of the statement) |
+| `dobj 1,c,s` | `poke3160,c*.00390625:poke3159,c-256*peek(3160):poke3161,s` |
+| `dobj g,c,,,ph` | `z0%=3153+6*g:pokez0%+1,c*.00390625:pokez0%,c-256*peek(z0%+1):pokez0%+4,ph` (empty fields: no POKE) |
+
+`.00390625` is 1/256 exactly (faster than `/256` under Blitz!, the same bytes for 0 … 65535 and fractions, checked
+exhaustively under Blitz!).
+
+**RREG** (B1c follow-up): the converter analyses the flow of the whole program and writes after a lib call only the RREG
+variables that a `DERR(0)` / `DRX(0)` / `DRY(0)` may read before the next lib call: none (`dview:damdraw 0,0` in the main
+step: `sys3331,4,0,0:sys3331,18,0,0`), some (`dmove ac:mx=drx(0)`: `sys3331,3,ac,0:rreg,zx:mx=zx`; `dvcopy …:if derr(0) then
+9100`: `…:rregza`) or all. The analysis is conservative: a read reachable through any jump, `GOSUB` / `RETURN`, `NEXT`, the
+false branch of an `IF` or the `TRAP` target counts; a call inside a subroutine keeps what any return point may read; a
+`DCELL` keeps all three (its value is `zx`); a program with `RESUME`, `COLLISION`, `BEGIN` / `BEND` or a result read in a
+`DEF` keeps every RREG. `convert(…, {prune: false})` writes the complete RREG everywhere. The rule in detail: spec B1,
+"Result B1c follow-up".
 
 Rules for listings that are compiled:
 
@@ -138,5 +160,8 @@ Rules for listings that are compiled:
 - Converted lines are long (about 30 bytes per 16-bit parameter); a line over 250 bytes after conversion is refused: split it.
 - With a variable, `DOBJN n` > 16, `DOBJ i` > 15 and `DPAR(n)` > 3 are not checked in the compiled program (constants are
   checked when converting).
+- Empty parameters: only optional ones, and not at the end of the statement (refused with the line number, as the
+  extension's `?SYNTAX ERROR`).
 - A keyword rewrites all the parameters given on every call; where a loop calls the same function with unchanged P slots,
-  leave the optional P parameters out (`damdraw 0,0` = `sys3331,18,0,0`, B1-11) or use `DLIB f,x,y` (P0–P3 kept).
+  leave the optional P parameters out or empty (`damdraw 0,0` = `sys3331,18,0,0`, B1-11; `dobj g,c,,,ph`, B1-12) or use
+  `DLIB f,x,y` (P0–P3 kept).

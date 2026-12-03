@@ -89,6 +89,15 @@ sprite set, `mr` in line 16) and into the DMPs (one record per event: type = kin
 - Open (user decisions): look of the message area and the HP display, what happens at HP 0, the E0 enemy events kept as
   `monster` placeholders until E4.
 
+## State (2026-12-03, build 044: B1c follow-up)
+
+- Goblin step (line 3100) writes only cell and phase with an empty-parameter `DOBJ` (`dobj g,c,,,ph`, B1-12, `dbebasic`
+  v1.1; line 12 asks for at least v1.1); the converter keeps only the RREG results that may be read and splits words
+  faster (spec B1 "Result B1c follow-up"). Behaviour unchanged (default, levels, events, automap, levelmap tours: all
+  prompts equal). Time per animated key, Blitz!: default 422 ms, levels 515, events 509 (E2: 421 / 514 / 508, B1c: 427 /
+  520 / 514); interpreted 715 / 781 / 789. Program 6 790 bytes interpreted, 19 810 bytes compiled; bank 0 `$3800`–`$3BCA`
+  holds `dbebasic` in the interpreted build. Disk `build/demo-vector/vector-demo-blitz-044.d81`.
+
 ## State (2026-12-03, build 043: DBE keywords, B1c)
 
 - The template uses the DBE keywords (section "Events", template rules; spec

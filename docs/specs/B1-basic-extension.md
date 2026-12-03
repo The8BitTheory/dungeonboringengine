@@ -4,7 +4,9 @@ As of: 2026-12-03. Spec agreed (B1-5 to B1-10 decided 2026-12-03 on the open poi
 section "Result B1a": `engine/dbebasic.s`, 956 bytes at `$3800`, two deviations: functions take a bracket,
 `DERR(0)`; function tokens `$CE21`, `$CE23`–`$CE26`). **B1b done** (2026-12-03, section "Result B1b" at the end: converter
 `tools/js/core/dbebasic.js`, step in `dbew-build.js --blitz`, all DBE listings tokenised with `--tokens`). **B1c done**
-(2026-12-03, section "Result B1c": `demo-vector/demo.bas` on the keywords, B1-11 `DAMDRAW` vram / attr optional).
+(2026-12-03, section "Result B1c": `demo-vector/demo.bas` on the keywords, B1-11 `DAMDRAW` vram / attr optional). **B1c
+follow-up done** (2026-12-03, section "Result B1c follow-up": converter keeps only the RREG results that may be read,
+B1-12 empty optional parameters, `dbebasic` v1.1; compiled template back to E2 + 1 ms).
 
 `SYS 3331,F,X,Y` + `POKE 3072 …` + `RREG` is not usable for human programmers at the size of a game. The engine gets
 real BASIC keywords; for Blitz! a converter turns them back into direct `SYS` / `POKE` / `RREG` (as the blitzc option
@@ -23,6 +25,7 @@ real BASIC keywords; for Blitz! a converter turns them back into direct `SYS` / 
 | B1-9 | Lib error codes never raise a BASIC error; the program checks `DERR`. |
 | B1-10 | Own DBE token file `engine/dbebasic.txt`; `bastok.py` (VDC-BASIC) gets an option `--tokens FILE`. |
 | B1-11 | (2026-12-03, "A") `DAMDRAW w, h [,vram [,attr]]`: vram and attr are optional and, when left out, keep their P0 / P1 value (as `DLIB`), so `damdraw 0,0` converts to the cheap `sys3331,18,0,0:rregza,zx,zy` of the main step. |
+| B1-12 | (2026-12-03, user approval of the B1c follow-up) An optional parameter may be left **empty**: it counts as not given (its default; D_KEEP slots and DOBJ fields keep their value), for every keyword, in the extension (v1.1) and the converter; e.g. `dobj g,c,,,ph` writes only cell and phase. A required parameter must not be empty, a statement must not end with a comma (`?SYNTAX ERROR`; the converter refuses both). |
 
 ## 1. Goals and non-goals
 
@@ -108,7 +111,7 @@ only) and stores A, X, Y and P0-P3 afterwards.
 | `DITEM item, set` | 10 ITEMSET | item 0-63, sprite set + 1 (0 = none) | X, Y | |
 | `DVCOPY mode, ram, vram, len` | 19 VCOPY | 0 RAM → VRAM / 1 VRAM → RAM, bank 1 address, VRAM address, length | X, P0, P1, P2 | |
 | `DOBJN n` | – | number of objects | `POKE 3152` | no lib call |
-| `DOBJ i, cell [,set [,dir [,phase [,flags]]]]` | – | object i of the object list (`$0C51 + 6 i`) | POKEs | fields not given keep their value; no lib call |
+| `DOBJ i, cell [,set [,dir [,phase [,flags]]]]` | – | object i of the object list (`$0C51 + 6 i`) | POKEs | fields not given or left empty (B1-12: `dobj g,c,,,ph`) keep their value; no lib call |
 | `DLIB f [,x [,y [,p0 [,p1 [,p2 [,p3]]]]]]` | any | raw call | P0-P3, X, Y | for functions without a keyword (BUFSET, POOLSET, TEXSET, BGSET, DBE) |
 
 ### Functions
@@ -457,4 +460,115 @@ variables), end `$6BB6`, 5 194 bytes free to `$8000`. Demo disk: build 043, `bui
 `dbew-build.js` (the spec said only "the template loads it"; without the marker the compiled program would need the
 file on its disk and would chain the hooks in front of the VDC-BASIC statements it hands to the interpreter);
 (3) line 12 checks the version byte `$3803` instead of the installer's RREG A (A = 0 / 1 are both fine).
+
+## Result B1c follow-up (2026-12-03, commit b0867c1; user approval 2026-12-03)
+
+Goal: win back the ≈ 6 ms per animated key the compiled template lost in B1c (`DOBJ` in the goblin step ≈ 4 ms, `rreg
+za,zx,zy` after every `DVIEW` / `DAMDRAW` and the word `DPAR(3)` ≈ 2 ms), without making the template less readable.
+
+**1. RREG rule (converter, `prunable()` in `tools/js/core/dbebasic.js`).** A backward liveness analysis of the three
+results za / zx / zy over the statements of the whole program (a statement = a segment between colons). Behind a lib call
+the converter writes only the RREG variables that a `DERR(0)` / `DRX(0)` / `DRY(0)` may read before the next lib call is
+executed: none, some (`rreg,zx`, `rregza`, `rreg,,zy` …; BASIC 7 and Blitz! take empty RREG fields) or all. Correctness
+argument: a read R is reachable from the last call C executed before it without another call in between, so R's register
+is live behind C and C keeps that RREG variable; calls with a shortened RREG in between leave the variable as C set it. So
+every read sees what the extension would return. The analysis is conservative (it may keep more, never less):
+- flow: the next statement, except behind `GOTO`, `RETURN`, `END`, `STOP`, `RUN`, `RESUME` at the start of a statement;
+  `GOTO` / `THEN n` / `ELSE n` / `ON … GOTO` / `RUN n` targets; an `IF` also reaches every `ELSE` part behind it in its line
+  and the next line; a statement that starts with `ELSE` runs only when its IF jumps to it, reached in any other way it skips
+  to the next line (BASIC 7); every `TRAP` target is reachable from every statement; `DO` / `LOOP` / `EXIT` reach behind
+  every `LOOP` / `DO`;
+- `NEXT`: loops back behind the FORs it can belong to, from a forward analysis of the possible FOR stacks (per subroutine
+  level: a NEXT never searches below a GOSUB frame and a RETURN drops the frames above it, so a GOSUB passes the stack on
+  unchanged and a subroutine starts with an empty one; a FOR replaces an open loop of the same variable; a TRAP target,
+  any `DO` in the program or more than 64 stacks / depth 8: behind every FOR);
+- `GOSUB`: the reads of the subroutine up to its RETURN (summary computed with RETURN reaching nothing) plus the statement
+  behind the GOSUB; a `RETURN` reaches behind every GOSUB of the program (so a call inside a subroutine keeps what any return
+  point may read);
+- a statement that starts with a DBE lib call (also behind its leading ELSE) ends the results' life (its arguments are read
+  first); one behind THEN / ELSE does not; a `DCELL` always keeps the whole RREG (its value is zx) and ends their life;
+- give up (keep every RREG): `RESUME`, `COLLISION`, `BEGIN` / `BEND`, a `GOTO` / `GOSUB` without a line number, a result read
+  inside a `DEF` statement.
+
+`convert(text, {prune: false})` keeps every RREG (the B1b output, byte-identical; the node tests of the single forms use it).
+In the template: `dmove ac:mx=drx(0)` → `sys3331,3,ac,0:rreg,zx:mx=zx`; `dview k` (2130), `dview:damdraw 0,0` (2140), `damdraw
+0,0` (231, 7065) → no RREG; the set-up calls followed by `if derr(0)` → `rregza`; `DVIEW` / `DAMDRAW` in the subroutine 7590
+and the calls in the event subroutines keep `rregza` (line 9100, behind a `gosub 8995`, reads `DERR(0)`).
+
+**2. Empty optional parameters (B1-12, `dbebasic` v1.1).** Parser of `engine/dbebasic.s`: for an optional parameter a comma
+followed by another comma (or a comma as the first character, `dview ,1`) is an empty parameter; it gets the default of its
+slot as if it were not given (shared routine `dflt`: D_0, D_FFFF, D_3, D_KEEP). A required parameter and the end of the
+statement after a comma go to `$8812`, which reports `?SYNTAX ERROR`. Version byte `$3803` = `$11`; size 956 → 971 bytes
+(`$3800`–`$3BCA`, 1 077 bytes free below `$4000`). Converter: an empty optional parameter is not given (no POKE for kept DOBJ
+fields, the default for the others); empty required parameters and a trailing comma are refused with the line number.
+Template line 3100: `for g=0 to ng-1:dobj g,rt(g,gi(g)),,,(fc+g)and3:next:return` (set, direction, flags written once by line
+225, as before B1c; MAPINIT only zeroes the object count); line 12 needs v1.1 (`peek($3803) < $11`: message).
+
+**3. Two cheaper converter forms** (measured before they were taken, prototype in the session scratchpad: Blitz! improved
+runtime + fast math, 1 MHz cycles per execution, loop overhead subtracted, values initialised as in the template):
+
+| Form | cycles |
+|---|---|
+| goblin step, 2 objects: template before B1c (byte arrays `rv()` / `rh()`, `b=b+6`) | 22 243 |
+| B1c: `dobj g,rt(g,gi(g)),0,255,…` (`z0=3153+6*g`, split with `/256`, set / direction written) | 31 239 |
+| cell + phase only (`,,,`), `z0`, `/256` | 27 603 |
+| … with the integer address helper `z0%` | 25 825 |
+| … with `*.00390625` instead of `/256` | 26 329 |
+| … with both (**taken**) | **24 551** |
+| `poke z0+1,z1/256` / `poke z0+1,z1*.00390625` / the same with `z0%` | 3 977 / 3 424 / 3 791 / 3 238 |
+| `z0=3153+6*g` / `z0%=3153+6*g` | 1 442 / 1 252 |
+| `rreg za,zx,zy` / `rreg ,zx` / `rreg za` | 1 160 / 379 / 431 |
+| `n=peek(3078)` / `n=(peek(3078)+256*peek(3079))` (= `dpar(3)`) | 560 / 1 544 |
+
+`.00390625` = 2^-8 exactly. Checked as in B1b: `poke a+1,v*.00390625:poke a,v-256*peek(a+1)` read back = v for every v = 0
+… 65535 under Blitz! (and every 7th v with the address `z0%`), for the fractions 300.7, 0.9, 255.99, 256.5, 65535.9, 511.5
+(truncated), interpreted every 97th v: 0 errors; the mutated constant `.0039062` is found. The DOBJ address helper `z0%`
+holds 3 153 … 3 243 (an integer variable is safe; the cell helper stays a float, cells go up to 65 535). Every 16-bit write
+of every keyword uses the new split (6 bytes longer per write; the longest template lines 196 / 7010 / 7014 still convert
+below 250 bytes).
+
+**Time per animated key** (VICE, `--sprites --styles`, b0867c1, 2026-12-03; E2 = build 042 values of E1 spec 10.3, B1c
+from "Result B1c"):
+
+| Tour | Blitz! E2 | Blitz! B1c | Blitz! follow-up | interpreted B1c | interpreted follow-up |
+|---|---|---|---|---|---|
+| default (sprite tour) | 421 | 427 | **422** | 720 | 715 |
+| `--tour levels` | 514 | 520 | **515** | 786 | 781 |
+| `--tour events` | 508 | 514 | **509** | 794 | 789 |
+| `--tour automap` / `levelmap` | – | 362 / 569 | 358 / 563 | 680 / 865 | – |
+| without sprites (default tour) | – | 429 | 426 | 599 | – |
+
+Intermediate state (RREG dropped only when no result is read, `dobj g,c,,,ph`, still `/256` and `z0`): Blitz! 424 / 516 /
+510. So 5 of the 6 ms are back; the rest (≈ 1 ms) is the 16-bit split of the goblin cells (24 551 against 22 243 cycles per
+step for 2 goblins, ≈ 1.1 ms at 2 MHz) and `DPAR(3)` reading a word (≈ 0.5 ms), minus the RREG savings. Interpreted: −5 ms
+(the extension parses `,,,` faster than `0,255,`).
+
+**Tests** (2026-12-03, b0867c1):
+- `cd tools/js && node --test test/dbebasic-convert.test.js test/dbebasic.test.js`: 14/14 (new: empty parameters of every
+  kind and their refusals; the RREG analysis on small programs: template main step, TRAP target, next line, GOSUB, GOTO,
+  subroutines, NEXT of inner / outer loops, IF false branch, ELSE parts, ON GOTO, RUN, DO, the give-up keywords, DCELL).
+- `node test/vice_dbebasic.js`: PASS, 72 steps (new: `dmap md,,0`, `dobj 1,c0+5,,,3`, `dobj 0,c0+1,,7,,132`, `dobj
+  0,c0+1,0,255,,4`, `damdraw 0,0,,65535`, `dview ,1`, `dview:damdraw 0,0`, `dlib 5,,,c0+1` and three steps that read only DRX /
+  DERR / DRY between two calls), 19 error cases (new: `dobj 1,0,`, `dobj 1,,3`, `dsetcell ,1`, `dview ,`, `dmap md,,`: `?SYNTAX
+  ERROR`), LIST and keyboard round trip with a line of empty parameters; log area enlarged to 96 steps. Mutation: empty
+  parameter written as 0 instead of the default → steps 21-30 differ.
+- `node test/vice_dbebasic_blitz.js`: PASS, conv and blitz 72/72 against key, VRAM identical (the converted listing has
+  dropped RREGs behind `dview k`, `dview` + `damdraw` and `rreg,zx` / `rregza` / `rreg,,zy` in the three new steps). Mutation:
+  partial RREGs left out → steps 42-44 differ (glue `t=dcell(c0+w*h)` in front leaves A = 6, X = 7).
+- `node wire/test/vice_demo.js --game demo-vector --styles --sprites`, interpreted and `--blitz`: default 72/72, `--tour levels`
+  83/83, `--tour events` 178/178; `--blitz` also `--tour automap` 35/35, `--tour levelmap` 21/21 and without `--sprites` 63/63:
+  all prompts equal to the model.
+- Not run: sim65 (no lib change: `dbe0.2.lib` md5 `57dad504…` unchanged, dbew lib unchanged), Z64K (no VDC visual change),
+  editor smoke test, the other tours (`--burst`, `--sound`, `--stop`, `--esc`: no path of theirs differs from the runs above
+  in the converted code).
+
+**Sizes:** `dbebasic` 971 bytes (+15). Program `demo.prg` interpreted 6 795 → 6 790 bytes (both built with today's builder;
+B1c recorded 6 764), compiled `c.prg` 19 908 → 19 810 bytes. Demo disk: build 044,
+`build/demo-vector/vector-demo-blitz-044.d81`.
+
+**Deviations:** (1) the compiled template is 1 ms per key slower than E2 (not equal); (2) besides the requested RREG rule
+and empty parameters the converter got the partial RREG (offered in the request), the `*.00390625` split and the integer
+DOBJ address helper `z0%` (measured above; they change every converted 16-bit write); (3) empty parameters work for every
+optional parameter of every keyword, not only DOBJ, and the extension's version byte is `$11` (template line 12 asks for at
+least v1.1); (4) `test/vice_dbebasic.js` log area `$7000`–`$87FF` (was `$7000`–`$7FFF`).
 
