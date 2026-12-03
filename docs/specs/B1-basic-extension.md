@@ -1,8 +1,9 @@
 # B1: DBE BASIC extension (keywords instead of SYS)
 
 As of: 2026-12-03. Spec agreed (B1-5 to B1-10 decided 2026-12-03 on the open points of section 10). **B1a done** (2026-12-03,
-section "Result B1a" at the end: `engine/dbebasic.s`, 956 bytes at `$3800`, two deviations: functions take a bracket,
-`DERR(0)`; function tokens `$CE21`, `$CE23`–`$CE26`); next: phase B1b.
+section "Result B1a": `engine/dbebasic.s`, 956 bytes at `$3800`, two deviations: functions take a bracket,
+`DERR(0)`; function tokens `$CE21`, `$CE23`–`$CE26`). **B1b done** (2026-12-03, section "Result B1b" at the end: converter
+`tools/js/core/dbebasic.js`, step in `dbew-build.js --blitz`, all DBE listings tokenised with `--tokens`); next: phase B1c.
 
 `SYS 3331,F,X,Y` + `POKE 3072 …` + `RREG` is not usable for human programmers at the size of a game. The engine gets
 real BASIC keywords; for Blitz! a converter turns them back into direct `SYS` / `POKE` / `RREG` (as the blitzc option
@@ -264,3 +265,115 @@ alone; `DSPRITES` vram defaults to 0; `DLIB` p0 … p3 not given keep their valu
 **Open:** speed per keyword against the `SYS` form is not measured yet (B1c compares the template with build 042);
 `demo.bas` contains no DBE keyword by accident today (`bastok.py` output identical with and without `--tokens`), B1c converts it.
 
+
+## Result B1b (2026-12-03, on top of 980a95b)
+
+Built: `tools/js/core/dbebasic.js` (converter, no fs), `tools/js/cli/dbebasic.js` (`node tools/js/cli/dbebasic.js in.bas
+out.bas`; `loadTokens()` = BASIC 7 + VDC-BASIC keywords of `BASIC V7.0 VDC.txt` + `engine/dbebasic.txt`). `dbew-build.js
+--blitz` converts the prepared listing (`demo-prep.bas` → `demo-dbe.bas`) before `blitzprep.py`; a refused listing stops the
+build with the line number. `tok()` of `demo/build.js` (all demo builds) and of `test/lib/vice.js` always passes
+`--tokens engine/dbebasic.txt`. Interpreted builds: `build({dbebasic})`, default `'auto'`, writes `build/dbebasic` to the disk
+when the program uses a DBE keyword (`uses()`), `true` always; the template does not load it yet (B1c: `BLOAD"DBEBASIC",B0` +
+`SYS 14336` after VDC-BASIC). `demo.bas` is unchanged.
+
+**How it works.** The listing text is tokenised line by line with the same longest-match rule as `bastok.py` (so keywords in
+strings, after `REM` and in `DATA` are never touched, and a variable name is what the C128 will see). Per statement (split at
+the colons): (1) every `DCELL(c)` is moved in front of the statement, innermost and leftmost first (= evaluation order): P0
+write, `sys3331,5,0,0:rregza,zx,zy`; the last one of the statement is read as `zx`, earlier ones are saved in `z0`…; (2)
+`DERR(…)`, `DRX(…)`, `DRY(…)` become `za`, `zx`, `zy` (the dummy argument is dropped), `DPAR(n)` `(peek(3072+2n)+256*peek(3073+2n))`
+(constant n folded, else `peek(3072+2*n)…`); (3) a statement keyword at the start of the statement or right behind `THEN` /
+`ELSE` becomes POKEs + `sys3331,f,x,y:rregza,zx,zy` (`DINIT`: `sys3328:rregza,zx,zy`; `DOBJN` / `DOBJ`: POKEs only; `DLIB`:
+raw call). The semantics are those of the descriptors of `dbebasic.s` (the node test compares the two tables): defaults
+(`DGEOM` origin and `DAMDRAW` attr 65535, `DSOUND` voice 3, others 0), P slots not listed and `DLIB` p0–p3 / `DOBJ` fields not
+given are not written, X / Y not parameters are 0. "All parameters before the first POKE": an argument that is not a constant or a
+plain variable goes to a helper `z0`… first if it is a P word (it is used twice), or if it reads memory (`PEEK`, also from
+`DPAR`, `FN`, `USR`) and a POKE comes before its use (X / Y / F, `DOBJ` fields).
+
+Converted forms (generated text has no blanks behind the keywords: the converted lines are long, see "Limits"):
+
+| Source | Converted |
+|---|---|
+| `dmove ac` | `sys3331,3,ac,0:rregza,zx,zy` |
+| `dsetcell c,t` | `poke3073,c/256:poke3072,c-256*peek(3073):sys3331,6,t,0:rregza,zx,zy` |
+| `dmap md` | `poke3073,md/256:poke3072,md-256*peek(3073):poke3074,0:poke3075,0:sys3331,1,0,0:rregza,zx,zy` |
+| `dsetpos c0+1,d0` | `z0=c0+1:poke3073,z0/256:poke3072,z0-256*peek(3073):sys3331,2,d0,0:rregza,zx,zy` |
+| `dsetpos dpar(0),dpar(1)` | `z0=(peek(3072)+256*peek(3073)):z1=(peek(3074)+256*peek(3075)):poke3073,z0/256:poke3072,z0-256*peek(3073):sys3331,2,z1,0:rregza,zx,zy` |
+| `dscreen 0,16384,1` | `poke3072,0:poke3073,0:poke3074,0:poke3075,64:poke3076,0:poke3077,0:poke3078,0:poke3079,0:sys3331,15,1,0:rregza,zx,zy` |
+| `if derr(0) then 9100` | `if za then 9100` |
+| `e1=dpar(2)` | `e1=(peek(3076)+256*peek(3077))` |
+| `t=dcell(c)` | `poke3073,c/256:poke3072,c-256*peek(3073):sys3331,5,0,0:rregza,zx,zy:t=zx` |
+| `u=dcell(a)+dcell(b)` | `…a…:z0=zx:…b…:u=z0+zx` |
+| `dobj 0,c,0,255` / `dobj i,c` | `poke3154,c/256:poke3153,c-256*peek(3154):poke3155,0:poke3156,255` / `z0=3153+6*i:pokez0+1,c/256:pokez0,c-256*peek(z0+1)` |
+| `x=drx(0)or 1` | `x=zx or 1` (a blank where a replacement would merge with a neighbour into another word, here `XOR`) |
+
+**16-bit split (measured, Blitz! improved runtime + fast math, 2026-12-03, prototype in the session scratchpad).** `AND`
+is no option: `40000 AND 255` is `?ILLEGAL QUANTITY` interpreted and under Blitz! (signed 16-bit operands; checked with TRAP),
+so the spec's `(v)and255` would fail for P values above 32767. POKE truncates its value (ROM and Blitz!), so the high byte
+needs no `INT`, and the low byte is computed from the high byte already in memory: `poke a+1,v/256:poke a,v-256*peek(a+1)`.
+Exhaustively checked under Blitz! for v = 0 … 65535 (P bytes read back = v), against `int(v/256)` / `v-256*int(v/256)` for
+every 7th v, and for fractions (300.7, 0.9, 255.99, 256.5, 65535.9, 511.5: truncated as the extension's `$8812` does);
+interpreted every 97th v. Cycles per 16-bit write (1 MHz, loop overhead subtracted):
+
+| Form | Blitz! | interpreted |
+|---|---|---|
+| `poke a+1,v/256:poke a,v-256*peek(a+1)` (chosen) | 5 878 | 32 188 |
+| `poke a,v-256*int(v/256):poke a+1,int(v/256)` (template 9500) | 8 623 | 35 158 |
+| `poke a,v and 255:poke a+1,v/256` (v ≤ 32767 only) | 4 446 | 25 004 |
+| constant, folded (`poke a,lo:poke a+1,hi`) | 986 | 18 172 |
+| expression: `z0=v+1` + chosen form / `(v+1)` twice | 7 467 / 8 162 | 38 006 / 37 142 |
+
+Helpers are used for expressions (faster under Blitz!, and an expression is evaluated once, as in the extension).
+
+**Template forms against the converted keywords** (Blitz!, cycles per execution, 1 MHz, the lib call replaced by an `RTS`
+so only the BASIC side is measured; empty loop subtracted; 2026-12-03):
+
+| Old form (template, build 042) | cycles | Keyword, converted | cycles |
+|---|---|---|---|
+| `sys 3331,3,ac,0:rreg a,x,y` | 2 349 | `dmove ac` | 2 349 (same code) |
+| `f=6:x=t:y=0:p0=c:gosub 9500` (P0 and P1 with `INT`) | 16 239 | `dsetcell c,t` | 7 694 |
+| `p0=c:f=5:x=0:y=0:gosub 9500:t=x` | 16 431 | `t=dcell(c)` | 7 801 |
+| `e1=peek(3076)+256*peek(3077)` | 2 350 | `e1=dpar(2)` | 2 351 |
+| `sys 3331,18,0,0` (P0 / P1 kept from the set-up) | 1 055 | `damdraw 0,0,mb,mt` | 12 986 |
+
+So the converted keywords are as fast as or faster than the template's forms, except where the template relies on P slots
+kept from an earlier call (`AMDRAW` in the main step): the keyword writes its parameters every time (B1c: `dlib 18` gives the
+old `sys3331,18,0,0`; decision for B1c).
+
+**Tests** (2026-12-03):
+- `cd tools/js && node --test test/dbebasic-convert.test.js`: 7 tests pass (keyword table = descriptors and tables of
+  `dbebasic.s`; converted text of every statement incl. defaults / kept slots / folding; helpers and memory readers;
+  result functions; DCELL hoisting; strings / REM / DATA / lines without keywords unchanged; 26 refusals with the line number).
+  `test/dbebasic.test.js` (B1a) passes unchanged.
+- `node test/vice_dbebasic_blitz.js`: PASS in about 14 s. The keyword pass of `vice_dbebasic.js` (`CASES`, 58 steps) runs as
+  key (interpreted, dbebasic installed), conv (converted, interpreted, no extension) and blitz (converted, blitzprep, bastok,
+  blitzc improved + fast math, image 2 at `$4001`, as `dbew-build.js --blitz`): log of every step (parameter block, DERR /
+  DRX / DRY, object list; DPAR(0…3) checked against the block in the program) and the whole VRAM (13 876 bytes written) equal
+  in all three. A mutated default (DGEOM origin 0 in the converter) is found (conv: step 5 differs).
+- `node test/vice_dbebasic.js` (B1a; `CASES` now exported): PASS.
+- Pipeline unchanged for listings without keywords: `demo-vector` built with `--no-index`: `demo.prg` byte-identical to
+  `bastok.py` without `--tokens`, `demo-dbe.bas` = `demo-prep.bas`, `demo-blitz-src.prg` byte-identical to blitzprep + bastok
+  without the converter; `demo/demo.bas`, `demo/wire/demo.bas`, `test/vice/*.bas` tokenise byte-identically with and without
+  `--tokens`. `node wire/test/vice_demo.js` and `--blitz` (demo/wire, default tour): all 63 prompts equal to the model;
+  `--game demo-vector --sprites --styles` and `--blitz`: all 72 prompts equal.
+
+**Limits and deviations:**
+1. Spec section 7 proposed `(v)and255` / `(v)/256`: replaced by the `PEEK` form above (`AND` fails above 32767).
+2. Run-time range checks the extension makes but plain BASIC does not: `DOBJN n` > 16, `DOBJ i` > 15 and `DPAR(n)` > 3 are
+   refused for constants at conversion time; with a variable they are not checked (POKE / PEEK reach other bytes instead
+   of `?ILLEGAL QUANTITY`). Byte and word ranges are checked by `POKE` / `SYS` as in the extension.
+3. An error inside a statement (e.g. `?ILLEGAL QUANTITY` of the third parameter) can leave earlier POKEs done; the extension
+   checks all parameters first. Only error paths are affected.
+4. The dummy argument of `DERR` / `DRX` / `DRY` is not evaluated.
+5. Refused besides the spec's cases: `DCELL` in a `DO` (its condition is evaluated at every loop) or `DEF` statement; a
+   result function textually in front of a `DCELL` of the same statement (`a=drx(0)+dcell(c)`: the hoisted call would
+   change the order); a DBE statement not at the start of a statement or with `ELSE` / `REM` without a colon in front (a
+   `?SYNTAX ERROR` in the extension, too); string arguments; empty parameters; more than ten helpers in a statement.
+   Reserved names: za, zx, zy, z0–z9 (also as the first two characters of a longer name, and with `$` / `%`).
+6. Converted lines are much longer (a 16-bit write is about 30 bytes); a converted line over 250 bytes is refused with the
+   line number (split the line in the source). B1c has to keep the template's lines short enough.
+7. `za`, `zx`, `zy` start at 0 after `CLR` / `RUN`; the extension keeps its last values across `RUN`. No program can tell
+   the difference before its first DBE call.
+
+**Open:** B1c (template, `dlib 18` vs `damdraw` in the main step, loading `dbebasic` in the interpreted template, timing
+against build 042). The DBE textured demo (`demo/build.js`) and `demo/wire/build.js` compile without the converter (no DBE
+keywords in their listings); they need the same step when they get keywords.

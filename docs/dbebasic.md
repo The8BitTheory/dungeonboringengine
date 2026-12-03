@@ -1,7 +1,8 @@
 # dbebasic: BASIC keywords for the DBE / dbew lib
 
-As of 2026-12-03 (phase B1a of `docs/specs/B1-basic-extension.md`). Source `engine/dbebasic.s`, token file
-`engine/dbebasic.txt`, test `test/vice_dbebasic.js`.
+As of 2026-12-03 (phases B1a and B1b of `docs/specs/B1-basic-extension.md`). Source `engine/dbebasic.s`, token file
+`engine/dbebasic.txt`, converter for Blitz! `tools/js/core/dbebasic.js`, tests `test/vice_dbebasic.js`,
+`test/vice_dbebasic_blitz.js`.
 
 `dbebasic` is a BASIC 7 extension that replaces `SYS 3331,F,X,Y` + `POKE 3072 …` + `RREG` with keywords. It only parses
 the parameters, fills the parameter block `$0C00`, calls the stub (`$0D03`) and keeps A, X, Y of the call; all game rules
@@ -93,4 +94,42 @@ Tokenise a listing on the PC with VDC-BASIC's tokeniser:
 python3 ~/git/vdc-basic/test/bastok.py --start 0x4001 --tokens engine/dbebasic.txt game.bas game.prg
 ```
 
-For Blitz! the keywords are converted back to `SYS` / `POKE` / `RREG` before compiling (phase B1b, spec section 7).
+All builds of this repository (`demo/build.js`, `dbew-build.js`, the test harnesses) pass `--tokens engine/dbebasic.txt`;
+a listing without DBE keywords tokenises byte-identically.
+
+## Compiling with Blitz!
+
+Blitz! knows only BASIC 7, so the keywords are converted to plain BASIC before compiling; the compiled program does not
+need the extension. `node tools/js/cli/dbew-build.js GAME.toml --blitz` does it automatically (prepared listing
+`demo-prep.bas` → `demo-dbe.bas` → `blitzprep.py` → `bastok.py` → blitzc); by hand:
+
+```
+node tools/js/cli/dbebasic.js game.bas game-conv.bas      # exit code 2 + line number if a line cannot be converted
+```
+
+What the converter writes (same semantics as the extension: defaults, slots that keep their value, all parameters
+evaluated before the first POKE):
+
+| Source | Converted |
+|---|---|
+| `dmove ac` | `sys3331,3,ac,0:rregza,zx,zy` |
+| `dsetcell c,t` | `poke3073,c/256:poke3072,c-256*peek(3073):sys3331,6,t,0:rregza,zx,zy` |
+| `dsetcell c+1,t` | `z0=c+1:poke3073,z0/256:poke3072,z0-256*peek(3073):sys3331,6,t,0:rregza,zx,zy` |
+| `dmap md` | `…P0 = md…:poke3074,0:poke3075,0:sys3331,1,0,0:rregza,zx,zy` (constants folded) |
+| `derr(0)`, `drx(0)`, `dry(0)` | `za`, `zx`, `zy` |
+| `dpar(2)` | `(peek(3076)+256*peek(3077))` |
+| `t=dcell(c)` | `poke3073,c/256:poke3072,c-256*peek(3073):sys3331,5,0,0:rregza,zx,zy:t=zx` (in front of the statement) |
+| `dobj 1,c,s` | `poke3160,c/256:poke3159,c-256*peek(3160):poke3161,s` |
+
+Rules for listings that are compiled:
+
+- Do not use the variables `za`, `zx`, `zy`, `z0`–`z9` (nor longer names starting with them): the converter uses them.
+  Blitz! itself reserves `Q0`–`Q9` (blitzprep) and, with `vdcSys`, `YY`, `Y0`–`Y9`.
+- `DCELL` is called in front of its statement, so it must not stand in the THEN / ELSE part of an IF
+  (`if a then t=dcell(c)`: write `t=dcell(c):if a then …`), nor in a `DO` / `DEF` statement, nor behind `DERR`, `DRX`,
+  `DRY`, `DPAR` of the same statement (`a=drx(0)+dcell(c)`: the call would run first). A DCELL in the IF condition is fine.
+- Converted lines are long (about 30 bytes per 16-bit parameter); a line over 250 bytes after conversion is refused: split it.
+- With a variable, `DOBJN n` > 16, `DOBJ i` > 15 and `DPAR(n)` > 3 are not checked in the compiled program (constants are
+  checked when converting).
+- A keyword rewrites all its parameters on every call; where a loop calls the same function with unchanged P slots,
+  `DLIB f,x,y` (P0–P3 kept) is the cheaper form (`dlib 18` = `sys3331,18,0,0`).
