@@ -528,5 +528,6 @@ describe('items (dbewres.js, E3)', () => {
     const c = R.compile(p);
     assert.deepEqual(c.arrays.in, ['', 'rusty key', 'healing potion', 'short sword', 'leather armour', 'blue gem']);
     assert.deepEqual(c.arrays.it.map((r) => r.slice(0, 2)), [[0, -1], [4, 1], [3, 2], [1, 3], [2, -1], [5, 4]]);
+    assert.deepEqual(R.itemSets(p).slice(0, 7), [0, 2, 3, 4, 0, 5, 0]);   // ITEMSET of the template: it%(i,1) + 1
   });
 });

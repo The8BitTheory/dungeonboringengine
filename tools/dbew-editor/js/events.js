@@ -2,20 +2,22 @@
 // the common options (kind, trigger, once, needs / sets flag) and the fields of the kind; texts, flags and maps are
 // dropdowns of the project's records, a target cell (teleport / link / tile change) can be typed or picked by clicking
 // in the grid (st.pick). The event records are tools/js/core/dbewres.js records without `at` (mapcells.js cells).
+// E3: door lock by flag or by item (consume), give item.
 import * as R from '../../js/core/dbewres.js';
 import { el, select } from './ui.js';
 
 /** Short label and colour of an event kind (grid markers, legend). */
 export const KIND_MARK = Object.freeze({
   text: ['T', '#5d6d7e'], trap: ['!', '#c0392b'], teleport: ['@', '#8e44ad'], link: ['L', '#2f6fd6'], switch: ['S', '#d68910'],
-  secret: ['?', '#7d6608'], lock: ['K', '#a93226'], heal: ['+', '#1e8449'], basic: ['B', '#117a65'], monster: ['M', '#616a6b'],
+  secret: ['?', '#7d6608'], lock: ['K', '#a93226'], heal: ['+', '#1e8449'], basic: ['B', '#117a65'], give: ['G', '#b9770e'],
+  monster: ['M', '#616a6b'],
 });
 
 const ids = (t) => Object.keys(t || {});
 
 /** A new event of kind k for the cell (x, y) of map mapId (sensible defaults from the project). */
 export function newEvent(p, k, mapId, x, y) {
-  const t0 = ids(p.texts)[0], f0 = ids(p.flags)[0];
+  const t0 = ids(p.texts)[0], f0 = ids(p.flags)[0], i0 = ids(p.items)[0];
   const other = ids(p.maps).find((m) => m !== mapId) || mapId;
   const tile = (mid) => Object.keys(p.tilesets?.[p.maps[mid]?.tileset] || {});
   switch (k) {
@@ -28,6 +30,7 @@ export function newEvent(p, k, mapId, x, y) {
     case 'lock': return { kind: 'lock', flag: f0, ...(t0 ? { text: t0 } : {}) };
     case 'heal': return { kind: 'heal', amount: 5, ...(t0 ? { text: t0 } : {}) };
     case 'basic': return { kind: 'basic', number: 1 };
+    case 'give': return { kind: 'give', item: i0, ...(t0 ? { text: t0 } : {}) };
     default: return { kind: 'monster', param: 0 };
   }
 }
@@ -43,7 +46,8 @@ export function summary(ev) {
     case 'link': return `${ev.link} to ${ev.map} ${at(ev.to)}`;
     case 'switch': return `switch ${ev.sets_flag || '?'} (${(ev.changes || []).length} changes)`;
     case 'secret': return `secret wall (${(ev.changes || []).length} changes)`;
-    case 'lock': return `lock: flag ${ev.flag}`;
+    case 'lock': return ev.item ? `lock: item ${ev.item}${ev.consume ? ' (used up)' : ''}` : `lock: flag ${ev.flag}`;
+    case 'give': return `give ${ev.item}${t('text')}`;
     case 'heal': return `heal ${ev.amount}`;
     case 'basic': return `BASIC hook ${ev.number}`;
     default: return `${ev.kind} ${ev.param ?? ''}`;
@@ -61,6 +65,7 @@ export function eventCard(st, ev, at, { write, move, n, count }) {
   const setOpt = (k, v) => upd((e) => { if (v === '' || v === undefined || v === false) delete e[k]; else e[k] = v; });
   const textSel = (k, opt) => select([...(opt ? [['', '(none)']] : []), ...ids(p.texts).map((t) => [t, `${t}: ${p.texts[t].text}`.slice(0, 48)])], ev[k] ?? '', (v) => setOpt(k, v));
   const flagSel = (k, none = true) => select([...(none ? [['', '(none)']] : []), ...ids(p.flags).map((f) => [f, f])], ev[k] ?? '', (v) => setOpt(k, v));
+  const itemSel = (k) => select(ids(p.items).map((i, n) => [i, `${n + 1} ${i}`]), ev[k] ?? '', (v) => setOpt(k, v));
   const mapSel = (k, def) => select(ids(p.maps).map((m) => [m, m]), ev[k] ?? def, (v) => setOpt(k, v));
   const num = (v, min, max, f, cls = 'narrow') => {
     const i = el('input', { type: 'number', min: String(min), max: String(max), value: String(v ?? ''), class: cls });
@@ -130,7 +135,20 @@ export function eventCard(st, ev, at, { write, move, n, count }) {
       rows.push(row('text', textSel('text', true)));
       break;
     }
-    case 'lock': rows.push(row('needs flag', flagSel('flag', false)), row('text locked', textSel('text', true))); break;
+    case 'lock': {                                      // by flag (E2) or by item (E3)
+      const byItem = ev.item !== undefined && ev.item !== '';
+      const mode = select([['flag', 'flag'], ['item', 'item']], byItem ? 'item' : 'flag', (v) => upd((e) => {
+        if (v === 'item') { delete e.flag; e.item = ids(p.items)[0]; } else { delete e.item; delete e.consume; e.flag = ids(p.flags)[0]; }
+      }));
+      if (byItem) {
+        const cons = el('input', { type: 'checkbox', checked: !!ev.consume });
+        cons.onchange = () => setOpt('consume', cons.checked || undefined);
+        rows.push(row('needs', mode, itemSel('item'), el('label', { class: 'small' }, cons, ' used up')));
+      } else rows.push(row('needs', mode, flagSel('flag', false)));
+      rows.push(row('text locked', textSel('text', true)));
+      break;
+    }
+    case 'give': rows.push(row('item', itemSel('item')), row('text', textSel('text', true))); break;
     case 'heal': rows.push(row('amount', num(ev.amount, 0, 255, (v) => upd((e) => { e.amount = v; }))), row('text', textSel('text', true))); break;
     case 'basic': rows.push(row('number', num(ev.number, 0, 255, (v) => upd((e) => { e.number = v; })), el('span', { class: 'small muted' }, 'demo.bas line 8500, bn = number'))); break;
     default: rows.push(row('param', num(ev.param, 0, 255, (v) => upd((e) => { e.param = v; })), el('span', { class: 'small muted' }, 'not compiled (monsters: phase E4)')));

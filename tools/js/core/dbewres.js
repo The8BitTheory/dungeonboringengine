@@ -243,6 +243,14 @@ export function itemNumber(p, id) {
   return ids(p.items).indexOf(id) + 1;
 }
 
+/** ITEMSET table of project p as the template sets it (demo.bas line 224: DITEM i, it%(i,1) + 1): [64] item number ->
+ *  sprite set + 1 (0 = none); for the scene of wire.js render (editor preview, test model). */
+export function itemSets(p) {
+  const out = new Array(64).fill(0), spr = ids(p.sprites);
+  ids(p.items).forEach((id, n) => { if (n < 63) out[n + 1] = spr.indexOf(p.items[id]?.sprite) + 1; });
+  return out;
+}
+
 const fieldOk = (d, v) => (d.type === 'int' ? isInt(v, -32768, 32767) : typeof v === 'string' && v.length <= RLIMITS.textLen && [...v].every((c) => petText(c) !== null));
 
 /** Problems of the items and their extra field definitions of project p (plain data), appended to errs. */

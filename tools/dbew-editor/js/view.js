@@ -1,7 +1,8 @@
 // 3D view (docs/specs/E1-dbew-editor.md 7): the normative JS model of the lib (tools/js/core/wire.js render, sprites
 // parsed from the SW sets wspr.js builds, automap of amap.js) drawn as the VDC page the game shows (wpage.js: bitmap +
 // attributes, 640 x 200 with doubled lines). Walk mode: W S A D Q E as MOVE (tools/js/core/move.js, solid tiles block),
-// M the automap popup. Every project change re-renders.
+// M the automap popup. Every project change re-renders. E3: the items on the floor with their floor sprites (content
+// byte of the cells, ITEMSET as the template sets it: dbewres.js itemSets), as the game shows them.
 import * as W from '../../js/core/wire.js';
 import * as G from '../../js/core/wpage.js';
 import { move } from '../../js/core/move.js';
@@ -24,7 +25,7 @@ export class View {
         el('label', {}, this.walkCb, ' walk (W S A D Q E)'),
         el('label', {}, this.amCb, ' automap (M)'),
         el('label', {}, this.allCb, ' all cells'),
-        el('label', { title: 'draws the first sprite set on the selected cell (monsters and items come with E3 / E4)' }, this.sprCb, ' sprite on the selected cell')),
+        el('label', { title: 'draws the first sprite set on the selected cell (monsters come with E4; the items on the floor are always drawn)' }, this.sprCb, ' sprite on the selected cell')),
       this.canvas, this.status));
     st.on((r) => this.draw(r));
   }
@@ -66,11 +67,9 @@ export class View {
     if (c.x >= m.width || c.y >= m.height) { st.cam = { ...c, x: Math.min(c.x, m.width - 1), y: Math.min(c.y, m.height - 1) }; }
     if (reasons && reasons.has('open')) this.reveal(m);
     const sets = [...st.spriteSets(), null, null, null, null, null, null, null, null].slice(0, 8);
-    let scene = null;
     const sel = st.sel.list();
-    if (this.sprCb.checked && sets[0] && sel.length) {
-      scene = { objs: [{ cell: sel[0], set: 0, dir: 0xFF, phase: 0, flags: 4, hidden: false, noblock: true }], sets, mapW: m.width, mapH: m.height };
-    }
+    const objs = this.sprCb.checked && sets[0] && sel.length ? [{ cell: sel[0], set: 0, dir: 0xFF, phase: 0, flags: 4, hidden: false, noblock: true }] : [];
+    const scene = { objs, sets, mapW: m.width, mapH: m.height, content: (x, y) => m.content[y * m.width + x], itemSet: st.itemSets(), itemPhase: 0 };
     const t0 = performance.now();
     const r = W.render(d, W.mapAccess(m), { x: st.cam.x, y: st.cam.y, v: st.cam.v, pose: 0 }, scene);
     const pg = G.page(d, r);

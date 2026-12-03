@@ -1,4 +1,4 @@
-// dbew editor (docs/specs/E1-dbew-editor.md, phases E1 / E2): shell. Opens a dbew game project (one TOML) from a folder
+// dbew editor (docs/specs/E1-dbew-editor.md, phases E1 / E2 / E3): shell. Opens a dbew game project (one TOML) from a folder
 // (File System Access API, tools/web/js/fs.js; ?http=/&open=PATH: read-only over HTTP for tests), tabs, keys, save,
 // undo / redo, the test hook (?test=edit) of tools/dbew-editor/smoke.sh.
 import { Project as Folder, HttpProject } from '../../web/js/fs.js';
@@ -11,6 +11,7 @@ import { View } from './view.js';
 import { Tiles } from './tiles.js';
 import { Problems } from './problems.js';
 import { Records } from './records.js';
+import { Items } from './items.js';
 import { el } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
@@ -32,6 +33,11 @@ function showTab(tab) {
 
 /** Jump to the place of a problem / an "edit tile" request / a user of a text or flag. */
 function jump(at) {
+  if (at.item !== undefined && at.map === undefined) {   // E3: an item (or the extra field definitions)
+    if (at.item) st.sel_item = at.item;
+    showTab('items');
+    return;
+  }
   if (at.text !== undefined || at.flag !== undefined) {
     if (at.text !== undefined) st.sel_text = at.text; else st.sel_flag = at.flag;
     showTab(at.text !== undefined ? 'texts' : 'flags');
@@ -59,7 +65,7 @@ function jump(at) {
 function marks() {
   const d = st.pr.data, s = st.savedData || {};
   const ch = (k) => JSON.stringify(d[k]) !== JSON.stringify(s[k]);
-  const dirty = { map: ch('maps') || ch('game'), tiles: ch('tilesets') || ch('view') || ch('sprites'), texts: ch('texts'), flags: ch('flags') };
+  const dirty = { map: ch('maps') || ch('game'), tiles: ch('tilesets') || ch('view') || ch('sprites'), texts: ch('texts'), flags: ch('flags'), items: ch('items') || ch('game') };
   for (const b of document.querySelectorAll('#tabs [role=tab]')) b.classList.toggle('dirty', !!dirty[b.dataset.tab]);
   $('save').disabled = !st.dirty;
   $('undo').disabled = !st.pr.canUndo; $('redo').disabled = !st.pr.canRedo;
@@ -149,6 +155,7 @@ async function init() {
   new Tiles($('tab-tiles'), st);
   new Records($('tab-texts'), st, 'text', { jump });
   new Records($('tab-flags'), st, 'flag', { jump });
+  new Items($('tab-items'), st, { jump });
   new Problems($('bottom'), $('badge'), st, { jump });
   st.on((r) => { if (st.pr && (r.has('project') || r.has('open'))) marks(); });
   $('badge').onclick = () => $('bottom').scrollIntoView({ behavior: 'smooth' });
@@ -167,6 +174,7 @@ async function init() {
       const [x0, y0, x1, y1] = q.get('sel').split(',').map(Number), w = st.cells().w;
       st.sel.down(y0 * w + x0); st.sel.move(y1 * w + x1); st.sel.up(); st.notify('select');
     }
+    if (q.get('cam')) { const [x, y, v] = q.get('cam').split(',').map(Number); st.cam = { x, y, v }; st.notify('camera'); }   // cam=X,Y,DIR: the 3D view's pose
     if (q.get('amap')) { st.amap = true; st.notify('camera'); }
     if (q.get('spr')) { view.sprCb.checked = true; st.notify('camera'); }   // sprite set 0 on the selected cell
     if (q.get('test') === 'edit') await testEdit();
@@ -205,7 +213,7 @@ async function testEdit() {
   ts.dispatchEvent(new Event('change'));
   await flush();
   const rows = st.pr.data.maps.main.tiles.split('\n');
-  if (rows[2] !== '#.,,,###.##,,,,,,,,F' || rows[3] !== '>.,,,###m##,,,,,h,,#') fail.push(`rows after set tile: ${rows[2]} / ${rows[3]}`);
+  if (rows[2] !== '#.,,,###.##,,,,,,,,F' || rows[3] !== '>.,,,###k##,,,,,h,,#') fail.push(`rows after set tile: ${rows[2]} / ${rows[3]}`);
   const crc2 = $('view3d').dataset.crc;
   if (crc2 === crc1) fail.push('3D view did not change');
   out.push(`set tile ok (view ${crc1} -> ${crc2})`);
@@ -244,6 +252,7 @@ async function testEdit() {
   st.selectMap('main');
   await flush();
   await testEvents(out, fail, at, key, text0);
+  await testItems(out, fail, at, key, text0);
   $('test').textContent = fail.length ? `test FAIL: ${fail.join('; ')}` : `test ok: ${out.join(', ')}`;
 }
 
@@ -295,6 +304,66 @@ async function testEvents(out, fail, at, key, text0) {
   await flush();
   if (st.pr.toToml() !== text0) fail.push('undo of the event edits');
   else out.push('event undo ok');
+}
+
+/** E3 part of the smoke test: the Items tab (add an item, set its kind and floor sprite, an extra field value), the
+ *  inspector puts it on a cell (dropdown; grid marker, the 3D view draws one sprite more), renaming the item updates the
+ *  legend, a lock by item in the inspector, deleting a used item is a problem, undo restores all. */
+async function testItems(out, fail, at, key, text0) {
+  const cv = $('grid');
+  const click = (x, y) => { cv.dispatchEvent(new MouseEvent('mousedown', at(x, y))); window.dispatchEvent(new MouseEvent('mouseup', at(x, y))); };
+  const prompt0 = window.prompt, confirm0 = window.confirm;
+  window.prompt = (q, d) => (/new item/.test(q) ? 'lamp' : d); window.confirm = () => true;
+  const change = (e, v) => { e.value = v; e.dispatchEvent(new Event('change')); };
+  try {
+    showTab('items'); await flush();
+    if (!/item 1: rusty_key/.test($('itemform').textContent)) fail.push(`items tab: ${$('itemform').textContent.slice(0, 60)}`);
+    $('items-add').click(); await flush();
+    if (st.sel_item !== 'lamp' || Object.keys(st.pr.data.items).at(-1) !== 'lamp') fail.push('add item');
+    change($('item-kind'), 'quest'); await flush();
+    change($('item-sprite'), 'gem'); await flush();
+    const dmg = document.querySelector('#itemform input[data-field="damage"]');
+    change(dmg, '7'); await flush();
+    const it = st.pr.data.items.lamp;
+    if (it.kind !== 'quest' || it.sprite !== 'gem' || it.damage !== 7) fail.push(`item form: ${JSON.stringify(it)}`);
+    if ($('item-sprprev').width < 10) fail.push('no sprite preview');
+    else out.push('items tab add / form ok');
+    // on the floor at 1,10 (in front of the start view: 2,11 facing W sees 1,10 ... no: put it straight ahead at 1,11)
+    showTab('map'); st.selectMap('main'); await flush();
+    const s0 = /(\d+) sprites/.exec($('viewstatus').textContent)?.[1];
+    click(1, 11); st.cam = { x: 2, y: 11, v: 3 }; st.notify('camera'); await flush();
+    change($('in-item'), 'lamp'); await flush();
+    const s1 = /(\d+) sprites/.exec($('viewstatus').textContent)?.[1];
+    const rec = st.pr.data.maps.main, ch = [...rec.tiles.split('\n')[11]][1];
+    if (rec.legend[ch]?.item !== 'lamp') fail.push(`legend: ${JSON.stringify(rec.legend[ch])}`);
+    if (st.mapObj().content[11 * 20 + 1] !== 6) fail.push(`content byte ${st.mapObj().content[11 * 20 + 1]} (6 expected)`);
+    if (!(+s1 === +s0 + 1)) fail.push(`3D view sprites ${s0} -> ${s1}`);
+    if (!/item lamp/.test($('gridinfo').textContent)) fail.push(`grid info: ${$('gridinfo').textContent}`);
+    else out.push(`item on the floor ok (sprites ${s0} -> ${s1})`);
+    // rename in the Items tab: the legend follows
+    showTab('items'); st.sel_item = 'lamp'; st.notify('tab'); await flush();
+    change($('item-id'), 'oil_lamp'); await flush();
+    if (st.pr.data.maps.main.legend[ch]?.item !== 'oil_lamp') fail.push('rename item: legend');
+    // a lock by item on 6,12 (inspector), then delete the item: problems name the dangling references
+    showTab('map'); click(6, 12); await flush();
+    change($('in-evkind'), 'lock'); $('in-evadd').click(); await flush();
+    const card = [...document.querySelectorAll('#in-events .evcard')].pop();
+    change(card.querySelectorAll('.evfield select')[1], 'item'); await flush();   // [0] trigger, [1] lock by flag / item
+    const card2 = [...document.querySelectorAll('#in-events .evcard')].pop();
+    change(card2.querySelectorAll('.evfield select')[2], 'oil_lamp'); await flush();
+    const lk = st.pr.data.maps.main.events.at(-1);
+    if (lk.kind !== 'lock' || lk.item !== 'oil_lamp' || lk.flag !== undefined) fail.push(`lock by item: ${JSON.stringify(lk)}`);
+    showTab('items'); st.sel_item = 'oil_lamp'; st.notify('tab'); await flush();
+    $('items-del').click(); await flush();
+    const pt = $('problems').textContent;
+    if (!/unknown item "oil_lamp"/.test(pt)) fail.push(`problems after delete: ${pt.slice(0, 160)}`);
+    else out.push('rename / lock by item / delete + problems ok');
+    showTab('map');
+    for (let i = 0; i < 12 && st.pr.canUndo; i++) key('z', true);
+    await flush();
+    if (st.pr.toToml() !== text0) fail.push('undo of the item edits');
+    else out.push('item undo ok');
+  } finally { window.prompt = prompt0; window.confirm = confirm0; }
 }
 
 init().catch((e) => { status(e.message, true); console.error(e); document.body.dataset.ready = 'error'; });

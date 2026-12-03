@@ -7,6 +7,13 @@ import * as L from '../../js/core/dbewlayout.js';
 import * as P from '../../js/core/project.js';
 import { el, hex } from './ui.js';
 
+/** Users of sprite set id (number i): the template's goblins (set 0 until E4) and the items with this floor sprite. */
+function spriteUse(p, id, i) {
+  const items = Object.entries(p.items || {}).filter(([, it]) => it?.sprite === id).map(([k]) => k);
+  const u = [...(i === 0 ? ['goblins (template)'] : []), ...items.map((k) => `item ${k}`)];
+  return u.length ? `: ${u.join(', ')}` : ': not used';
+}
+
 export class Problems {
   constructor(root, badge, st, { jump }) {
     this.st = st; this.jump = jump; this.badge = badge;
@@ -48,8 +55,8 @@ export class Problems {
         row('dbew.am', m.am, (st.am || L.AM_ESTIMATE).length - 2, st.am ? `read from ${st.amFrom}` : 'estimate (lib build f38ea93, 2026-12-01): build/wire/dbew.am not readable'),
         row('DWG', m.dwg, m.dmp - m.dwg, 'view geometry and styles'),
         row('DMP slot', m.dmp, m.dmpSlot, `largest level: ${big[0]}`),
-        row('sprite sets', m.sw, swLen, lay.sws.map(([id]) => id).join(', ') || 'none'),
-        row('game.res', m.res, m.resLen, `${lay.res.compiled.texts.length} texts, ${lay.res.compiled.flags.length} flags, ${lay.res.compiled.events.length} events, ${lay.res.compiled.changes.length} tile changes; arrays: ${m.arrays} bytes of BASIC variables (warning above ${L.ARRAY_BUDGET})`),
+        ...(lay.sws.length ? lay.sws.map(([id, s], i) => row(`sprite set ${i}`, s.bytes[0] | (s.bytes[1] << 8), s.content.length, `${id}.sw${spriteUse(st.pr.data, id, i)}`)) : [row('sprite sets', m.sw, 0, 'none')]),
+        row('game.res', m.res, m.resLen, `${lay.res.compiled.texts.length} texts, ${lay.res.compiled.flags.length} flags, ${lay.res.compiled.events.length} events, ${lay.res.compiled.changes.length} tile changes, ${lay.res.compiled.items.length} items, ${lay.res.compiled.sprites.length} sprite sets; arrays: ${m.arrays} bytes of BASIC variables (warning above ${L.ARRAY_BUDGET})`),
         row('free', m.end, m.free, 'up to the frame buffer at $8000')),
       el('table', { class: 'budget' },
         el('tr', {}, el('th', {}, 'VRAM level slots'), el('th', {}, 'address'), el('th', {}, 'bytes'), el('th', {}, '')),
@@ -67,7 +74,8 @@ export class Problems {
     const r = (k, v, lim) => el('tr', { class: v > lim ? 'over' : '' }, el('td', {}, k), el('td', { class: 'num' }, String(v)), el('td', { class: 'num' }, String(lim)));
     return el('table', { class: 'budget' },
       el('tr', {}, el('th', {}, 'lib limits'), el('th', {}, 'now'), el('th', {}, 'max')),
-      r('sprite sets', Object.keys(p.sprites || {}).length, L.LIMITS.spriteSets),
+      r('sprite sets (items and monsters)', Object.keys(p.sprites || {}).length, L.LIMITS.spriteSets),
+      r('items (content byte bits 0-5)', Object.keys(p.items || {}).length, R.RLIMITS.items),
       r('cells with an item (largest map)', items, L.LIMITS.itemsPerMap),
       r('objects in the object list', 0, L.LIMITS.objects),
       r('events (largest map; DMP param = local index)', perMap, R.RLIMITS.eventsPerMap),

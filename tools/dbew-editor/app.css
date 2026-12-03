@@ -69,6 +69,8 @@ canvas { image-rendering: pixelated; display: block; }
 table.records td.bad, .msgprev.bad { color: var(--err); }
 .msgprev { font: 13px/1.25 var(--mono); background: #000; color: #fff; padding: 4px 6px; margin: 0; max-width: 40ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .recform { min-width: 360px; max-width: 520px; }
+.itemside { display: flex; flex-direction: column; gap: 12px; }
+.sprprev { background: #556; border: 1px solid var(--line); }
 .users { margin: 0; padding-left: 16px; }
 .users li.link { cursor: pointer; text-decoration: underline dotted; }
 textarea { font: 13px var(--mono); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }

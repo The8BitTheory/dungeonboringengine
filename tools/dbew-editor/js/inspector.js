@@ -1,6 +1,7 @@
 // Map tab inspector (docs/specs/E1-dbew-editor.md 4.2): one form for the whole selection (a field whose value differs
-// between the selected cells shows "(mixed)"; setting it sets all), and the map properties. Fields: tile, item number
-// on the floor (content 0 ... 63), events (E2: one form per event, js/events.js), start cell + direction, automap marker.
+// between the selected cells shows "(mixed)"; setting it sets all), and the map properties. Fields: tile, item on the
+// floor (E3: a dropdown of the project's items; the cell's content byte = the item number), events (E2: one form per
+// event, js/events.js), start cell + direction, automap marker.
 import * as C from '../../js/core/mapcells.js';
 import * as R from '../../js/core/dbewres.js';
 import { el, select, field } from './ui.js';
@@ -43,14 +44,14 @@ export class Inspector {
     tileSel.id = 'in-tile';
     const editBtn = el('button', { onclick: () => this.editTile(rec.tileset, same(tiles) ? tiles[0] : null) }, 'edit tile …');
     // item
-    const items = cells.map((c) => c.item || 0);
-    const item = el('input', { type: 'number', min: '0', max: '63', id: 'in-item', placeholder: '(mixed)' });
-    item.value = same(items) ? String(items[0]) : '';
-    item.onchange = () => {
-      const v = parseInt(item.value, 10);
-      if (Number.isInteger(v) && v >= 0 && v <= 63) set((c) => { c.item = v; }, 'set item');
-      else this.draw();
-    };
+    const items = cells.map((c) => c.item || '');
+    const pitems = st.pr.data.items || {};
+    const opts = [['', '(none)'], ...Object.keys(pitems).map((id, n) => [id, `${n + 1}  ${id}${pitems[id].sprite ? '' : '  (no floor sprite)'}`])];
+    for (const v of items) if (v !== '' && !pitems[v] && !opts.some((o) => o[0] === String(v))) opts.push([String(v), `${v} (unknown)`]);
+    const item = select(opts, items[0], (v) => { if (v !== '(mixed)') set((c) => { c.item = v === '' ? 0 : v; }, 'set item'); }, !same(items));
+    item.id = 'in-item';
+    if (!same(items)) item.options[0].value = '(mixed)';
+    const item0 = same(items) && pitems[items[0]] ? pitems[items[0]] : null;
     // events (E2): one form per event of the (first) cell; editing sets the list for all selected cells
     const evs = cells.map((c) => c.events);
     const evMixed = !same(evs);
@@ -79,7 +80,7 @@ export class Inspector {
     box.replaceChildren(
       el('h2', {}, `Cells: ${sel.length} selected`),
       field('Tile', tileSel, editBtn),
-      field('Item on the floor', item, el('span', { class: 'muted small' }, '0 = none, 1 … 63')),
+      field('Item on the floor', item, el('span', { class: 'muted small' }, item0 ? `${item0.name ?? items[0]}, ${item0.kind}` : 'Items tab: the items')),
       el('div', { class: 'field evfieldset' }, el('span', {}, 'Events'),
         el('div', { class: 'evlist', id: 'in-events' }, evMixed ? el('div', { class: 'muted small' }, '(mixed) editing sets this list for all selected cells') : null,
           ...rows, el('div', { class: 'toolbar' }, kindAdd, addEv),

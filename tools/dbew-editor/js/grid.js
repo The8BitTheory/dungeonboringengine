@@ -81,6 +81,7 @@ export class Grid {
         for (const c of Array.isArray(e.changes) ? e.changes : []) if ((c.map ?? mid) === st.mapId && Array.isArray(c.at)) targets.add(c.at[1] * d.w + c.at[0]);
       }
     }
+    const itemIds = Object.keys(pr.data.items || {});
     const g = cv.getContext('2d');
     g.font = '10px ui-monospace, monospace';
     g.textBaseline = 'middle';
@@ -93,9 +94,10 @@ export class Grid {
         g.fillRect(X, Y, CELL, CELL);
         g.strokeStyle = 'rgba(0,0,0,.18)';
         g.strokeRect(X + 0.5, Y + 0.5, CELL - 1, CELL - 1);
-        if (c.item) {                                   // item on the floor: number in a yellow box
-          g.fillStyle = '#ffd54a'; g.fillRect(X + CELL - 11, Y + CELL - 9, 10, 8);
-          g.fillStyle = '#000'; g.fillText(String(c.item), X + CELL - 6, Y + CELL - 5);
+        if (c.item) {                                   // item on the floor (E3): its number in a yellow box, red without a floor sprite
+          const n = itemIds.indexOf(c.item) + 1, it = pr.data.items?.[c.item];
+          g.fillStyle = it?.sprite ? '#ffd54a' : '#e74c3c'; g.fillRect(X + CELL - 11, Y + CELL - 9, 10, 8);
+          g.fillStyle = '#000'; g.fillText(n ? String(n) : '?', X + CELL - 6, Y + CELL - 5);
         }
         if (c.events.length) {                          // events (E2): tag with the letter of the first kind (js/events.js KIND_MARK), +n more
           const [mk, col] = KIND_MARK[c.events[0].kind] || ['?', '#d33'];
@@ -131,7 +133,7 @@ export class Grid {
     arrow(g, c.x * CELL + CELL / 2, c.y * CELL + CELL / 2, c.v, '#00b7d4', 5);
     const n = st.sel.size;
     const one = n === 1 ? st.sel.list()[0] : -1;
-    this.info.textContent = `map ${st.mapId}: ${d.w} × ${d.h} · ${n} selected${one >= 0 ? ` (${one % d.w}, ${Math.floor(one / d.w)}: ${d.cells[one].tile}${d.cells[one].events.length ? `; ${d.cells[one].events.map(summary).join('; ')}` : ''})` : ''} · party ${c.x},${c.y} ${'NESW'[c.v]}${st.pick ? ` · pick the ${st.pick.label}` : ''}`;
+    this.info.textContent = `map ${st.mapId}: ${d.w} × ${d.h} · ${n} selected${one >= 0 ? ` (${one % d.w}, ${Math.floor(one / d.w)}: ${d.cells[one].tile}${d.cells[one].item ? `, item ${d.cells[one].item}` : ''}${d.cells[one].events.length ? `; ${d.cells[one].events.map(summary).join('; ')}` : ''})` : ''} · party ${c.x},${c.y} ${'NESW'[c.v]}${st.pick ? ` · pick the ${st.pick.label}` : ''}`;
     cv.classList.toggle('picking', !!st.pick);
   }
 

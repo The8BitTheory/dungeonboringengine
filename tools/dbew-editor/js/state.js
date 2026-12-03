@@ -7,6 +7,7 @@ import * as W from '../../js/core/wire.js';
 import * as SW from '../../js/core/wspr.js';
 import * as C from '../../js/core/mapcells.js';
 import * as L from '../../js/core/dbewlayout.js';
+import * as R from '../../js/core/dbewres.js';
 import { Selection } from '../../js/core/gridsel.js';
 import { dirname, join } from '../../web/js/fs.js';
 
@@ -30,6 +31,7 @@ export class State {
     this.clip = null;                                   // copied cells (mapcells.js copy)
     this.pick = null;                                   // event form: {label, cb(x, y)} = the next grid click picks a target cell
     this.sel_text = null; this.sel_flag = null;         // Texts / Flags tab
+    this.sel_item = null;                               // Items tab (E3)
     this.files = new Map();                             // pictures relative to the project file -> bytes (null: missing)
     this.am = null;                                     // {load, length} of build/wire/dbew.am, null: estimate
     this.d = {};                                        // derived data, cleared on every change
@@ -122,6 +124,9 @@ export class State {
     }));
   }
 
+  /** ITEMSET table as the template sets it (E3, dbewres.js itemSets): item number -> sprite set + 1. */
+  itemSets() { return this.cache('itemsets', () => R.itemSets(this.pr.data)); }
+
   /** Bank 1 layout (dbewlayout.js, as the builder computes it). */
   layout() { return this.cache('layout', () => L.layout(this.pr.data, { am: this.am || L.AM_ESTIMATE, resolve: (r) => this.resolve(r) })); }
 
@@ -178,7 +183,7 @@ export class State {
   }
 }
 
-/** Place of a message (map / tile set / text / flag): {map, x, y} | {map, event} | {tileset, tile} | {text} | {flag} | {map} | null. */
+/** Place of a message (map / tile set / text / flag / item): {map, x, y} | {map, event} | {tileset, tile} | {text} | {flag} | {item} | {map} | null. */
 export function locate(msg) {
   let m = /^maps\.([A-Za-z0-9_-]+)/.exec(msg);
   if (m) {
@@ -195,6 +200,9 @@ export function locate(msg) {
   if (m) return { tileset: m[1], tile: m[2] || null };
   m = /^(texts|flags)\.([A-Za-z0-9_-]+)/.exec(msg);
   if (m) return m[1] === 'texts' ? { text: m[2] } : { flag: m[2] };
+  m = /^items\.([A-Za-z0-9_-]+)/.exec(msg);
+  if (m) return { item: m[1] };
+  if (/^game\.item_fields/.test(msg)) return { item: null };
   m = /^sprites\.([A-Za-z0-9_-]+)/.exec(msg);
   if (m) return null;
   return null;
