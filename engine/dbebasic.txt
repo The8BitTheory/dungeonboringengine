@@ -1,0 +1,43 @@
+#C64 Studio BASIC declaration file
+#DBE BASIC extension dbebasic (engine/dbebasic.s, docs/dbebasic.md), only the DBE keywords: use it together with
+#"BASIC V7.0 VDC.txt" of VDC-BASIC (test/bastok.py --tokens engine/dbebasic.txt).
+#CSV Format
+#Token        = actual name of command
+#ByteValues   = one or more byte values (hex)
+#Abbreviation = short cut of command if it exists (lower case, shifted letters are upper case)
+#OptionalInfo = a list of strings (comment means the rest of the line is a comment)
+#
+#Tokens are an interface (programs on disk contain them): keep every keyword at its number, append new ones.
+
+StartAddress=16385
+SafeLineLength=160
+MaxLineLength=250
+Machines=C128
+VariableRelevantLength=2
+
+Token;ByteValues;Abbreviation[;OptionalInfo]
+DINIT;fe50;
+DMAP;fe51;
+DGEOM;fe52;
+DSCREEN;fe53;
+DSPRITES;fe54;
+DRES;fe55;
+DAMINIT;fe56;
+DSOUND;fe57;
+DSETPOS;fe58;
+DMOVE;fe59;
+DVIEW;fe5a;
+DAMDRAW;fe5b;
+DSETCELL;fe5c;
+DSETITEM;fe5d;
+DITEM;fe5e;
+DVCOPY;fe5f;
+DOBJN;fe60;
+DOBJ;fe61;
+DLIB;fe62;
+#ce20 and ce22 are placeholders in dbebasic (second byte $20 = space, $22 = quote), do not use
+DERR;ce21;
+DRX;ce23;
+DRY;ce24;
+DPAR;ce25;
+DCELL;ce26;
