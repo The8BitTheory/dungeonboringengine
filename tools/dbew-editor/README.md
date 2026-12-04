@@ -19,7 +19,8 @@ browsers can read a folder only: saving offers the file as a download.
 
 Quick look without the folder picker (read only, saving downloads the file):
 `http://localhost:8000/tools/dbew-editor/?http=/&open=demo-vector/game.toml`. More URL parameters (tests,
-screenshots): `tab=tiles` (also `texts`, `flags`, `items`), `sel=X0,Y0,X1,Y1` (select a rectangle), `cam=X,Y,DIR` (pose
+screenshots): `tab=tiles` (also `texts`, `flags`, `items`), `map=ID` (the map shown in the Map tab), `row=ID` (the
+selected row of the Texts / Flags / Items tab, of the Tiles tab `TILE` or `SET.TILE`), `sel=X0,Y0,X1,Y1` (select a rectangle), `cam=X,Y,DIR` (pose
 of the 3D view, DIR 0 N … 3 W), `amap=1` (automap overlay),
 `spr=1` (sprite on the selected cell), `test=edit` (the scripted interaction of `smoke.sh`).
 

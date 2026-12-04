@@ -169,6 +169,13 @@ async function init() {
   if (q.has('http')) {                                 // read-only project over HTTP (smoke test, quick look)
     await openProject(new HttpProject(q.get('http') || '/'), q.get('open') || 'demo-vector/game.toml');
     await flush();
+    if (st.pr.data.maps?.[q.get('map')]) st.selectMap(q.get('map'));   // map=ID: the map shown in the Map tab
+    const row = q.get('row');                          // row=ID: the selected row of the Texts / Flags / Items / Tiles tab
+    if (row) {
+      const t = q.get('tab');
+      if (t === 'texts') st.sel_text = row; else if (t === 'flags') st.sel_flag = row; else if (t === 'items') st.sel_item = row;
+      else if (t === 'tiles') { const k = row.indexOf('.'); if (k > 0) st.tileset = row.slice(0, k); st.tile = row.slice(k + 1); }   // TILE or SET.TILE
+    }
     if (q.get('tab')) showTab(q.get('tab'));
     if (q.get('sel')) {                                // sel=X0,Y0,X1,Y1: select a rectangle (screenshots, quick looks)
       const [x0, y0, x1, y1] = q.get('sel').split(',').map(Number), w = st.cells().w;
