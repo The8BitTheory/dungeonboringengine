@@ -1,0 +1,23 @@
+# Goblin for the wireframe demo (W3, SW v1): the 4 phases of build/demo/art/goblin.png (node demo/build.js creates it),
+# monochrome by luminance, 2 phases (images 0 and 1), pre-scaled for 5 distances (nearest: object in the next cell).
+[sprite]
+name      = "goblin"
+view      = "view.toml"
+png       = "../../build/demo/art/goblin.png"
+key       = "5555FF"
+height    = 0.55
+phases    = 2
+angles    = 1
+scales    = [1.35, 1.85, 2.6, 3.6, 5.1]   # object distances with camera_back 0.35
+threshold = 96
+load      = 0x4800
+
+[[image]]
+box   = [16, 28, 28, 36]
+foot  = [14, 35]
+phase = 0
+
+[[image]]
+box   = [80, 28, 28, 36]
+foot  = [14, 35]
+phase = 1

@@ -1,0 +1,288 @@
+{
+  "about": "Steps of the BASIC tutorial (docs/manual/ Part B, spec docs/specs/M1-manual.md 5 / 7). Per step: the listing (tutorial/steps/FILE), its chapter (docs/manual/CHAPTER), run = the program name on the collection disk, screen = what wire/test/vice_tutorial.js checks at every prompt (posline: the position line, hp: the HP field, items: items drawn in the view), tour = one key per prompt (the last one, X, ends the program), checkpoints (at = prompt number, 0 = the first prompt; map, pose [x, y, dir], msg, hp [min, max], cells, popup, screen [[pixel row, byte column, text]], shot), differs = lines that differ from demo-vector/demo.bas (with the reason), changes = lines of the previous step that this step changes or removes (with the reason). tools/js/test/manual.test.js checks differs and changes against the listings.",
+  "notInTutorial": {
+    "DLIB": "a raw call of any lib function; the tutorial needs none (docs/dbebasic.md)",
+    "DOBJ": "the object list comes with E4 monsters (the demo uses it for its goblins, chapter B10)",
+    "DOBJN": "the object list comes with E4 monsters (the demo uses it for its goblins, chapter B10)"
+  },
+  "steps": [
+    {
+      "n": 1,
+      "file": "01-view.bas",
+      "chapter": "b1-first-view.md",
+      "run": "STEP1",
+      "screen": {
+        "posline": false,
+        "hp": false,
+        "items": false
+      },
+      "tour": "WX",
+      "checkpoints": [
+        { "at": 0, "map": "main", "pose": [3, 7, "N"], "shot": "c128-b1-first-view" },
+        { "at": 1, "pose": [3, 7, "N"] }
+      ],
+      "differs": {
+        "10": "the tutorial's own title",
+        "195": "one level, loaded by its file name (the list of map files comes with game.res in step 4, the loop over all levels in step 6)",
+        "205": "no level entry yet (gosub 7500 comes with the events in step 4)"
+      },
+      "changes": {}
+    },
+    {
+      "n": 2,
+      "file": "02-walk.bas",
+      "chapter": "b2-walking.md",
+      "run": "STEP2",
+      "screen": {
+        "posline": true,
+        "hp": false,
+        "items": false
+      },
+      "tour": "WWWQWEDSATWWX",
+      "checkpoints": [
+        { "at": 0, "pose": [3, 7, "N"] },
+        { "at": 2, "pose": [3, 5, "N"] },
+        { "at": 3, "pose": [3, 5, "N"] },
+        { "at": 5, "pose": [2, 5, "W"] },
+        { "at": 7, "pose": [3, 5, "N"] },
+        { "at": 8, "pose": [3, 6, "N"] },
+        { "at": 9, "pose": [2, 6, "N"] },
+        { "at": 10, "pose": [2, 6, "S"] },
+        { "at": 12, "pose": [2, 8, "S"], "shot": "c128-b2-walking" }
+      ],
+      "differs": {
+        "10": "the tutorial's own title",
+        "125": "no hit points yet (the label hp comes in step 4)",
+        "195": "one level, loaded by its file name (step 6 loads all levels)",
+        "205": "no level entry yet (step 4)",
+        "235": "no hit points yet (gosub 9650 comes in step 4)",
+        "2100": "no other keys yet (2160: G and I come in steps 7 and 8)",
+        "2110": "no door locks yet (lb comes in step 5)",
+        "2140": "no automap yet (damdraw comes in step 3) and no events (step 4)"
+      },
+      "changes": {}
+    },
+    {
+      "n": 3,
+      "file": "03-automap.bas",
+      "chapter": "b3-automap.md",
+      "run": "STEP3",
+      "screen": {
+        "posline": true,
+        "hp": false,
+        "items": false
+      },
+      "tour": "WWQWEWM X",
+      "checkpoints": [
+        { "at": 6, "pose": [2, 4, "N"] },
+        { "at": 7, "pose": [2, 4, "N"], "popup": "automap", "shot": "c128-b3-automap" },
+        { "at": 8, "pose": [2, 4, "N"] }
+      ],
+      "differs": {
+        "10": "the tutorial's own title",
+        "125": "no hit points yet (step 4)",
+        "195": "one level, loaded by its file name (step 6)",
+        "205": "no level entry yet (step 4)",
+        "235": "no hit points yet (step 4)",
+        "2100": "no other keys yet (steps 7 and 8)",
+        "2110": "no door locks yet (step 5)",
+        "2140": "no events yet (step 4)"
+      },
+      "changes": {
+        "2140": "DAMDRAW 0,0 marks the cells the player sees after every move"
+      }
+    },
+    {
+      "n": 4,
+      "file": "04-resources.bas",
+      "chapter": "b4-game-data.md",
+      "run": "STEP4",
+      "screen": {
+        "posline": true,
+        "hp": true,
+        "items": false
+      },
+      "tour": "WQWW EWDSWX",
+      "checkpoints": [
+        { "at": 0, "pose": [3, 7, "N"], "msg": "", "hp": [20, 20] },
+        { "at": 4, "pose": [1, 6, "W"], "msg": "" },
+        { "at": 5, "pose": [1, 6, "W"], "msg": "a sign: press the plate to pass the barrier.", "shot": "c128-b4-sign" },
+        { "at": 6, "pose": [1, 6, "N"], "msg": "" },
+        { "at": 7, "pose": [1, 5, "N"], "msg": "" },
+        { "at": 8, "pose": [2, 5, "N"], "msg": "water drips from the ceiling." },
+        { "at": 9, "pose": [2, 6, "N"], "msg": "" },
+        { "at": 10, "pose": [2, 5, "N"], "msg": "" }
+      ],
+      "differs": {
+        "10": "the tutorial's own title",
+        "195": "one level, loaded by its file name (step 6)",
+        "2100": "no other keys yet (steps 7 and 8)",
+        "2110": "no door locks yet (step 5)",
+        "2111": "only the first event record of the new cell (levels in step 6, items in step 7)",
+        "2144": "a placeholder: the level change (lj) comes in step 6",
+        "7304": "only kind 1 (text) so far; the other kinds come in steps 5, 6 and 8",
+        "7525": "the level entry ends after the event records (door locks and tile changes come in step 5)"
+      },
+      "changes": {
+        "125": "the label hp of the hit points",
+        "205": "gosub 7500: the level entry (event records of the level)",
+        "235": "gosub 9650: the hit points",
+        "2140": "lj and the jump to 2144: the events of the new cell run after the final view"
+      }
+    },
+    {
+      "n": 5,
+      "file": "05-events.bas",
+      "chapter": "b5-events.md",
+      "run": "STEP5",
+      "screen": {
+        "posline": true,
+        "hp": true,
+        "items": false
+      },
+      "tour": "WWQWEWTWWWQWWTWWEWWWWWWE WWWWWWWWDWWWE QWWWX",
+      "checkpoints": [
+        { "at": 4, "pose": [2, 5, "W"], "msg": "water drips from the ceiling." },
+        { "at": 6, "pose": [2, 5, "N"], "msg": "a magic barrier blocks the way." },
+        { "at": 13, "pose": [4, 8, "E"], "msg": "click! a plate moves under your feet." },
+        { "at": 23, "pose": [2, 2, "N"] },
+        { "at": 25, "pose": [2, 2, "E"], "msg": "the wall slides aside!", "cells": { "3,2": "corridor" } },
+        { "at": 34, "map": "main", "pose": [5, 6, "E"], "msg": "" },
+        { "at": 36, "pose": [7, 6, "E"], "msg": "a dart shoots out of the wall!", "hp": [16, 18], "shot": "c128-b5-trap" },
+        { "at": 38, "pose": [8, 6, "S"] },
+        { "at": 39, "pose": [8, 6, "S"], "msg": "you drink from the fountain. you feel better.", "hp": [20, 20] },
+        { "at": 41, "pose": [9, 6, "E"], "msg": "a cold draught. (basic hook 1)" },
+        { "at": 43, "pose": [10, 6, "E"] }
+      ],
+      "differs": {
+        "10": "the tutorial's own title",
+        "195": "one level, loaded by its file name (step 6)",
+        "2100": "no other keys yet (steps 7 and 8)",
+        "2111": "only the first event record of the new cell (levels in step 6, items in step 7)",
+        "2144": "a placeholder: the level change (lj) comes in step 6",
+        "7174": "a door locked by an item stays locked: the party has no inventory yet (step 8)",
+        "7304": "no give yet (kind 10, 7395, comes with the inventory in step 8)"
+      },
+      "changes": {
+        "2110": "a door lock found by 2105 (lb) blocks the step like a wall",
+        "7304": "the kinds trap, teleport, link, switch, secret wall, door lock, heal and BASIC",
+        "7525": "the level entry also collects the door locks and the waiting tile changes (7505-7520)"
+      }
+    },
+    {
+      "n": 6,
+      "file": "06-levels.bas",
+      "chapter": "b6-levels.md",
+      "run": "STEP6",
+      "screen": {
+        "posline": true,
+        "hp": true,
+        "items": false
+      },
+      "tour": "WEWWWWWWWWYWQW TWQWWTWWWNWYWWEWX",
+      "checkpoints": [
+        { "at": 10, "map": "main", "pose": [10, 6, "E"], "popup": "question", "screen": [ [120, 8, "a staircase leads down."], [128, 8, "go down?  (y/n)"] ], "shot": "c128-b6-question" },
+        { "at": 11, "map": "cellar", "pose": [1, 2, "E"] },
+        { "at": 15, "map": "cellar", "pose": [2, 1, "N"], "msg": "you pull the lever. a distant rumble..." },
+        { "at": 20, "map": "cellar", "pose": [3, 2, "E"], "msg": "a locked door. it needs a key." },
+        { "at": 24, "popup": "question", "screen": [ [120, 8, "a staircase leads up."], [128, 8, "go up?  (y/n)"] ] },
+        { "at": 25, "map": "cellar", "pose": [1, 2, "W"] },
+        { "at": 26, "popup": "question" },
+        { "at": 27, "map": "main", "pose": [10, 6, "W"], "cells": { "8,5": "corridor" } },
+        { "at": 31, "map": "main", "pose": [8, 5, "N"] }
+      ],
+      "differs": {
+        "10": "the tutorial's own title",
+        "2100": "no other keys yet (steps 7 and 8)",
+        "2111": "no item on the new cell yet (ci comes in step 7)",
+        "7174": "a door locked by an item stays locked (step 8)",
+        "7304": "no give yet (step 8)"
+      },
+      "changes": {
+        "195": "every level from its file in ma$() (game.res) into its VRAM slot (196-197)",
+        "2111": "a step into stairs: the link event of the cell in front (7100), the question (6900), the level change (7000)",
+        "2144": "a teleport to another level changes the level (7000)"
+      }
+    },
+    {
+      "n": 7,
+      "file": "07-items.bas",
+      "chapter": "b7-items.md",
+      "run": "STEP7",
+      "screen": {
+        "posline": true,
+        "hp": true,
+        "items": true
+      },
+      "tour": "AGGSEWWQWWQWWEWWWWQWEWGX",
+      "checkpoints": [
+        { "at": 0, "pose": [3, 7, "N"] },
+        { "at": 1, "pose": [2, 7, "N"], "msg": "you see: healing potion. (g: take)" },
+        { "at": 2, "pose": [2, 7, "N"], "msg": "you take the healing potion." },
+        { "at": 3, "pose": [2, 7, "N"], "msg": "there is nothing to take here." },
+        { "at": 7, "pose": [4, 8, "E"], "msg": "click! a plate moves under your feet." },
+        { "at": 21, "pose": [1, 2, "N"], "shot": "c128-b7-key" },
+        { "at": 22, "pose": [1, 1, "N"], "msg": "you see: rusty key. (g: take)" },
+        { "at": 23, "pose": [1, 1, "N"], "msg": "you take the rusty key." }
+      ],
+      "differs": {
+        "10": "the tutorial's own title",
+        "222": "no goblins (the demo's object list and routes come back with E4 monsters)",
+        "7174": "a door locked by an item stays locked (step 8)",
+        "7304": "no give yet (step 8)"
+      },
+      "changes": {
+        "2100": "other keys go to 2160 (G: take)",
+        "2111": "ci: the item on the new cell (content byte of DMOVE)"
+      }
+    },
+    {
+      "n": 8,
+      "file": "08-inventory.bas",
+      "chapter": "b8-inventory.md",
+      "run": "STEP8",
+      "screen": {
+        "posline": true,
+        "hp": true,
+        "items": true
+      },
+      "tour": "AGI SEWWQWWQWWEWWWWQWEWGTWQW WWWWGI3WWWWDWWI1WWWWYWQW TWQWWWWW I1I TWWWWWWYWWEWGX",
+      "checkpoints": [
+        { "at": 2, "pose": [2, 7, "N"], "msg": "you take the healing potion." },
+        { "at": 3, "popup": "inventory", "screen": [ [16, 3, "inventory"], [32, 3, "1 healing potion"], [40, 3, "2 -"], [104, 3, "weapon: -"], [112, 3, "armour: -"], [128, 3, "1-8: use / equip"], [136, 3, "other key: close"] ], "shot": "c128-b8-inventory" },
+        { "at": 4, "pose": [2, 7, "N"] },
+        { "at": 23, "pose": [1, 1, "N"], "msg": "you see: rusty key. (g: take)" },
+        { "at": 24, "msg": "you take the rusty key." },
+        { "at": 29, "pose": [2, 2, "E"], "msg": "the wall slides aside!" },
+        { "at": 33, "pose": [6, 2, "E"], "msg": "you see: short sword. (g: take)" },
+        { "at": 34, "msg": "you take the short sword." },
+        { "at": 35, "popup": "inventory", "screen": [ [32, 3, "1 healing potion"], [40, 3, "2 rusty key"], [48, 3, "3 short sword"] ] },
+        { "at": 36, "msg": "weapon: short sword" },
+        { "at": 41, "map": "main", "pose": [5, 6, "E"] },
+        { "at": 43, "pose": [7, 6, "E"], "hp": [16, 18] },
+        { "at": 44, "popup": "inventory", "screen": [ [32, 3, "1 healing potion"], [40, 3, "2 rusty key"], [48, 3, "3 -"] ] },
+        { "at": 45, "msg": "you use the healing potion.", "hp": [20, 20] },
+        { "at": 49, "popup": "question" },
+        { "at": 50, "map": "cellar", "pose": [1, 2, "E"] },
+        { "at": 59, "pose": [3, 2, "E"], "msg": "you unlock it with the rusty key." },
+        { "at": 62, "pose": [6, 2, "E"] },
+        { "at": 63, "msg": "you find leather armour in an old chest." },
+        { "at": 64, "popup": "inventory", "screen": [ [32, 3, "1 leather armour"], [40, 3, "2 -"], [48, 3, "3 -"] ] },
+        { "at": 65, "msg": "armour: leather armour" },
+        { "at": 66, "popup": "inventory", "screen": [ [104, 3, "weapon: short sword (dmg 4)"], [112, 3, "armour: leather armour (arm 2)"] ] },
+        { "at": 74, "popup": "question" },
+        { "at": 75, "map": "main", "pose": [10, 6, "W"], "cells": { "8,5": "corridor" } },
+        { "at": 79, "pose": [8, 5, "N"], "msg": "you see: blue gem. (g: take)" },
+        { "at": 80, "pose": [8, 5, "N"], "msg": "you take the blue gem." }
+      ],
+      "differs": {
+        "10": "the tutorial's own title",
+        "222": "no goblins (the demo's object list and routes come back with E4 monsters)"
+      },
+      "changes": {
+        "7174": "a door locked by an item opens when the party carries the item (7174-7178)",
+        "7304": "kind 10, give (7395)"
+      }
+    }
+  ]
+}

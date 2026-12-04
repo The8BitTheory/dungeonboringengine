@@ -1,0 +1,43 @@
+# Wireframe demo view (docs/specs/W1-wireframe.md 3): double 144 x 144 logical pixels (288 x 144 native) in the left half of
+# the 640 x 200 bitmap (logical 320 x 200), 8 logical pixels / 16 lines left for the UI frame around it, 40 lines free below
+[viewport]
+mode     = "double"
+width_px = 288
+height   = 144
+origin   = 1282          # line 16 (attribute cell row 2), byte 2: 16 * 80 + 2
+stride   = 80
+fov      = 65
+wall_height = 1.25
+depth    = 4
+camera_back = 0.35     # camera 0.35 cells behind the cell centre: the wall ahead at Z 0.85 fills the view with its edges
+thick_edges = 2.5      # vertical wall edges 2 columns wide where the nearer surface is closer than 2.5 cells
+
+[anim]
+turn_steps = 2         # 1 intermediate frame per turn (45°), 3 for the turn-around
+step_steps = 3
+adapt_sprites = 1      # step after a final view with >= 1 drawn sprite: 1 intermediate frame (2/3) instead of 2
+
+[output]
+name = "wire"
+dir  = "../../build/demo/wire"
+load = 0x6000
+
+# W5: depth colours (VDC attributes, cell = 1 byte x 8 lines): RGBI colour by distance of the nearest surface of the cell
+# column (Z < 2.5 white, < 4.5 light grey, else dark grey; user decision 2026-11-29), cells inside an opening (W4) by the
+# distance of the surface behind the opening
+[color]
+ramp   = [15, 15, 14, 14, 1, 1]
+layer2 = "depth"
+
+# W2: lines per wall style (demo walls.toml: 1 brick, 2 grating, 3 window, 4 arch); u across, v up, 0 ... 1.
+# Non-occluding faces (grating) also get their outline; window and arch have an opening (W4): they occlude except there.
+[styles.2]
+lines = [["v", 0.2, 0, 1], ["v", 0.4, 0, 1], ["v", 0.6, 0, 1], ["v", 0.8, 0, 1]]
+
+[styles.3]
+lines = [["v", 0.2, 0.3, 0.85], ["v", 0.8, 0.3, 0.85], ["h", 0.3, 0.2, 0.8], ["h", 0.85, 0.2, 0.8]]   # frame, no cross
+opening = [0.2, 0.8, 0.3, 0.85]        # W4: only through the opening (inside the frame) the view continues
+
+[styles.4]
+lines = [["v", 0.2, 0, 0.8], ["v", 0.8, 0, 0.8], ["h", 0.8, 0.2, 0.8]]
+opening = [0.2, 0.8, 0.0, 0.8]
