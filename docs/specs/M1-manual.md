@@ -140,3 +140,24 @@ per step.
 4. Steps 1–3 + b0–b3; 5. steps 4–6 + b4–b6; 6. steps 7–8 + b7–b8; 7. b9, b10, `manual.test.js`, collection disk.
 8. Editor `map=` / `row=`, `shots.sh`, `ed-*.png`; 9. Part A a1–a9 (parallel to 5–7 once 2 exists).
 10. `docs/testing.md`, full run, read-through against the wording rule.
+
+## 9. State (2026-12-04)
+
+Order items 1–7 done (Part B; Part A, `map=` / `row=` and `shots.sh` follow, items 8–9): commits `6558b2b` (`--program`),
+`c4d5433` (tutorial project, steps, `build.js`, `steps.json`, `vice_tutorial.js`), `4a1cab8` (skeleton, b0–b10, c1,
+`sync.mjs`, `manual.test.js`, `--collection`) and the follow-up. Part A chapters are listed as stubs in `README.md`.
+
+- Tests: `vice_tutorial.js` all 8 steps interpreted ≈ 24 s (1–6 s per step, 216 prompts, 76 checkpoints), step 8 with
+  Blitz! ≈ 8 s (build 3.4 s), `--collection build/manual/tutorial-003.d81` ≈ 24 s; `manual.test.js` ≈ 2 s. Collection disk
+  `build/manual/tutorial-003.d81`.
+- How the test works (beyond section 7): the model page is `wpage.page()` of `wire.js render()` at the lib's pose
+  (`pos` / `vdir` of `wlib.lbl`), with the map and its content layer read from the DMP slot in bank 1 (so tile changes,
+  taken items and seen bits need no game model in the test); the level is identified by its DMP header. Errors: break at
+  the BASIC 7 error handler `$4D3F` (X ≥ 128 is READY / END) and, for Blitz!, at the runtime's handler (vector `$0300` at
+  the first prompt); the end at the main loop `$4DC6` once the step program is in memory (compared with `demo.prg`).
+- Screenshots: monitor `screenshot "file" 2` of x128 with `-80col` gives the VDC canvas; in warp mode it holds a stale
+  frame, so the test leaves warp for 4 Kernal IRQs first. The PNG is cropped to the left half of the screen (320 × 200,
+  the game's area) and doubled in height.
+- Decisions within the spec: steps 4–5 have a placeholder line `2144 rem …` (declared); item locks stay locked before
+  step 8 (`7174`, declared); the collection disk's `BOOT` ends with `NEW` (the reader types `RUN"STEPn"`), program names
+  `STEP1` … `STEP8`, file `tutorial-NNN.d81` with the counter `tutorial/.build-index`.

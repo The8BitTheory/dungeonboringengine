@@ -216,7 +216,7 @@
       },
       "tour": "AGGSEWWQWWQWWEWWWWQWEWGX",
       "checkpoints": [
-        { "at": 0, "pose": [3, 7, "N"], "shot": "c128-b7-start" },
+        { "at": 0, "pose": [3, 7, "N"] },
         { "at": 1, "pose": [2, 7, "N"], "msg": "you see: healing potion. (g: take)" },
         { "at": 2, "pose": [2, 7, "N"], "msg": "you take the healing potion." },
         { "at": 3, "pose": [2, 7, "N"], "msg": "there is nothing to take here." },

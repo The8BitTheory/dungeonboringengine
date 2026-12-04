@@ -44,6 +44,7 @@ describe('chapters and listings', () => {
     for (const s of steps) for (const c of s.checkpoints) {
       if (!c.shot) continue;
       assert.ok(existsSync(join(MANUAL, 'img', `${c.shot}.png`)), `img/${c.shot}.png (node wire/test/vice_tutorial.js --shots docs/manual/img)`);
+      assert.ok(Object.values(md).some((t) => t.includes(`(img/${c.shot}.png)`)), `img/${c.shot}.png shown in a chapter`);
     }
   });
 });
