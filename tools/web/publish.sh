@@ -2,7 +2,7 @@
 # Publish the editors with the demo project on GitHub Pages (branch gh-pages):
 #   https://the8bittheory.github.io/dungeonboringengine/  ->  tools/web/?http=../../&open=demo/preview.toml
 #   dbew editor: https://the8bittheory.github.io/dungeonboringengine/tools/dbew-editor/  (Open project folder: a local
-#   folder through the File System Access API; demo project read only: ?http=../../&open=demo-vector/game.toml)
+#   folder through the File System Access API; read only: ?http=../../&open=demo-vector/game.toml or tutorial/game.toml)
 # Builds the demo assets (Node only), copies the app, the core library, the demo project and the examples with the
 # built assets in their repository paths, writes files.json (the app's file list on static hosting) and pushes one
 # commit to gh-pages (the branch holds only the site; it is replaced each time).
@@ -16,7 +16,7 @@ node demo/build.js --no-disk -q
 copy() { mkdir -p "$SITE/$(dirname "$1")"; cp -r "$1" "$SITE/$1"; }
 for p in tools/web tools/js/core tools/js/vendor demo docs/specs/examples docs/tools-manual.md \
          build/demo/files build/demo/geom build/demo/tex build/demo/spr build/demo/art \
-         tools/dbew-editor demo-vector build/wire/dbew.am; do
+         tools/dbew-editor demo-vector tutorial build/wire/dbew.am; do
   copy "$p"
 done
 rm -f "$SITE/tools/web/publish.sh" "$SITE/tools/web/smoke.sh" "$SITE/tools/dbew-editor/smoke.sh"
