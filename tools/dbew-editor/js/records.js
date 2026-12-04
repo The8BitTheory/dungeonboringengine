@@ -1,7 +1,7 @@
 // Texts and Flags tabs (docs/specs/E1-dbew-editor.md 5.1 / 6, phase E2): one table per kind (number = index of tx$() /
 // fl%() in the game, id, value, used by) and a form for the selected record: id (renaming updates every event that
-// uses it), the text with its width check (the message area of the template: 2 lines of 36 characters, broken at spaces;
-// shown as the game shows it, in capitals) or the start value of the flag; Add, Delete (asks and lists the users).
+// uses it), the text with a generic preview (capitals as the font shows them, red for characters the font lacks; the
+// layout on screen is the game's BASIC) or the start value of the flag; Add, Delete (asks and lists the users).
 import * as R from '../../js/core/dbewres.js';
 import { el, field, ask, confirmUse } from './ui.js';
 
