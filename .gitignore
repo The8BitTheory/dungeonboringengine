@@ -5,3 +5,4 @@ __pycache__/
 !/tools/js/test/golden/tex/build/
 /demo-vector/.build-index
 .claude/worktrees/
+/tutorial/.build-index
