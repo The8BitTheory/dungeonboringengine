@@ -141,13 +141,29 @@ per step.
 8. Editor `map=` / `row=`, `shots.sh`, `ed-*.png`; 9. Part A a1–a9 (parallel to 5–7 once 2 exists).
 10. `docs/testing.md`, full run, read-through against the wording rule.
 
-## 9. State (2026-12-04)
+## 9. State (2026-12-04, Part A added the same day)
 
-Order items 1–7 done (Part B; Part A, `map=` / `row=` and `shots.sh` follow, items 8–9): commits `6558b2b` (`--program`),
-`c4d5433` (tutorial project, steps, `build.js`, `steps.json`, `vice_tutorial.js`), `4a1cab8` (skeleton, b0–b10, c1,
-`sync.mjs`, `manual.test.js`, `--collection`) and the follow-up. Part A chapters are listed as stubs in `README.md`.
+Order items 1–10 done. Items 1–7 (Part B): commits `6558b2b` (`--program`), `c4d5433` (tutorial project, steps,
+`build.js`, `steps.json`, `vice_tutorial.js`), `4a1cab8` (skeleton, b0–b10, c1, `sync.mjs`, `manual.test.js`,
+`--collection`) and the follow-up. Items 8–10 (Part A, 2026-12-04): commit `0e0280a` (editor `map=ID` / `row=ID`; `row`
+on the Tiles tab takes `TILE` or `SET.TILE`), then `docs/manual/tools/shots.sh` with 22 screenshots `img/ed-*.png`, the
+chapters a1–a9, `docs/testing.md` rows.
 
-- Tests: `vice_tutorial.js` all 8 steps interpreted ≈ 24 s (1–6 s per step, 216 prompts, 76 checkpoints), step 8 with
+- Part A: every coordinate, id and event of the walkthroughs is the tutorial's (`tutorial/game.toml`); E4 items (monster
+  events, sprite import, Styles tab) are marked as future; `[view]` and `[sprites.*]` are hand-edited TOML (a8). Read
+  through against the wording rule (HUD, message area, HP, keys, popups = the tutorial's BASIC).
+- `shots.sh` (≈ 18 s for all 22): headless Chrome as `smoke.sh`, own `http.server` on a free port over a temp web root
+  (symlinks to `tools/`, `tutorial/`, `demo-vector/`, `build/` and the broken copy `broken/game.toml`: leather armour on
+  a cellar floor cell, an unused flag, the stairs link as `ladder_down` → three warnings). The header shows the server's
+  port, so a regenerated PNG differs in those pixels even when nothing else changed.
+- `manual.test.js` checks in addition: every picture of `img/` is shown in a chapter, every row of the `shots.sh` table
+  has its `img/ed-*.png`.
+- Fixed on the way: b4 claimed an editor warning for texts longer than two message lines; the editor only counts the
+  characters (the header comment of `tools/dbew-editor/js/records.js` still mentions a width check: stale).
+- Not done: Z64K is named in a9 only as the repository's visual check emulator (no command line given: its options are not
+  documented in the repository). Item 10's run: `manual.test.js` and `smoke.sh`; `vice_tutorial.js` not rerun
+  (`tutorial/` and `demo-vector/` unchanged).
+- Tests (Part B): `vice_tutorial.js` all 8 steps interpreted ≈ 24 s (1–6 s per step, 216 prompts, 76 checkpoints), step 8 with
   Blitz! ≈ 8 s (build 3.4 s), `--collection build/manual/tutorial-003.d81` ≈ 24 s; `manual.test.js` ≈ 2 s. Collection disk
   `build/manual/tutorial-003.d81`.
 - How the test works (beyond section 7): the model page is `wpage.page()` of `wire.js render()` at the lib's pose
