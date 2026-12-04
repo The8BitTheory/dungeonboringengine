@@ -23,19 +23,17 @@ made in the editor; Part B programs exactly this data.
 
 ### Part A: the editor
 
-Part A is being written; its chapters follow the plan of [docs/specs/M1-manual.md](../specs/M1-manual.md) section 4.
-
 | Ch | Topic |
 |---|---|
-| A1 | getting started: tools, serving the repository, opening a project, a quick look, starting an own game by copying (to be written) |
-| A2 | maps: map list, selection, quick tiles, copy / paste, resize, outside tile, start, automap marker (to be written) |
-| A3 | tiles: wall style per face, floor, ceiling, flags, glyph (to be written) |
-| A4 | the 3D view: walking in the editor, automap (to be written) |
-| A5 | texts and flags (to be written) |
-| A6 | events: one section per kind (to be written) |
-| A7 | items (to be written) |
-| A8 | by hand: `[view]` and `[sprites.*]` in the TOML (to be written) |
-| A9 | problems, budget, build, running in VICE / Z64K (to be written) |
+| [A1](a1-getting-started.md) | getting started: tools, serving the repository, opening a project, a quick look, the window, starting an own game by copying, save and undo |
+| [A2](a2-maps.md) | maps: map list, selection, quick tiles, copy / paste, resize, outside tile, start, automap marker |
+| [A3](a3-tiles.md) | tiles: wall style per face, floor, ceiling, flags, automap glyph |
+| [A4](a4-3d-view.md) | the 3D view: the engine's model, walking in the editor, the automap; events do not run |
+| [A5](a5-texts-flags.md) | texts and flags: ids, numbers = file order (`tx$()`, `fl%()`) |
+| [A6](a6-events.md) | events: common options, one section per kind, target cells, tile changes |
+| [A7](a7-items.md) | items: the Items tab, extra fields, items on the floor and in events |
+| [A8](a8-by-hand.md) | by hand: `[view]` and `[sprites.*]` in the TOML, checking a sprite set |
+| [A9](a9-problems-budget-build.md) | problems, budget, building the disk, running it in VICE |
 
 ### Part B: the BASIC tutorial
 
@@ -58,7 +56,7 @@ Part A is being written; its chapters follow the plan of [docs/specs/M1-manual.m
 
 | Chapter | As of |
 |---|---|
-| A1–A9 | to be written |
+| A1–A9 | build 045 / E3 / B1c, editor screenshots `docs/manual/tools/shots.sh` |
 | B0–B10 | build 045 / E3 / B1c, steps 1–8 tested (`wire/test/vice_tutorial.js`) |
 | C1 | E3 (placeholder) |
 
@@ -76,6 +74,7 @@ keywords B1–B8, the editor tabs Part A.
 | [tutorial/build.js](../../tutorial/build.js) | `node tutorial/build.js --step N [--blitz]` (one step), `node tutorial/build.js --all` (every step and the collection disk) |
 | [wire/test/vice_tutorial.js](../../wire/test/vice_tutorial.js) | VICE test of the steps (`--step N`, `--blitz`, `--shots docs/manual/img`) |
 | [tools/sync.mjs](tools/sync.mjs) | copies the listings into the chapters (`node docs/manual/tools/sync.mjs`) |
+| [tools/shots.sh](tools/shots.sh) | the editor screenshots `img/ed-*.png` of Part A (headless Chrome; `docs/manual/tools/shots.sh [NAME ...]`) |
 | `tools/js/test/manual.test.js` | static checks of this manual (`cd tools/js && node --test test/manual.test.js`) |
 
 Disks (in `build/manual/`, not in git): `tutorial-sN.d81` boots straight into step N; the collection disk

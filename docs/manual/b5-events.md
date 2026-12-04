@@ -62,7 +62,7 @@ x128 -80col -VDC64KB -autostart build/manual/tutorial-s5.d81
 ```
 
 The parameters p1–p4 (`ev%(e,7)` … `ev%(e,10)`) of every kind are listed in
-[docs/specs/E1-dbew-editor.md](../specs/E1-dbew-editor.md) section 5.1; chapter A6 shows the editor forms that set them.
+[docs/specs/E1-dbew-editor.md](../specs/E1-dbew-editor.md) section 5.1; chapter [A6](a6-events.md) shows the editor forms that set them.
 
 ## Trap and heal (lines 7320–7322, 7380–7382)
 

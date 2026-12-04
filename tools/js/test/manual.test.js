@@ -1,11 +1,12 @@
 // Static checks of the manual (docs/manual/, spec docs/specs/M1-manual.md 7): listings in the chapters equal their files,
 // the lines each step changes and the lines that differ from demo-vector/demo.bas are declared in tutorial/steps.json,
 // the fixed template lines, every DBE keyword used or declared as not in the tutorial, Blitz!-safe names, relative links
-// and images, the "as of" line of every chapter, the presentation rule box and its wording. Runs in about a second:
+// and images, every picture of img/ shown in a chapter, every editor screenshot of tools/shots.sh present, the "as of"
+// line of every chapter, the presentation rule box and its wording. Runs in about a second:
 //   cd tools/js && node --test test/manual.test.js
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { render, basLines, chapters, MANUAL, ROOT, TUTORIAL } from '../../../docs/manual/tools/sync.mjs';
@@ -46,6 +47,15 @@ describe('chapters and listings', () => {
       assert.ok(existsSync(join(MANUAL, 'img', `${c.shot}.png`)), `img/${c.shot}.png (node wire/test/vice_tutorial.js --shots docs/manual/img)`);
       assert.ok(Object.values(md).some((t) => t.includes(`(img/${c.shot}.png)`)), `img/${c.shot}.png shown in a chapter`);
     }
+  });
+  test('every picture in img/ is shown in a chapter; every editor screenshot of tools/shots.sh is in img/', () => {
+    for (const f of readdirSync(join(MANUAL, 'img')).filter((n) => n.endsWith('.png'))) {
+      assert.ok(Object.values(md).some((t) => t.includes(`(img/${f})`)), `img/${f} shown in a chapter (or delete it)`);
+    }
+    const table = /TABLE='([^']*)'/.exec(readFileSync(join(MANUAL, 'tools', 'shots.sh'), 'utf8'))[1];
+    const names = table.split('\n').map((l) => l.split('|')[0].trim()).filter(Boolean);
+    assert.ok(names.length >= 10, 'screenshot table of shots.sh');
+    for (const n of names) assert.ok(existsSync(join(MANUAL, 'img', `ed-${n}.png`)), `img/ed-${n}.png (docs/manual/tools/shots.sh ${n})`);
   });
 });
 

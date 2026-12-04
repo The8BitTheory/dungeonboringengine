@@ -42,7 +42,7 @@ x128 -80col -VDC64KB -autostart build/manual/tutorial-s7.d81
 
 ## Items in the data
 
-An item is an `[items.ID]` entry of the project (name, kind, floor sprite, the extra fields; chapter A7). Its number is
+An item is an `[items.ID]` entry of the project (name, kind, floor sprite, the extra fields; chapter [A7](a7-items.md)). Its number is
 its place in the project (1, 2, …), and a map cell that holds an item has that number in bits 0–5 of its content byte
 (the builder writes it from the legend of the map). The arrays of line 45 (step 4) describe the items:
 
@@ -59,7 +59,7 @@ The extra fields are whatever `[game] item_fields` of the project declares; the 
 ## Sprite sets (lines 49–50, 221–224)
 
 A sprite set is a picture pre-scaled for every distance the view can show it at; the builder makes it from a PNG and the
-`[sprites.*]` entry of the project (chapter A8). **Lines 49–50** load every set from its file `sf$(i)` to its address
+`[sprites.*]` entry of the project (chapter [A8](a8-by-hand.md)). **Lines 49–50** load every set from its file `sf$(i)` to its address
 `sa%(i)` in bank 1 (the number of sets is in the header of `game.res`). **Lines 221–222** `DSPRITES s,address` tell the
 lib where set s is; this is a set-up keyword, so it comes before the first `DVIEW`. (Error 255 means a set the lib cannot
 use; the template goes on without it.) **Line 224** `DITEM i,set` gives item i its floor sprite: the set number + 1, 0 =

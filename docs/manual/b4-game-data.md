@@ -3,7 +3,7 @@
 As of build 045 / E3 / B1c.
 
 Step 4 brings the game data of the project into the program: the texts, flags and events you made in the editor
-(chapters A5, A6) and the items (A7). It adds a message area below the position line, the hit points, and the event
+(chapters [A5](a5-texts-flags.md), [A6](a6-events.md)) and the items ([A7](a7-items.md)). It adds a message area below the position line, the hit points, and the event
 dispatcher with its first event kind: the text. Walk to the sign on the west wall of the start room and press **SPACE**
 (use); step into the corridor north of the room and the dripping water is mentioned, once.
 
@@ -119,7 +119,8 @@ directions (north, east, south, west), used to find the cell in front.
 
 Two lines of 36 characters below the position line (pixel rows 184–199), on both pages. **Line 7450** shows text `t` of
 `tx$()` (−1: none), **7455** any string in `t$`. A text longer than 36 characters is broken at the last space within the
-first 37 (7470); the editor warns when a text does not fit into two lines (that check follows the tutorial's layout too).
+first 37 (7470). The editor does not know this layout: its Texts tab counts the characters (chapter
+[A5](a5-texts-flags.md)); keep a text short enough for your own message area.
 **7480** clears the area. **Line 2117** clears the message with the next successful move.
 
 ## Hit points (lines 125, 235, 9650)

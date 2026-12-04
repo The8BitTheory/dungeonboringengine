@@ -10,7 +10,7 @@ exist, the manual grows by:
 |---|---|
 | A10 monsters | monster types and placing them in the editor (the `monster` events kept as placeholders since E0) |
 | A11 loot | what monsters and chests drop |
-| A8 | sprite import moves from "by hand" into the editor |
+| [A8](a8-by-hand.md) | sprite import moves from "by hand" into the editor |
 | new BASIC steps | the object list (`DOBJ`, `DOBJN`: objects in the view, blocking `DMOVE`), monsters that move and attack, an example combat that reads the item fields `damage` and `armour` |
 
 Until then the demo game (`demo-vector/`) shows the object list with its two goblins on fixed routes (chapter

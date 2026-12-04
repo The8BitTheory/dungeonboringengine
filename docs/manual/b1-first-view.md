@@ -86,7 +86,7 @@ code (0 = fine), `DRX(0)` and `DRY(0)` two result values, `DPAR(n)` four more. A
 results: [docs/dbebasic.md](../dbebasic.md).
 
 **Line 40** loads `wire.dwg`, the view geometry. The builder makes it from the `[view]` section of the project (size of
-the viewport, field of view, depth, wall styles; chapter A8) and packs it into bank 1 at `mg`.
+the viewport, field of view, depth, wall styles; chapter [A8](a8-by-hand.md)) and packs it into bank 1 at `mg`.
 
 ## The screen (lines 100–120)
 

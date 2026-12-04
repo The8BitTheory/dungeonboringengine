@@ -42,7 +42,7 @@ after every move. Which cells count as seen is the module's rule, but when to ma
 a dark level just leaves the marks out, or marks only where a torch burns.
 
 Which tiles show up on the automap, and with which glyph, is set per tile in the editor (flag `automap`, the automap
-glyph; chapter A3).
+glyph; chapter [A3](a3-tiles.md)).
 
 ## The popup (lines 2015, 6800–6950)
 
