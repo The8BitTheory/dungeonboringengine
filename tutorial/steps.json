@@ -1,5 +1,10 @@
 {
   "about": "Steps of the BASIC tutorial (docs/manual/ Part B, spec docs/specs/M1-manual.md 5 / 7). Per step: the listing (tutorial/steps/FILE), its chapter (docs/manual/CHAPTER), run = the program name on the collection disk, screen = what wire/test/vice_tutorial.js checks at every prompt (posline: the position line, hp: the HP field, items: items drawn in the view), tour = one key per prompt (the last one, X, ends the program), checkpoints (at = prompt number, 0 = the first prompt; map, pose [x, y, dir], msg, hp [min, max], cells, popup, screen [[pixel row, byte column, text]], shot), differs = lines that differ from demo-vector/demo.bas (with the reason), changes = lines of the previous step that this step changes or removes (with the reason). tools/js/test/manual.test.js checks differs and changes against the listings.",
+  "notInTutorial": {
+    "DLIB": "a raw call of any lib function; the tutorial needs none (docs/dbebasic.md)",
+    "DOBJ": "the object list comes with E4 monsters (the demo uses it for its goblins, chapter B10)",
+    "DOBJN": "the object list comes with E4 monsters (the demo uses it for its goblins, chapter B10)"
+  },
   "steps": [
     {
       "n": 1,

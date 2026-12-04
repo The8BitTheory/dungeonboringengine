@@ -2,12 +2,15 @@
 // VICE test of the tutorial steps of the manual (docs/manual/, spec docs/specs/M1-manual.md 7): builds a step
 // (tutorial/build.js), boots it in x128 and plays the tour of tutorial/steps.json, one key per prompt.
 //
-// Usage: node wire/test/vice_tutorial.js [--step N | --all] [--blitz] [--port N] [--timeout S] [--shots DIR] [--no-build]
+// Usage: node wire/test/vice_tutorial.js [--step N] [--blitz] [--port N] [--timeout S] [--shots DIR] [--collection FILE] [--no-build]
 //   --step N    one step (default: all steps, interpreted); --blitz: compiled with Blitz! (the keywords converted)
 //   --shots DIR screenshots of the checkpoints that name one ("shot"): VICE's own rendering of the VDC (80-column window,
-//               monitor command screenshot), cropped to the left half of the 640 x 200 screen (320 x 200: the view, the position line and the message area) and doubled in height (VDC pixels are twice
-//               as high as wide). The emulator leaves warp mode for 4 Kernal IRQs so that it renders a frame.
+//               monitor command screenshot), cropped to the left half of the 640 x 200 screen (320 x 200: the view,
+//               the position line and the message area) and doubled in height (VDC pixels are twice as high as wide). The emulator leaves warp mode for 4 Kernal IRQs so that it renders a frame.
 //   --port N    VICE monitor port (default DBE_VICE_PORT, else 6645; range 6645-6649, never 6510)
+//   --collection FILE  the steps from a collection disk (build/manual/tutorial-NNN.d81 of tutorial/build.js --all): its BOOT
+//               runs (it ends with NEW, line 50), then the test types RUN"STEPn" (as rU"STEPn", the keyboard buffer
+//               holds 10 keys); the checks use the step's own build
 //   --verbose   one line per prompt (pose, popup, result); env VT_TRACE=1: every monitor stop
 // Event driven: breakpoints at the Kernal GETIN ($FFE4), at the BASIC error vector ($0300) and, from the first prompt
 // on, at the BASIC main loop (vector $0302: the program has ended). A prompt is a GETIN with an empty keyboard buffer
@@ -47,6 +50,7 @@ const flag = (n) => args.includes(`--${n}`);
 const BLITZ = flag('blitz');
 const TMO = parseInt(opt('timeout', '300'), 10);
 const SHOTS = opt('shots') ? resolve(opt('shots')) : null;
+const COLLECTION = opt('collection') ? resolve(opt('collection')) : null;
 const DIRS = 'NESW';
 
 /** Labels of the lib build (wlib.lbl, VICE format): pos, vdir, pg_show. */
@@ -107,7 +111,9 @@ function cropShot(src, dst) {
 }
 
 // ------------------------------------------------------------------ VICE run
-async function runStep(s, build, port) {
+async function runStep(s, build, port, disk = build.disk, runName = null) {
+  const boot = join(build.out, 'boot.prg');
+  let typed = false;
   const lbl = labels(join(LIBDIR, 'wlib.lbl'));
   const md = build.mem.dmp, slot = build.mem.dmpSlot;
   const keys = s.tour;
@@ -146,7 +152,16 @@ async function runStep(s, build, port) {
         m.send('quit\n');
         return;
       }
-      if (pc === mainAt && !(await stepLoaded())) continue;              // the boot program
+      if (pc === mainAt && !(await stepLoaded())) {        // the boot program
+        const [b0, b1] = await m.mem(0x3B, 2);
+        if (runName && !typed && (b0 | (b1 << 8)) === 50) {   // collection disk: BOOT ended (line 50 NEW); type rU"STEPn" + RETURN
+          const t = [0x52, 0xD5, 0x22, ...[...runName].map((c) => c.charCodeAt(0)), 0x22, 0x0D];
+          await m.cmd(`> 034a ${t.map((b) => b.toString(16).padStart(2, '0')).join(' ')}`);
+          await m.cmd(`> 00d0 ${t.length.toString(16).padStart(2, '0')}`);
+          typed = true;
+        }
+        continue;
+      }
       if (pc === mainAt) {                                 // back in direct mode: the step has ended
         if (i < keys.length) res.fail = `the program ended after ${i} of ${keys.length} keys`;
         else res.ended = true;
@@ -207,7 +222,7 @@ async function runStep(s, build, port) {
     }
   };
   const a = ['-default', '-warp', '-sounddev', 'dummy', '-debugcart', '-80col', '-VDC64KB', '-drive8type', '1581', '+drive8truedrive', '-trapdevice8',
-    '-8', build.disk, '-autostartprgmode', '1', '-autostart', join(build.out, 'boot.prg'), '-limitcycles', '3000000000'];
+    '-8', disk, '-autostartprgmode', '1', '-autostart', boot, '-limitcycles', '3000000000'];
   const [, rc] = await vs.runVice(a, port, TMO, script);
   res.rc = rc;
   return res;
@@ -298,7 +313,9 @@ async function main() {
     const t0 = Date.now();
     const build = T.buildStep(n, { blitz: BLITZ, libs: !flag('no-build') && k === 0 });
     const t1 = Date.now();
-    const res = await runStep(s, build, port);
+    let res;
+    if (COLLECTION) res = await runStep(s, build, port, COLLECTION, s.run);   // the step from the collection disk: BOOT, then RUN"STEPn" typed
+    else res = await runStep(s, build, port);
     const errs = res.fail ? [] : check(s, build, res);
     const t2 = Date.now();
     if (flag('verbose') || res.fail || errs.length) {

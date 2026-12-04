@@ -53,7 +53,7 @@ export function buildCollection(index) {
   if (existsSync(disk)) rmSync(disk);
   const w = (p, n) => ['-write', p, n];
   const lib = B.LIBDIR;
-  const args = ['-format', `dbew tutorial ${nnn},01`, 'd81', disk, ...w(join(OUT, 'boot.prg'), 'boot'), ...w(join(VDC, 'vdcbasic3.bin'), 'vdcbasic3'),
+  const args = ['-format', `tutorial ${nnn},01`, 'd81', disk, ...w(join(OUT, 'boot.prg'), 'boot'), ...w(join(VDC, 'vdcbasic3.bin'), 'vdcbasic3'),
     ...w(join(ROOT, 'build', `dbe${VERSION}.stub`), `dbe${VERSION}.stub`), ...w(join(ROOT, 'build', `dbe${VERSION}.keys`), `dbe${VERSION}.keys`),
     ...['dbew.lib', 'dbew.lo', 'dbew.ini', 'dbew.x', 'dbew.am'].flatMap((f) => w(join(lib, f), f)), ...w(join(ROOT, 'build', 'dbebasic'), 'dbebasic'),
     ...results.flatMap((r, i) => w(join(r.out, 'demo.prg'), `step${STEPS.steps[i].n}`)),

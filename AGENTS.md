@@ -33,6 +33,7 @@ pixels, ≤ 64 colours; engine preparation only before the jam, no generative AI
 | `tools/js/cli/dbew-build.js`, `dbew-convert.js`, `dbew-project.js` | dbew game builder (project file -> d81), converter of separate game files, file side of the project model |
 | `demo/`, `demo/wire/` | reference demos of DBE and `dbew` |
 | `demo-vector/` | the vector demo game on `dbew` (branch `vector-demo`): all data in `game.toml`, program `demo.bas`; state in its `README.md` |
+| `docs/manual/`, `tutorial/` | the user manual (editor + BASIC tutorial, spec `docs/specs/M1-manual.md`) and its tutorial game (`game.toml`, steps `steps/01-view.bas` … `08-inventory.bas`, `steps.json`, `build.js`) |
 | `test/` | DBE engine tests (sim65 `test/sim/`, VICE scripts) |
 | `docs/` | `specs/` (all results and measurements; `W1-wireframe.md` for `dbew`, `P6-engine.md` for DBE), `formats.md`, `testing.md`, `analysis/` (reviews) |
 
@@ -65,4 +66,7 @@ pixels, ≤ 64 colours; engine preparation only before the jam, no generative AI
   workarounds.
 - **Blitz!:** `demo.bas` must stay Blitz!-compatible (no variables `Q0`–`Q9`, nor `za`, `zx`, `zy`, `z0`–`z9` of the DBE keyword converter; key reads only through the shared
   subroutines, see `demo-vector/README.md`).
+- **Manual:** a change to `demo-vector/demo.bas`, the DBE keywords (`engine/dbebasic.s`) or the editor tabs updates the
+  manual chapter named in `docs/manual/README.md` ("State per chapter"); listings into the chapters with
+  `node docs/manual/tools/sync.mjs`; checks `manual.test.js` and `wire/test/vice_tutorial.js` (`docs/testing.md`).
 - **Language:** screen texts, code comments and docs in English.
