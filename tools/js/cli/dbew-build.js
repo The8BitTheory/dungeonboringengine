@@ -2,7 +2,7 @@
 // dbew game builder (docs/specs/E1-dbew-editor.md 9 / 10 E0; generic successor of the former demo-vector/build.js):
 // builds a game disk from a dbew game project (one TOML, tools/js/core/project.js).
 //   node tools/js/cli/dbew-build.js GAME.toml [--blitz] [--nosprites] [--nostyles] [--nocolor] [--keys STRING]
-//        [--view FILE] [--out DIR] [--no-index]
+//        [--view FILE] [--program FILE] [--out DIR] [--no-index]
 //   --blitz      Blitz! compilation (improved runtime, --fastmath auto; disk STEM-blitz-NNN.d81)
 //   --nosprites  program without the @S: lines (sprite sets, SPRITESET, object list; the @N: lines instead), no sprite sets on the disk
 //                (lines marked @I: exist only in the interpreted program, e.g. loading the DBE keyword extension dbebasic;
@@ -11,6 +11,8 @@
 //   --keys S     key hook build for tests: the program takes the keys from S (W S A D Q E T, no X) instead of GETKEY and ends
 //                with the debug cartridge ($D7FF = 0) when they are used up (disk STEM-keys.d81)
 //   --view FILE  another view (a view.toml or a project's [view]) instead of the project's [view]
+//   --program FILE  another BASIC program instead of [game] program (M1: the tutorial steps tutorial/steps/NN-*.bas build
+//                against one project); the disk file is still called demo
 //   --out DIR    output folder (default build/<folder of GAME.toml>)
 //   --no-index   no build index (comparison builds; the counter stays as it is)
 // Build index (user request 2026-11-29): every build from the command line gets the next index (counter in .build-index next
@@ -55,7 +57,7 @@ function sh(cmd, args) {
 
 /** Builds all files of project (path of GAME.toml); returns {disk, files, cfg, dwg, map, maps, sw (the first sprite set),
  *  sws ([[id, set]] all sprite sets in set order, E3), sprites, index, mem, project, res: {compiled (dbewres.compile), prg (game.res)}}. */
-export function build({ project, view = null, out = null, nostyles = false, nocolor = false, keys = null, disk: diskName = null, libs = true, sprites = true, trapexit = false, blitz = false, index = null, dbebasic = 'auto' } = {}) {
+export function build({ project, view = null, out = null, nostyles = false, nocolor = false, keys = null, disk: diskName = null, libs = true, sprites = true, trapexit = false, blitz = false, index = null, dbebasic = 'auto', program = null } = {}) {
   const pr = loadProject(project);
   const game = pr.data.game;
   out = out || outDirOf(pr.path);
@@ -86,7 +88,8 @@ export function build({ project, view = null, out = null, nostyles = false, noco
   files['game.res'] = join(out, 'game.res');
   writeFileSync(files['game.res'], lay.res.prg);
   const prog = join(out, 'demo.prg');
-  let text = readFileSync(join(pr.dir, game.program || 'demo.bas'), 'utf8')
+  const progSrc = program ? resolve(program) : join(pr.dir, game.program || 'demo.bas');   // program: path (absolute or relative to the working directory)
+  let text = readFileSync(progSrc, 'utf8')
     .split('\n').filter((l) => !(sprites ? l.startsWith('@N:') : l.startsWith('@S:')) && !(blitz && l.startsWith('@I:')))
     .map((l) => l.replace(/^@[SNI]:/, '')).join('\n');
   if (/@links/.test(text)) throw new Error('program: line 650 data @links is gone since E2 (the level links are link events in game.res)');
@@ -105,7 +108,7 @@ export function build({ project, view = null, out = null, nostyles = false, noco
   if (blitz) {
     const conv = join(out, 'demo-dbe.bas');
     try { writeFileSync(conv, convert(text, { tokens: loadTokens() }).text); } catch (e) {
-      if (e instanceof ConvertError) throw new Error(`program ${game.program || 'demo.bas'}: ${e.message}`);
+      if (e instanceof ConvertError) throw new Error(`program ${basename(progSrc)}: ${e.message}`);
       throw e;
     }
     compileBlitz(out, conv, prog);
@@ -164,7 +167,7 @@ export function cli(project, a) {
   const opt = (k) => (a.includes(k) ? a[a.indexOf(k) + 1] : undefined);
   const r = build({
     project, view: opt('--view'), out: opt('--out'), nostyles: a.includes('--nostyles'), nocolor: a.includes('--nocolor'),
-    sprites: !a.includes('--nosprites'), keys: a.includes('--keys') ? opt('--keys') : null, blitz: a.includes('--blitz'),
+    sprites: !a.includes('--nosprites'), keys: a.includes('--keys') ? opt('--keys') : null, blitz: a.includes('--blitz'), program: opt('--program'),
     index: a.includes('--no-index') ? null : nextIndex(project),
   });
   console.log(`build ${r.index ?? '(no index)'}: ${r.disk}: DWG ${r.dwg.info.total} bytes, ${r.cfg.widthPx} x ${r.cfg.height}${r.cfg.color ? ', colours' : ''}`);
@@ -175,7 +178,7 @@ export function cli(project, a) {
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   const [project, ...a] = process.argv.slice(2);
   if (!project || project.startsWith('-')) {
-    console.error('usage: dbew-build.js GAME.toml [--blitz] [--nosprites] [--nostyles] [--nocolor] [--keys S] [--view FILE] [--out DIR] [--no-index]');
+    console.error('usage: dbew-build.js GAME.toml [--blitz] [--nosprites] [--nostyles] [--nocolor] [--keys S] [--view FILE] [--program FILE] [--out DIR] [--no-index]');
     process.exit(2);
   }
   cli(project, a);
